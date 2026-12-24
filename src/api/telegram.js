@@ -488,7 +488,7 @@ function resolveSegmentAnchor(segment, transcriptWords) {
     for (const match of afterMatches) {
       const at = Number(words[match.start].startMs);
       const distance = Math.abs(at - proposed);
-      if (Number.isFinite(at) && distance <= 8000) oneSided.push({
+      if (Number.isFinite(at) && distance <= 15000 && match.coverage >= 5) oneSided.push({
         at, replaceUntilMs: at, errors: match.errors, coverage: match.coverage,
         distance, adjacent: false
       });
@@ -496,7 +496,7 @@ function resolveSegmentAnchor(segment, transcriptWords) {
     for (const match of beforeMatches) {
       const at = Number(words[match.end].endMs);
       const distance = Math.abs(at - proposed);
-      if (Number.isFinite(at) && distance <= 8000) oneSided.push({
+      if (Number.isFinite(at) && distance <= 15000 && match.coverage >= 5) oneSided.push({
         at, replaceUntilMs: at, errors: match.errors, coverage: match.coverage,
         distance, adjacent: false
       });
