@@ -677,6 +677,7 @@ async function runAlignment(chatId) {
     genericSpeakerLabels.has(normalizeDialogue(item.speaker)));
   if (speakerUnresolved.length) {
     combined.review.push(...speakerUnresolved.map(item => ({
+      ...item,
       text: item.spokenText || item.text || (item.segments || []).map(x => x.spokenText).join(" … "),
       reason: "Говорящий не определён достаточно уверенно; реплика оставлена на проверку, чтобы не назначить чужой голос."
     })));
@@ -1201,6 +1202,42 @@ module.exports = async (req, res) => {
       await send(chatId, "Говорящий исправлен для реплики " + itemNumber + ": «" + previousSpeaker + "» → «" + item.speaker + "».\\nТеперь нажми «Генерация», чтобы создать недостающий фрагмент голосом этого персонажа.");
       return res.status(200).send("ok");
     }
+    if (/^\/acceptreview(?:@\w+)?(?:\s|$)/i.test(text)) {
+      const raw = text.replace(/^\/acceptreview(?:@\w+)?\s*/i, "");
+      const parts = raw.split("|").map(x => x.trim());
+      const reviewNumber = Number(parts[0]);
+      const character = parts[1];
+      if (!Number.isInteger(reviewNumber) || reviewNumber < 1 || !character) {
+        await send(chatId, "Формат: /acceptreview номер_проверки | Персонаж\nНапример: /acceptreview 1 | Мальсибер");
+        return res.status(200).send("ok");
+      }
+      const job = await readJson("jobs/" + chatId + "/active.json");
+      if (!job) throw new Error("Сначала загрузи аудио и выполни /align.");
+      const alignmentKey = "jobs/" + chatId + "/" + job.id + "-alignment.json";
+      const alignment = await readJson(alignmentKey);
+      if (!alignment || !Array.isArray(alignment.review) || !alignment.review[reviewNumber - 1]) {
+        throw new Error("Проверка с таким номером не найдена. Сначала выполни /align.");
+      }
+      const assignments = await getVoiceAssignments(chatId);
+      const voice = findCharacterVoice(assignments, character);
+      if (!voice) throw new Error("Для «" + character + "» не назначен голос. Сначала назначь его через /setvoice.");
+      const candidate = alignment.review[reviewNumber - 1];
+      if (!Array.isArray(candidate.segments) || !candidate.segments.length ||
+          !candidate.segments.every(segment => Number.isFinite(Number(segment.insertAtMs)))) {
+        throw new Error("У этой записи нет надёжных таймкодов. Её нельзя безопасно добавить в сборку автоматически.");
+      }
+      const item = { ...candidate, speaker: voice.character || character };
+      delete item.reason;
+      delete item.text;
+      item.spokenText = item.spokenText || candidate.segments.map(segment => segment.spokenText || "").join(" … ");
+      alignment.missing = [...(alignment.missing || []), item].sort((a, b) =>
+        Number(a.insertAtMs ?? a.segments?.[0]?.insertAtMs ?? Number.MAX_SAFE_INTEGER) -
+        Number(b.insertAtMs ?? b.segments?.[0]?.insertAtMs ?? Number.MAX_SAFE_INTEGER));
+      alignment.review.splice(reviewNumber - 1, 1);
+      await saveJson(alignmentKey, alignment);
+      await send(chatId, "Реплика из проверки добавлена в найденные: «" + item.spokenText + "».\nГоворящий: " + item.speaker + ". Теперь можно запускать /generate.");
+      return res.status(200).send("ok");
+    }
     if (text.startsWith("/setvoice")) {
       const parts = text.replace(/^\/setvoice(?:@\w+)?\s*/i, "").split("|").map(x => x.trim());
       if (parts.length < 2 || !parts[0] || !parts[1]) {
@@ -1401,7 +1438,7 @@ module.exports = async (req, res) => {
       return res.status(200).send("ok");
     }
     if (text === "/help") {
-      await send(chatId, "Команды:\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты\n/generate — озвучить найденные реплики\n/redo номер[.часть] | инструкция — перегенерировать одну фразу с новой подачей\n/listen — прослушать уже созданные фрагменты\n/assemble — проверить и собрать аудиокнигу\n/voices [поиск] — каталог голосов Fish Audio\n/setvoice Персонаж | ID | алиасы — назначить голос\n/characters — список назначений\n/unsetvoice Персонаж — сбросить назначение\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
+      await send(chatId, "Команды:\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты\n/generate — озвучить найденные реплики\n/redo номер[.часть] | инструкция — перегенерировать одну фразу с новой подачей\n/acceptreview номер | Персонаж — принять реплику из проверки с известным говорящим\n/listen — прослушать уже созданные фрагменты\n/assemble — проверить и собрать аудиокнигу\n/voices [поиск] — каталог голосов Fish Audio\n/setvoice Персонаж | ID | алиасы — назначить голос\n/characters — список назначений\n/unsetvoice Персонаж — сбросить назначение\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
       return res.status(200).send("ok");
     }
     if (text === "/status") {
