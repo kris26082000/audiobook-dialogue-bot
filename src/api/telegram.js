@@ -377,6 +377,214 @@ function normalizeAnchorTokens(value) {
   return String(value || "").normalize("NFKC").toLocaleLowerCase("ru-RU")
     .replace(/ё/g, "е").match(/[\p{L}\p{N}]+/gu) || [];
 }
+
+function tokenizeWithOffsets(value) {
+  const text = String(value || "");
+  const regex = /[\p{L}\p{N}]+/gu;
+  const tokens = [];
+  let match;
+  while ((match = regex.exec(text)) !== null) {
+    tokens.push({
+      raw: match[0],
+      token: match[0].normalize("NFKC").toLocaleLowerCase("ru-RU").replace(/ё/g, "е"),
+      start: match.index,
+      end: match.index + match[0].length
+    });
+  }
+  return tokens;
+}
+function tokenEditDistance(a, b) {
+  let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const current = [i];
+    for (let j = 1; j <= b.length; j++) {
+      current[j] = Math.min(
+        current[j - 1] + 1,
+        previous[j] + 1,
+        previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)
+      );
+    }
+    previous = current;
+  }
+  return previous[b.length];
+}
+// Splits dialogue locally from the chapter excerpt and locates each author aside
+// in the existing word-timed transcript. No extra LLM call is made here.
+function splitDialogueFromSourceExcerpt(item, transcript) {
+  const sourceText = String(item.sourceExcerpt || "");
+  const spokenText = String(item.spokenText || item.text || "");
+  const sourceTokens = tokenizeWithOffsets(sourceText);
+  const spokenTokens = tokenizeWithOffsets(spokenText);
+  if (!sourceTokens.length || !spokenTokens.length || spokenTokens.length > sourceTokens.length) {
+    return { status: "none" };
+  }
+
+  // Find the tightest ordered exact-token embedding of the spoken dialogue in
+  // the source excerpt. Tokens skipped between spoken words are author text.
+  const sourceValues = sourceTokens.map(token => token.token);
+  const spokenValues = spokenTokens.map(token => token.token);
+  const choices = new Array(spokenValues.length);
+  let nextCosts = new Array(sourceValues.length).fill(Infinity);
+
+  for (let i = spokenValues.length - 1; i >= 0; i--) {
+    const costs = new Array(sourceValues.length).fill(Infinity);
+    const rowChoices = new Array(sourceValues.length).fill(-1);
+    let bestFutureCost = Infinity;
+    let bestFutureIndex = -1;
+
+    for (let j = sourceValues.length - 1; j >= 0; j--) {
+      if (sourceValues[j] === spokenValues[i]) {
+        if (i === spokenValues.length - 1) {
+          costs[j] = 0;
+        } else if (bestFutureIndex >= 0) {
+          costs[j] = bestFutureCost - j - 1;
+          rowChoices[j] = bestFutureIndex;
+        }
+      }
+      if (i < spokenValues.length - 1 && Number.isFinite(nextCosts[j])) {
+        const candidateCost = nextCosts[j] + j;
+        if (candidateCost < bestFutureCost) {
+          bestFutureCost = candidateCost;
+          bestFutureIndex = j;
+        }
+      }
+    }
+    choices[i] = rowChoices;
+    nextCosts = costs;
+  }
+
+  let firstIndex = -1;
+  let bestCost = Infinity;
+  for (let j = 0; j < nextCosts.length; j++) {
+    if (nextCosts[j] < bestCost) {
+      bestCost = nextCosts[j];
+      firstIndex = j;
+    }
+  }
+  if (firstIndex < 0 || !Number.isFinite(bestCost)) return { status: "none" };
+
+  const mapping = [firstIndex];
+  for (let i = 1; i < spokenValues.length; i++) {
+    const nextIndex = choices[i - 1][mapping[i - 1]];
+    if (nextIndex < 0) return { status: "none" };
+    mapping.push(nextIndex);
+  }
+
+  const groups = [];
+  let groupStart = 0;
+  for (let i = 1; i < mapping.length; i++) {
+    if (mapping[i] !== mapping[i - 1] + 1) {
+      groups.push({ first: groupStart, last: i - 1 });
+      groupStart = i;
+    }
+  }
+  groups.push({ first: groupStart, last: mapping.length - 1 });
+  if (groups.length < 2) return { status: "none" };
+
+  const asideTexts = [];
+  for (let i = 0; i < groups.length - 1; i++) {
+    const leftSourceIndex = mapping[groups[i].last];
+    const rightSourceIndex = mapping[groups[i + 1].first];
+    const aside = sourceText.slice(sourceTokens[leftSourceIndex].end, sourceTokens[rightSourceIndex].start).trim();
+    if (!tokenizeWithOffsets(aside).length) return { status: "none" };
+    asideTexts.push(aside);
+  }
+
+  const words = Array.isArray(transcript?.words) ? transcript.words : [];
+  if (!words.length) {
+    return { status: "review", reason: "В исходном тексте найдена авторская вставка внутри реплики, но в транскрипте нет пословных таймкодов для её разделения." };
+  }
+  const proposed = Number(item.insertAtMs ?? item.segments?.[0]?.insertAtMs);
+  const spans = [];
+  let minimumStart = 0;
+
+  for (const asideText of asideTexts) {
+    const target = normalizeAnchorTokens(asideText);
+    if (target.length < 2) {
+      return { status: "review", reason: "Авторская вставка слишком короткая для надёжного поиска в транскрипте; реплика не будет озвучена цельным фрагментом." };
+    }
+
+    let best = null;
+    let second = null;
+    const minLength = Math.max(2, target.length - Math.max(1, Math.floor(target.length * 0.25)));
+    const maxLength = target.length + Math.max(1, Math.floor(target.length * 0.25));
+    for (let start = minimumStart; start < words.length; start++) {
+      const startMs = Number(words[start].startMs);
+      if (Number.isFinite(proposed) && Number.isFinite(startMs) && Math.abs(startMs - proposed) > 60000) continue;
+      for (let length = minLength; length <= maxLength && start + length <= words.length; length++) {
+        const candidate = words.slice(start, start + length).map(word => normalizeAnchorTokens(word.text)[0] || "");
+        const distance = tokenEditDistance(target, candidate);
+        const matched = Math.max(target.length, candidate.length) - distance;
+        const requiredMatches = Math.max(2, Math.ceil(target.length * 0.65));
+        if (matched < requiredMatches || distance > Math.max(1, Math.floor(target.length * 0.3))) continue;
+        const score = 1 - distance / Math.max(target.length, candidate.length);
+        const timeDistance = Number.isFinite(proposed) && Number.isFinite(startMs)
+          ? Math.abs(startMs - proposed) : start;
+        const candidateResult = { start, end: start + length - 1, score, timeDistance, distance };
+        const better = !best || candidateResult.score > best.score + 0.0001 ||
+          (Math.abs(candidateResult.score - best.score) <= 0.0001 && candidateResult.timeDistance < best.timeDistance);
+        if (better) {
+          second = best;
+          best = candidateResult;
+        } else if (!second || candidateResult.score > second.score ||
+          (candidateResult.score === second.score && candidateResult.timeDistance < second.timeDistance)) {
+          second = candidateResult;
+        }
+      }
+    }
+
+    if (!best || best.score < 0.6) {
+      return { status: "review", reason: "Авторская вставка найдена в тексте главы, но не удалось уверенно найти её в расшифровке. Реплика не будет озвучена цельным фрагментом." };
+    }
+    if (second && Math.abs(second.score - best.score) < 0.03 &&
+        Math.abs(second.timeDistance - best.timeDistance) > 1500 &&
+        Math.abs(second.timeDistance - best.timeDistance) < 5000) {
+      return { status: "review", reason: "Авторская вставка неоднозначно сопоставляется с несколькими местами расшифровки. Реплика отправлена на проверку." };
+    }
+    if (best.start < minimumStart || (spans.length && best.start <= spans[spans.length - 1].end)) {
+      return { status: "review", reason: "Порядок авторских вставок в расшифровке не совпал с текстом главы. Реплика отправлена на проверку." };
+    }
+    spans.push(best);
+    minimumStart = best.end + 1;
+  }
+
+  const segments = groups.map((group, index) => {
+    const firstSpeechToken = spokenTokens[group.first];
+    const lastSpeechToken = spokenTokens[group.last];
+    const nextGroup = groups[index + 1];
+    const end = nextGroup ? spokenTokens[nextGroup.first].start : spokenText.length;
+    const segmentText = spokenText.slice(firstSpeechToken.start, end).trim();
+    const insertionIndex = index === 0 ? spans[0].start : spans[index - 1].end + 1;
+    const before = words.slice(Math.max(0, insertionIndex - 8), insertionIndex).map(word => word.text).join(" ");
+    const after = words.slice(insertionIndex, insertionIndex + 8).map(word => word.text).join(" ");
+    const insertAtMs = insertionIndex < words.length
+      ? Number(words[insertionIndex].startMs)
+      : Number(words[words.length - 1]?.endMs);
+    return {
+      spokenText: segmentText,
+      before,
+      after,
+      insertAtMs,
+      confidence: Number(item.confidence ?? 0),
+      deliveryDirection: item.deliveryDirection || ""
+    };
+  });
+
+  if (segments.some(segment => !segment.spokenText || !Number.isFinite(segment.insertAtMs))) {
+    return { status: "review", reason: "Не удалось сформировать отдельные текстовые сегменты с надёжными временными точками. Реплика отправлена на проверку." };
+  }
+  for (let i = 1; i < segments.length; i++) {
+    if (segments[i].insertAtMs <= segments[i - 1].insertAtMs) {
+      return { status: "review", reason: "Временные точки частей реплики не идут строго по порядку. Реплика отправлена на проверку." };
+    }
+  }
+  const reconstructed = segments.map(segment => normalizeAnchorTokens(segment.spokenText)).flat().join(" ");
+  if (reconstructed !== spokenValues.join(" ")) {
+    return { status: "review", reason: "После разделения текст реплики не восстановился полностью. Реплика отправлена на проверку." };
+  }
+  return { status: "split", segments };
+}
+
 function resolveSegmentAnchor(segment, transcriptWords) {
   const sourceWords = Array.isArray(transcriptWords) ? transcriptWords : [];
   if (!sourceWords.length) return { ok: false, reason: "В расшифровке нет пословных таймкодов." };
@@ -665,102 +873,21 @@ async function runAlignment(chatId) {
       }
     }
   }
-  // Second-pass audit: process each possible interrupted line separately.
-  // Sending the entire chapter transcript for every candidate made the audit too large
-  // and unreliable. A local timed-word window gives the model the exact narration
-  // between the two spoken fragments while keeping the request focused.
-  const segmentationCandidates = combined.missing
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => {
-      const parts = Array.isArray(item.segments) ? item.segments : [];
-      return parts.length <= 1 && String(item.sourceExcerpt || "").trim() &&
-        String(item.spokenText || item.text || "").trim();
-    });
-  const timedWords = Array.isArray(transcript.words) ? transcript.words : [];
+  // Deterministic segmentation pass: use the chapter excerpt and existing word
+  // timestamps instead of a second YandexGPT request. This avoids content_filter
+  // failures on sensitive literary passages and keeps timing reproducible.
   const segmentationBlocked = new Map();
-  for (const { item, index } of segmentationCandidates) {
-    try {
-      const proposedMs = Number(item.insertAtMs);
-      const centerMs = Number.isFinite(proposedMs) ? proposedMs :
-        (Number.isFinite(Number(item.segments?.[0]?.insertAtMs)) ? Number(item.segments[0].insertAtMs) : null);
-      const localWords = centerMs === null ? timedWords :
-        timedWords.filter(word => Number(word.startMs) >= centerMs - 60000 &&
-          Number(word.startMs) <= centerMs + 60000);
-      const localTimedText = localWords.map(word =>
-        "[" + (Number(word.startMs) / 1000).toFixed(3) + "s] " + word.text
-      ).join("\\n") || String(transcript.timedText || transcript.text || "").slice(0, 18000);
-      const auditPrompt = [
-        "Ты выполняешь обязательную проверку сегментации пропущенной реплики аудиокниги.",
-        "Задача: сравнить sourceExcerpt с spokenText и определить, разрывает ли авторская ремарка одну реплику персонажа на две или более непрерывные произносимые части.",
-        "Если прямая речь в sourceExcerpt прервана словами автора (например: «— Грейнджер, — протянул Мальсибер, подходя ближе, — неужели ты без своего надзирателя?»), ТЫ ОБЯЗАН вернуть отдельный segment для каждой части прямой речи: «Грейнджер,» и «неужели ты без своего надзирателя?». Слова автора не включать ни в один spokenText.",
-        "Если ремарки между словами персонажа нет, верни один сегмент без изменений. Не дели фразу произвольно по запятым или по длине.",
-        "Каждый spokenText должен быть точной последовательной частью исходного spokenText. При соединении всех частей через пробелы их текст должен в точности восстановить исходный spokenText после нормализации регистра, пробелов, ё/е и пунктуации. Ничего не пропускай и не перефразируй.",
-        "Для КАЖДОЙ части найди независимое место вставки в транскрипте. before — последние дословные слова транскрипта перед вставкой; after — первые дословные слова транскрипта после вставки. Если между частями звучит авторская ремарка, первая часть должна стоять ДО этой ремарки, а следующая — ПОСЛЕ неё. У частей должны быть разные before/after и разные insertAtMs.",
-        "Если по транскрипту нельзя надёжно определить отдельные места вставки, верни needsSplit:true и segments:[] — не объединяй части в один аудиофайл.",
-        `Верни только JSON указанной формы: {"needsSplit":true,"segments":[{"spokenText":"...","before":"...","after":"...","insertAtMs":12345,"confidence":0.9,"deliveryDirection":"..."}]}. Для обычной цельной реплики needsSplit:false и один сегмент.`,
-        "SOURCE_EXCERPT: " + String(item.sourceExcerpt || ""),
-        "SPOKEN_TEXT: " + String(item.spokenText || item.text || ""),
-        "SPEAKER: " + String(item.speaker || "не определён"),
-        "TIMED_TRANSCRIPT_NEAR_INSERTION:\\n" + localTimedText
-      ].join("\\n");
-      const folder = (process.env.YANDEX_FOLDER_ID || "").trim();
-      const auditResponse = await fetch(YANDEX_GPT, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "Authorization": "Api-Key " + process.env.YANDEX_API_KEY,
-          "OpenAI-Project": folder
-        },
-        body: JSON.stringify({
-          model: "gpt://" + folder + "/yandexgpt-5.1",
-          max_tokens: 3000, temperature: 0, stream: false,
-          messages: [{ role: "user", content: auditPrompt }]
-        })
-      });
-      const auditData = await auditResponse.json().catch(() => ({}));
-      const auditText = auditData.choices?.[0]?.message?.content || "";
-      const jsonStart = auditText.indexOf("{");
-      const jsonEnd = auditText.lastIndexOf("}");
-      if (!auditResponse.ok || jsonStart < 0 || jsonEnd <= jsonStart) {
-        console.warn("Dialogue segmentation audit returned no usable JSON for item", index,
-          auditData.error?.message || auditData.choices?.[0]?.finish_reason || auditResponse.status);
-        segmentationBlocked.set(index, "Не удалось проверить, разделена ли реплика авторской ремаркой. Повторный поиск нужен после исправления проверки.");
-        continue;
-      }
-      const audit = JSON.parse(auditText.slice(jsonStart, jsonEnd + 1));
-      const parts = Array.isArray(audit.segments) ? audit.segments : [];
-      if (parts.length < 2) {
-        if (audit.needsSplit === true) {
-          segmentationBlocked.set(index, "Обнаружена авторская ремарка внутри реплики, но не удалось надёжно определить отдельные таймкоды. Не генерируем её цельным фрагментом.");
-        }
-        continue;
-      }
-      const original = normalizeDialogue(item.spokenText || item.text);
-      const reconstructed = parts.map(part => normalizeDialogue(part.spokenText)).join(" ");
-      if (!original || reconstructed !== original ||
-          parts.some(part => !String(part.spokenText || "").trim() ||
-            !String(part.before || "").trim() || !String(part.after || "").trim() ||
-            !Number.isFinite(Number(part.insertAtMs)))) {
-        console.warn("Dialogue segmentation audit rejected an invalid split for item", index);
-        segmentationBlocked.set(index, "Предложенное разделение не прошло проверку текста или временных якорей. Реплика отправлена на проверку вместо цельной генерации.");
-        continue;
-      }
-      const sortedParts = parts.map(part => ({
-        ...part,
-        confidence: Number(part.confidence ?? item.confidence ?? 0),
-        deliveryDirection: part.deliveryDirection || item.deliveryDirection || ""
-      })).sort((a, b) => Number(a.insertAtMs) - Number(b.insertAtMs));
-      if (sortedParts.some((part, partIndex) => partIndex > 0 &&
-          Number(part.insertAtMs) <= Number(sortedParts[partIndex - 1].insertAtMs))) {
-        console.warn("Dialogue segmentation audit rejected non-increasing anchors for item", index);
-        segmentationBlocked.set(index, "Таймкоды частей не идут по порядку. Реплика отправлена на проверку вместо цельной генерации.");
-        continue;
-      }
-      item.segments = sortedParts;
-      item.insertAtMs = Number(sortedParts[0].insertAtMs);
-    } catch (error) {
-      console.warn("Dialogue segmentation audit skipped for item", index, error.message || error);
-      segmentationBlocked.set(index, "Ошибка проверки разделения реплики. Она не будет озвучена цельным фрагментом.");
+  for (let index = 0; index < combined.missing.length; index++) {
+    const item = combined.missing[index];
+    if (Array.isArray(item.segments) && item.segments.length > 1) continue;
+    if (!String(item.sourceExcerpt || "").trim() ||
+        !String(item.spokenText || item.text || "").trim()) continue;
+    const result = splitDialogueFromSourceExcerpt(item, transcript);
+    if (result.status === "split") {
+      item.segments = result.segments;
+      item.insertAtMs = result.segments[0].insertAtMs;
+    } else if (result.status === "review") {
+      segmentationBlocked.set(index, result.reason);
     }
   }
   if (segmentationBlocked.size) {
@@ -1047,6 +1174,15 @@ async function assembleAudioTrack(originalBytes, mimeType, clips) {
     await fs.writeFile(originalPath, originalBytes);
     const originalDurationMs = await mediaDuration(originalPath);
     const ordered = [...clips].sort((a, b) => a.insertAtMs - b.insertAtMs || a.index - b.index);
+    for (let i = 1; i < ordered.length; i++) {
+      const previousAt = Number(ordered[i - 1].insertAtMs);
+      const currentAt = Number(ordered[i].insertAtMs);
+      if (Number.isFinite(previousAt) && Number.isFinite(currentAt) && currentAt - previousAt < 80) {
+        throw new Error("Две реплики получили практически одинаковую точку вставки (" +
+          ordered[i - 1].index + " и " + ordered[i].index +
+          "). Сборка остановлена, чтобы не склеить или не наложить реплики в неверном порядке. Нужно уточнить таймкоды.");
+      }
+    }
     const args = ["-hide_banner", "-y", "-i", originalPath];
     for (let i = 0; i < ordered.length; i++) {
       const clipPath = path.join(dir, "clip-" + i + ".mp3");
