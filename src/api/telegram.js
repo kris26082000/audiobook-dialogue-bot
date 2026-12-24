@@ -374,7 +374,7 @@ async function testYandexGPT(chatId) {
 
 function normalizeAnchorTokens(value) {
   return String(value || "").normalize("NFKC").toLocaleLowerCase("ru-RU")
-    .replace(/ё/g, "е").match(/[\\p{L}\\p{N}]+/gu) || [];
+    .replace(/ё/g, "е").match(/[\p{L}\p{N}]+/gu) || [];
 }
 function resolveSegmentAnchor(segment, transcriptWords) {
   const words = Array.isArray(transcriptWords) ? transcriptWords : [];
