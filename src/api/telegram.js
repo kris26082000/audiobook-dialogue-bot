@@ -1134,7 +1134,7 @@ module.exports = async (req, res) => {
         // Do not call YandexGPT here: its content_filter rejects these literary excerpts.
         const normalizeSpeechCheck = value => String(value || "").normalize("NFKC")
           .toLocaleLowerCase("ru-RU").replace(/ё/g, "е")
-          .replace(/[^\\p{L}\\p{N}]+/gu, " ").trim();
+          .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
         const extractQuotedSpeech = value => {
           const spans = [];
           const patterns = [/«([^»]+)»/g, /“([^”]+)”/g, /„([^“]+)“/g, /"([^"]+)"/g, /「([^」]+)」/g];
