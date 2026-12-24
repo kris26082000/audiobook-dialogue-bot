@@ -835,16 +835,54 @@ async function runAlignment(chatId) {
     const words = Array.isArray(transcript.words) ? transcript.words : [];
     if (!words.length) {
       const raw = String(transcript.timedText || transcript.text || "");
-      const lines = raw.split("\\n");
+      const lines = raw.split(/\r?\n/);
       const center = Math.floor(((chunk.start + chunk.end) / 2 / Math.max(1, chapter.length)) * lines.length);
-      const radius = 700;
+      const radius = 450;
       const local = lines.slice(Math.max(0, center - radius), Math.min(lines.length, center + radius));
-      return { ...transcript, timedText: local.join("\\n"), text: local.join(" ") };
+      return { ...transcript, timedText: local.join("\n"), text: local.join(" ") };
     }
-    const center = Math.floor(((chunk.start + chunk.end) / 2 / Math.max(1, chapter.length)) * words.length);
-    const radius = 650;
-    const localWords = words.slice(Math.max(0, center - radius), Math.min(words.length, center + radius));
-    const timedText = localWords.map(word => "[" + (Number(word.startMs || 0) / 1000).toFixed(3) + "s] " + word.text).join("\\n");
+    // Locate the transcript window by lexical overlap with this chapter chunk.
+    // Character-position ratios are unreliable when narration omits dialogue,
+    // when ASR expands/contracts phrases, or when chapter text contains asides.
+    const chapterTokens = normalizeAnchorTokens(chunk.text).filter(token => token.length >= 3);
+    const chapterFrequency = new Map();
+    for (const token of chapterTokens) chapterFrequency.set(token, (chapterFrequency.get(token) || 0) + 1);
+    const transcriptTokens = words.map(word => normalizeAnchorTokens(word.text)[0] || "");
+    const transcriptFrequency = new Map();
+    for (const token of transcriptTokens) {
+      if (token) transcriptFrequency.set(token, (transcriptFrequency.get(token) || 0) + 1);
+    }
+    const windowSize = Math.min(words.length, Math.max(360, Math.min(900, Math.ceil(chapterTokens.length * 1.45 + 120))));
+    const weights = transcriptTokens.map(token => {
+      const chapterCount = chapterFrequency.get(token) || 0;
+      if (!chapterCount) return 0;
+      const transcriptCount = transcriptFrequency.get(token) || 1;
+      const rarity = Math.log(1 + words.length / (transcriptCount + 1));
+      return rarity / Math.sqrt(chapterCount);
+    });
+    const prefix = new Array(weights.length + 1).fill(0);
+    for (let i = 0; i < weights.length; i++) prefix[i + 1] = prefix[i] + weights[i];
+    const expectedStart = Math.floor(((chunk.start + chunk.end) / 2 / Math.max(1, chapter.length)) * words.length - windowSize / 2);
+    let bestStart = 0;
+    let bestScore = -1;
+    let bestDistance = Infinity;
+    const lastStart = Math.max(0, words.length - windowSize);
+    for (let start = 0; start <= lastStart; start++) {
+      const score = prefix[start + windowSize] - prefix[start];
+      const distance = Math.abs(start - expectedStart);
+      if (score > bestScore + 0.0001 || (Math.abs(score - bestScore) <= 0.0001 && distance < bestDistance)) {
+        bestScore = score;
+        bestStart = start;
+        bestDistance = distance;
+      }
+    }
+    const localWords = words.slice(bestStart, bestStart + windowSize);
+    console.info("Selected transcript window for chapter chunk", {
+      chatId, chapterStart: chunk.start, chapterEnd: chunk.end,
+      transcriptStartWord: bestStart, transcriptEndWord: bestStart + localWords.length,
+      overlapScore: Number(bestScore.toFixed(2)), windowWords: localWords.length
+    });
+    const timedText = localWords.map(word => "[" + (Number(word.startMs || 0) / 1000).toFixed(3) + "s] " + word.text).join("\n");
     return { ...transcript, words: localWords, timedText, text: localWords.map(word => word.text).join(" ") };
   };
   for (let batchStart = 0; batchStart < chunks.length; batchStart += 1) {
