@@ -5,7 +5,12 @@ const path = require("path");
 const { execFile } = require("child_process");
 const { promisify } = require("util");
 const execFileAsync = promisify(execFile);
-const ffmpegPath = require("ffmpeg-static");
+let ffmpegPath = null;
+try {
+  ffmpegPath = require("ffmpeg-static");
+} catch (error) {
+  console.error("ffmpeg-static unavailable; non-assembly commands remain available:", error.message);
+}
 
 const TG = "https://api.telegram.org";
 const YANDEX_GPT = "https://ai.api.cloud.yandex.net/v1/chat/completions";
