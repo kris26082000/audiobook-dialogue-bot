@@ -1166,7 +1166,7 @@ module.exports = async (req, res) => {
           : (typeof content === "string" ? content.trim() : (content && typeof content === "object" ? JSON.stringify(content) : ""));
         let validationJson = content && typeof content === "object" && !Array.isArray(content) && Array.isArray(content.approved)
           ? content : null;
-        const cleanValidationText = validationText.replace(/^\\x60{3}(?:json)?\\s*/i, "").replace(/\\s*\\x60{3}$/i, "").trim();
+        const cleanValidationText = validationText.replace(/^\x60{3}(?:json)?\s*/i, "").replace(/\s*\x60{3}$/i, "").trim();
         const parseCandidate = candidate => {
           try {
             const parsed = JSON.parse(candidate);
