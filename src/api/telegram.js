@@ -129,7 +129,7 @@ async function startSpeechRecognition(objectKey, mimeType) {
   const types = { "audio/ogg": "OGG_OPUS", "audio/opus": "OGG_OPUS", "audio/mpeg": "MP3",
     "audio/mp3": "MP3", "audio/mp4": "MP4", "audio/x-m4a": "MP4", "audio/wav": "WAV",
     "audio/x-wav": "WAV", "audio/flac": "FLAC" };
-  const recognitionModel = { model: "general" };
+  const recognitionModel = { model: "general", language_restriction: { restriction_type: "WHITELIST", language_code: ["ru-RU"] } };
   if (types[mimeType]) recognitionModel.audio_format = { container_audio: { container_audio_type: types[mimeType] } };
   const response = await fetch("https://stt.api.cloud.yandex.net/stt/v3/recognizeFileAsync", {
     method: "POST",
@@ -176,10 +176,7 @@ function buildTranscript(events) {
     const a = refinements.length ? e.finalRefinement.normalizedText.alternatives[0] : e.final.alternatives[0];
     return a.text || "";
   }).filter(Boolean).join(" ").replace(/\s+/g, " ").trim() || words.map(w => w.text).join(" ");
-  const timedText = words.map(w => {
-    const s = Math.floor(w.startMs / 1000);
-    return "[" + String(Math.floor(s / 60)).padStart(2,"0") + ":" + String(s % 60).padStart(2,"0") + "] " + w.text;
-  }).join("\n");
+  const timedText = words.map(w => "[" + (w.startMs / 1000).toFixed(3) + "s] " + w.text).join("\n");
   return { text, words, timedText, eventsCount: events.length };
 }
 
@@ -244,7 +241,7 @@ async function runAlignment(chatId) {
     "Если место или сам пропуск неуверенные, добавь в review, не выдавай это за подтверждённый пропуск.",
     "Верни только JSON: {\"missing\":[{\"text\":\"...\",\"after\":\"...\",\"before\":\"...\",\"insertAtMs\":12345,\"confidence\":0.95,\"reason\":\"...\"}],\"review\":[{\"text\":\"...\",\"reason\":\"...\"}]}",
     "\nИСХОДНАЯ ГЛАВА:\n" + chapter,
-    "\nТРАНСКРИПТ:\n" + transcript.text
+    "\nТРАНСКРИПТ С ТАЙМКОДАМИ:\n" + (transcript.timedText || transcript.text)
   ].join("\n");
   const response = await fetch(YANDEX_GPT, {
     method: "POST",
@@ -294,7 +291,7 @@ module.exports = async (req, res) => {
       await send(chatId,
         "Привет! Я помощник для монтажа аудиокниг.\n\n" +
         "Отправь аудиофайл до 20 МБ — я сохраню его и запущу распознавание через Yandex SpeechKit.\n" +
-        "Затем отправь полный текст главы файлом .txt или сообщением. Команды: /status, /transcript, /help.\n\n" +
+        "Затем отправь полный текст главы файлом .txt или сообщением. Команды: /status, /transcript, /align, /help.\n\n" +
         "/test — проверить YandexGPT\n/storage_test — проверить хранилище");
       return res.status(200).send("ok");
     }
