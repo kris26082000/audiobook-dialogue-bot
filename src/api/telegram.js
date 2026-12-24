@@ -821,10 +821,16 @@ module.exports = async (req, res) => {
       const candidatesToGenerate = candidates.slice(0, 5);
       let blockedAuthorText = 0;
       if (candidatesToGenerate.length) {
+        for (let i = candidatesToGenerate.length - 1; i >= 0; i--) {
+          if (!String(candidatesToGenerate[i].item.sourceExcerpt || "").trim()) {
+            candidatesToGenerate.splice(i, 1);
+            blockedAuthorText++;
+          }
+        }
         const validationPayload = candidatesToGenerate.map((entry, index) => ({
           index: index,
           speaker: entry.item.speaker || "",
-          sourceExcerpt: String(entry.item.sourceExcerpt || entry.item.text || ""),
+          sourceExcerpt: String(entry.item.sourceExcerpt || ""),
           spokenText: String(entry.segment.spokenText || "")
         }));
         const validationResponse = await fetch(YANDEX_GPT, {
