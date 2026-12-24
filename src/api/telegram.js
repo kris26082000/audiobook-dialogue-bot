@@ -413,29 +413,26 @@ function resolveSegmentAnchor(segment, transcriptWords) {
     return previous[b.length];
   };
   const findMatches = (target, side) => {
-    if (!target.length) return [];
+    if (target.length < 2) return [];
     const matches = [];
-    const minLength = Math.max(1, target.length - 1);
-    const maxLength = target.length + 1;
-    const maxErrors = target.length < 3 ? 0 :
-      target.length < 5 ? 1 : Math.max(1, Math.floor(target.length * 0.2));
-    for (let start = 0; start < tokens.length; start++) {
-      for (let length = minLength; length <= maxLength && start + length <= tokens.length; length++) {
-        const window = tokens.slice(start, start + length);
-        const errors = editDistance(target, window);
-        if (errors > maxErrors) continue;
-        matches.push({ start, end: start + length - 1, errors,
-          boundary: side === "before" ? start + length - 1 : start });
+    for (let coverage = Math.min(8, target.length); coverage >= 2; coverage--) {
+      const phrase = side === "before" ? target.slice(-coverage) : target.slice(0, coverage);
+      const minLength = Math.max(2, phrase.length - 1);
+      const maxLength = phrase.length + 1;
+      const maxErrors = phrase.length < 3 ? 0 : phrase.length < 5 ? 1 : Math.max(1, Math.floor(phrase.length * 0.2));
+      for (let start = 0; start < tokens.length; start++) {
+        for (let length = minLength; length <= maxLength && start + length <= tokens.length; length++) {
+          const errors = editDistance(phrase, tokens.slice(start, start + length));
+          if (errors > maxErrors) continue;
+          matches.push({ start, end: start + length - 1, errors, coverage, boundary: side === "before" ? start + length - 1 : start });
+        }
       }
     }
     const best = new Map();
     for (const match of matches) {
       const key = String(match.boundary);
       const old = best.get(key);
-      if (!old || match.errors < old.errors ||
-          (match.errors === old.errors &&
-            Math.abs((match.end - match.start + 1) - target.length) <
-            Math.abs((old.end - old.start + 1) - target.length))) best.set(key, match);
+      if (!old || match.coverage > old.coverage || (match.coverage === old.coverage && match.errors < old.errors)) best.set(key, match);
     }
     return [...best.values()];
   };
@@ -468,6 +465,7 @@ function resolveSegmentAnchor(segment, transcriptWords) {
         const distance = Number.isFinite(proposed) ? Math.abs(at - proposed) : gapMs;
         candidates.push({ at, replaceUntilMs,
           errors: beforeMatch.errors + afterMatch.errors,
+          coverage: beforeMatch.coverage + afterMatch.coverage,
           distance, adjacent });
       }
     }
@@ -485,7 +483,7 @@ function resolveSegmentAnchor(segment, transcriptWords) {
     }
   }
   if (!candidates.length) return { ok: false, reason: "Не удалось сопоставить якоря before/after в допустимом временном интервале." };
-  candidates.sort((a, b) => a.errors - b.errors ||
+  candidates.sort((a, b) => (b.coverage || 0) - (a.coverage || 0) || a.errors - b.errors ||
     (a.adjacent === b.adjacent ? 0 : a.adjacent ? -1 : 1) || a.distance - b.distance);
   if (candidates.length > 1 && candidates[1].errors === candidates[0].errors &&
       candidates[1].adjacent === candidates[0].adjacent &&
@@ -669,6 +667,8 @@ async function runAlignment(chatId) {
     else if (isBetterDuplicate(item, deduplicated[duplicateIndex])) deduplicated[duplicateIndex] = item;
   }
   combined.missing = deduplicated;
+  const acceptedDialogueKeys = new Set(deduplicated.map(itemDialogueKey));
+  combined.review = (combined.review || []).filter(entry => !acceptedDialogueKeys.has(normalizeDialogue(entry.text)));
   // Sort by the first inserted segment, not by the order returned from parallel chunk passes.
   for (const item of combined.missing) {
     if (Array.isArray(item.segments)) {
