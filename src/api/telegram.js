@@ -416,6 +416,16 @@ function normalizeAnchorTokens(value) {
     .replace(/ё/g, "е").match(/[\p{L}\p{N}]+/gu) || [];
 }
 
+function splitTimedTextLines(value) {
+  return String(value || "").split(/\r?\n/);
+}
+
+function formatTimedWords(words) {
+  return (Array.isArray(words) ? words : []).map(word =>
+    "[" + (Number(word.startMs || 0) / 1000).toFixed(3) + "s] " + word.text
+  ).join("\n");
+}
+
 function shouldRetryAlignment(finishReason) {
   // A moderation block is not a malformed JSON response; retrying smaller
   // fragments cannot make this safe or useful and only wastes paid requests.
@@ -976,7 +986,7 @@ async function runAlignment(chatId) {
     const words = Array.isArray(transcript.words) ? transcript.words : [];
     if (!words.length) {
       const raw = String(transcript.timedText || transcript.text || "");
-      const lines = raw.split(/\\r?\\n/);
+      const lines = splitTimedTextLines(raw);
       const center = Math.floor(((chunk.start + chunk.end) / 2 / Math.max(1, chapter.length)) * lines.length);
       const radius = 350;
       const local = lines.slice(Math.max(0, center - radius), Math.min(lines.length, center + radius));
@@ -994,7 +1004,7 @@ async function runAlignment(chatId) {
       orderedCoverage: Number(selected.coverage.toFixed(3)),
       matchedWords: selected.matched, windowWords: localWords.length
     });
-    const timedText = localWords.map(word => "[" + (Number(word.startMs || 0) / 1000).toFixed(3) + "s] " + word.text).join("\\n");
+    const timedText = formatTimedWords(localWords);
     return { ...transcript, words: localWords, timedText, text: localWords.map(word => word.text).join(" ") };
   };
   for (let batchStart = 0; batchStart < chunks.length; batchStart += 1) {
@@ -2013,5 +2023,5 @@ module.exports = async (req, res) => {
 };
 
 module.exports.processUploadedAudio = processUploadedAudio;
-module.exports.__test = { normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, shouldRetryAlignment, makeModerationReview, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath };
+module.exports.__test = { normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, shouldRetryAlignment, makeModerationReview, splitTimedTextLines, formatTimedWords, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath };
 module.exports.config = { maxDuration: 300 };
