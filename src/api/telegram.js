@@ -426,7 +426,7 @@ async function runAlignment(chatId) {
   let answer = data.choices?.[0]?.message?.content || "";
   const parseAlignmentJson = value => {
     const source = String(value || "").replace(/﻿/g, "").trim();
-    const fenced = source.match(/```(?:json)?\\s*([\\s\\S]*?)\\s*```/i);
+    const fenced = source.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
     const candidate = fenced ? fenced[1] : source;
     const start = candidate.indexOf("{");
     if (start < 0) return null;
@@ -435,7 +435,7 @@ async function runAlignment(chatId) {
       const ch = candidate[i];
       if (quoted) {
         if (escaped) escaped = false;
-        else if (ch === "\\\\") escaped = true;
+        else if (ch === "\\") escaped = true;
         else if (ch === '"') quoted = false;
         continue;
       }
