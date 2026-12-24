@@ -763,6 +763,32 @@ module.exports = async (req, res) => {
         "/test — проверить YandexGPT\n/storage_test — проверить хранилище");
       return res.status(200).send("ok");
     }
+    if (text.startsWith("/setspeaker")) {
+      const raw = text.replace(/^\/setspeaker(?:@\\w+)?\\s*/i, "");
+      const parts = raw.split("|").map(x => x.trim());
+      const itemNumber = Number(parts[0]);
+      const character = parts[1];
+      if (!Number.isInteger(itemNumber) || itemNumber < 1 || !character) {
+        await send(chatId, "Формат: /setspeaker номер_реплики | Персонаж\\nНапример: /setspeaker 14 | Мальсибер");
+        return res.status(200).send("ok");
+      }
+      const job = await readJson("jobs/" + chatId + "/active.json");
+      if (!job) throw new Error("Сначала загрузи аудио и выполни /align.");
+      const alignmentKey = "jobs/" + chatId + "/" + job.id + "-alignment.json";
+      const alignment = await readJson(alignmentKey);
+      if (!alignment || !Array.isArray(alignment.missing) || !alignment.missing[itemNumber - 1]) {
+        throw new Error("Реплика с таким номером не найдена. Проверь список через /align.");
+      }
+      const assignments = await getVoiceAssignments(chatId);
+      const voice = findCharacterVoice(assignments, character);
+      if (!voice) throw new Error("Для «" + character + "» не назначен голос. Сначала назначь его через /setvoice.");
+      const item = alignment.missing[itemNumber - 1];
+      const previousSpeaker = item.speaker || "не определён";
+      item.speaker = voice.character || character;
+      await saveJson(alignmentKey, alignment);
+      await send(chatId, "Говорящий исправлен для реплики " + itemNumber + ": «" + previousSpeaker + "» → «" + item.speaker + "».\\nТеперь нажми «Генерация», чтобы создать недостающий фрагмент голосом этого персонажа.");
+      return res.status(200).send("ok");
+    }
     if (text.startsWith("/setvoice")) {
       const parts = text.replace(/^\/setvoice(?:@\w+)?\s*/i, "").split("|").map(x => x.trim());
       if (parts.length < 2 || !parts[0] || !parts[1]) {
