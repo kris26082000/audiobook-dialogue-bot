@@ -423,13 +423,60 @@ async function runAlignment(chatId) {
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error("YandexGPT alignment failed (" + response.status + "): " + JSON.stringify(data).slice(0, 300));
-  const answer = data.choices?.[0]?.message?.content || "";
-  const first = answer.indexOf("{");
-  const last = answer.lastIndexOf("}");
-  if (first < 0 || last <= first) throw new Error("YandexGPT вернул ответ без JSON. Повтори /align.");
-  let alignment;
-  try { alignment = JSON.parse(answer.slice(first, last + 1)); }
-  catch (_) { throw new Error("YandexGPT вернул невалидный JSON. Повтори /align."); }
+  let answer = data.choices?.[0]?.message?.content || "";
+  const parseAlignmentJson = value => {
+    const source = String(value || "").replace(/﻿/g, "").trim();
+    const fenced = source.match(/```(?:json)?\\s*([\\s\\S]*?)\\s*```/i);
+    const candidate = fenced ? fenced[1] : source;
+    const start = candidate.indexOf("{");
+    if (start < 0) return null;
+    let depth = 0, quoted = false, escaped = false;
+    for (let i = start; i < candidate.length; i++) {
+      const ch = candidate[i];
+      if (quoted) {
+        if (escaped) escaped = false;
+        else if (ch === "\\\\") escaped = true;
+        else if (ch === '"') quoted = false;
+        continue;
+      }
+      if (ch === '"') quoted = true;
+      else if (ch === "{") depth++;
+      else if (ch === "}" && --depth === 0) {
+        try {
+          const parsed = JSON.parse(candidate.slice(start, i + 1));
+          if (parsed && Array.isArray(parsed.missing) && Array.isArray(parsed.review)) return parsed;
+        } catch (_) { return null; }
+      }
+    }
+    return null;
+  };
+  let alignment = parseAlignmentJson(answer);
+  if (!alignment) {
+    // Ask the model to repair only its structured output; do not rerun the full chapter analysis.
+    const repairResponse = await fetch(YANDEX_GPT, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "Authorization": "Api-Key " + process.env.YANDEX_API_KEY,
+        "OpenAI-Project": folder
+      },
+      body: JSON.stringify({
+        model: "gpt://" + folder + "/yandexgpt-5.1",
+        max_tokens: 8000,
+        temperature: 0,
+        stream: false,
+        messages: [{ role: "user", content:
+          "Исправь следующий ответ в строгий валидный JSON без Markdown и пояснений. Сохрани все данные и структуру. Обязательные корневые массивы missing и review. Каждый missing должен содержать segments (массив). Не додумывай и не добавляй данные. Если ответ обрезан и восстановить его нельзя, верни минимальный валидный объект {\\"missing\\":[],\\"review\\":[{\\"text\\":\\"Ответ модели был обрезан или повреждён\\",\\"reason\\":\\"Не удалось восстановить полный JSON\\ "}]}.\\n\\nОТВЕТ ДЛЯ ИСПРАВЛЕНИЯ:\\n" + String(answer).slice(0, 24000)
+        }]
+      })
+    });
+    const repairedData = await repairResponse.json().catch(() => ({}));
+    if (repairResponse.ok) {
+      answer = repairedData.choices?.[0]?.message?.content || "";
+      alignment = parseAlignmentJson(answer);
+    }
+  }
+  if (!alignment) throw new Error("YandexGPT не смог вернуть полный JSON. Повтори «Поиск реплик»; исходные аудио и текст сохранены.");
   alignment.createdAt = new Date().toISOString();
   alignment.jobId = job.id;
   await saveJson("jobs/" + chatId + "/" + job.id + "-alignment.json", alignment);
