@@ -4,6 +4,7 @@ const os = require("os");
 const path = require("path");
 const { execFile } = require("child_process");
 const { promisify } = require("util");
+const { createUploadToken } = require("../upload-auth");
 const execFileAsync = promisify(execFile);
 let ffmpegPath = null;
 try {
@@ -40,6 +41,7 @@ const BOT_KEYBOARD = {
 };
 const BOT_COMMANDS = [
   { command: "status", description: "Проверить распознавание аудио" },
+  { command: "upload", description: "Загрузить аудио больше 20 МБ" },
   { command: "transcript", description: "Показать текст и таймкоды" },
   { command: "align", description: "Найти пропущенные реплики" },
   { command: "generate", description: "Сгенерировать реплики" },
@@ -345,6 +347,41 @@ function getAudio(message) {
     return { fileId: message.document.file_id, name: message.document.file_name || "audio-file", type: message.document.mime_type };
   }
   return null;
+}
+
+function createLargeUploadUrl(chatId) {
+  const host = process.env.RAILWAY_PUBLIC_DOMAIN || "audiobook-dialogue-bot-production.up.railway.app";
+  const token = createUploadToken(chatId, process.env.TELEGRAM_WEBHOOK_SECRET);
+  return "https://" + host + "/upload?token=" + encodeURIComponent(token);
+}
+
+async function processUploadedAudio(chatId, bytes, name, mimeType) {
+  if (!Buffer.isBuffer(bytes) || !bytes.length) throw new Error("Аудиофайл пуст.");
+  if (bytes.length > 250 * 1024 * 1024) throw new Error("Максимальный размер аудио — 250 МБ.");
+  const safeName = String(name || "audio.mp3").replace(/[^\p{L}\p{N}._-]/gu, "_").slice(0, 100) || "audio";
+  const contentType = String(mimeType || "audio/mpeg").split(";")[0].trim().toLowerCase();
+  if (!contentType.startsWith("audio/") && contentType !== "application/octet-stream") {
+    throw new Error("Поддерживаются только аудиофайлы.");
+  }
+  const jobId = Date.now() + "-" + crypto.randomBytes(4).toString("hex");
+  const objectKey = "telegram/" + chatId + "/" + jobId + "-" + safeName;
+  await uploadToYandex(objectKey, bytes, contentType);
+  const uploadedJob = { id: jobId, chatId, audioKey: objectKey, size: bytes.length, mimeType: contentType,
+    status: "starting", createdAt: new Date().toISOString() };
+  try {
+    const operation = await startSpeechRecognition(objectKey, contentType);
+    uploadedJob.operationId = operation.id;
+    uploadedJob.status = "processing";
+    await saveJson("jobs/" + chatId + "/active.json", uploadedJob);
+    await send(chatId, "Аудио сохранено (" + (bytes.length / 1024 / 1024).toFixed(1) +
+      " МБ). SpeechKit начал распознавание. Когда закончится, отправь /status.");
+  } catch (sttError) {
+    uploadedJob.status = "failed";
+    uploadedJob.error = sttError.message || "неизвестная ошибка";
+    await saveJson("jobs/" + chatId + "/active.json", uploadedJob);
+    await send(chatId, "Аудио сохранено, но распознавание не запустилось: " + uploadedJob.error.slice(0, 700));
+  }
+  return { jobId, status: uploadedJob.status, size: bytes.length };
 }
 
 async function testYandexGPT(chatId) {
@@ -1535,9 +1572,14 @@ module.exports = async (req, res) => {
       await configureBotCommands();
       await send(chatId,
         "Привет! Я помощник для монтажа аудиокниг.\n\n" +
-        "Отправь аудиофайл до 20 МБ — я сохраню его и запущу распознавание через Yandex SpeechKit.\n" +
+        "Отправь аудио до 20 МБ прямо в чат. Для больших файлов используй /upload — откроется защищённая страница загрузки без ручной нарезки.\n" +
         "Затем отправь полный текст главы файлом .txt или сообщением. Основные шаги доступны кнопками внизу: проверка, расшифровка, поиск реплик, генерация, прослушивание и сборка.\n\n" +
-        "/test — проверить YandexGPT\n/storage_test — проверить хранилище");
+        "/upload — загрузить большое аудио\n/test — проверить YandexGPT\n/storage_test — проверить хранилище");
+      return res.status(200).send("ok");
+    }
+    if (text === "/upload") {
+      const uploadUrl = createLargeUploadUrl(chatId);
+      await send(chatId, "Загрузи часовую начитку через защищённую страницу. Выбери MP3/M4A/WAV — вручную делить файл не нужно. Ссылка действует 20 минут:\n" + uploadUrl);
       return res.status(200).send("ok");
     }
     if (/^\/redo(?:@\w+)?(?:\s|$)/i.test(text)) {
@@ -1864,7 +1906,7 @@ module.exports = async (req, res) => {
       return res.status(200).send("ok");
     }
     if (text === "/help") {
-      await send(chatId, "Команды:\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты\n/generate — озвучить найденные реплики\n/redo номер[.часть] | инструкция — перегенерировать одну фразу с новой подачей\n/acceptreview номер | Персонаж — принять реплику из проверки с известным говорящим\n/listen — прослушать уже созданные фрагменты\n/assemble — проверить и собрать аудиокнигу\n/voices [поиск] — каталог голосов Fish Audio\n/setvoice Персонаж | ID | алиасы — назначить голос\n/characters — список назначений\n/unsetvoice Персонаж — сбросить назначение\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
+      await send(chatId, "Команды:\n/upload — загрузить большое аудио без нарезки\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты\n/generate — озвучить найденные реплики\n/redo номер[.часть] | инструкция — перегенерировать одну фразу с новой подачей\n/acceptreview номер | Персонаж — принять реплику из проверки с известным говорящим\n/listen — прослушать уже созданные фрагменты\n/assemble — проверить и собрать аудиокнигу\n/voices [поиск] — каталог голосов Fish Audio\n/setvoice Персонаж | ID | алиасы — назначить голос\n/characters — список назначений\n/unsetvoice Персонаж — сбросить назначение\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
       return res.status(200).send("ok");
     }
     if (text === "/status") {
@@ -1938,25 +1980,18 @@ module.exports = async (req, res) => {
       return res.status(200).send("ok");
     }
 
-    await send(chatId, "Получила аудио. Сохраняю файл и запускаю распознавание речи…");
-    const bytes = await downloadTelegramFile(audio.fileId);
-    const safeName = audio.name.replace(/[^\p{L}\p{N}._-]/gu, "_").slice(0, 100) || "audio";
-    const jobId = Date.now() + "-" + crypto.randomBytes(4).toString("hex");
-    const objectKey = "telegram/" + chatId + "/" + jobId + "-" + safeName;
-    await uploadToYandex(objectKey, bytes, audio.type);
-    const uploadedJob = { id: jobId, chatId, audioKey: objectKey, size: bytes.length, mimeType: audio.type,
-      status: "starting", createdAt: new Date().toISOString() };
+    let bytes;
     try {
-      const operation = await startSpeechRecognition(objectKey, audio.type);
-      uploadedJob.operationId = operation.id;
-      uploadedJob.status = "processing";
-      await saveJson("jobs/" + chatId + "/active.json", uploadedJob);
-      await send(chatId, "Аудио сохранено. SpeechKit начал распознавание. Когда закончится, отправь /status.");
-    } catch (sttError) {
-      uploadedJob.status = "failed"; uploadedJob.error = sttError.message || "неизвестная ошибка";
-      await saveJson("jobs/" + chatId + "/active.json", uploadedJob);
-      await send(chatId, "Аудио сохранено, но распознавание не запустилось: " + uploadedJob.error.slice(0, 700));
+      bytes = await downloadTelegramFile(audio.fileId);
+    } catch (downloadError) {
+      if (/20 MB download limit/i.test(String(downloadError.message || downloadError))) {
+        await send(chatId, "Этот файл больше лимита Telegram Bot API. Нажми ссылку ниже, чтобы загрузить его целиком без нарезки:\n" + createLargeUploadUrl(chatId));
+        return res.status(200).send("ok");
+      }
+      throw downloadError;
     }
+    await send(chatId, "Получила аудио. Сохраняю файл и запускаю распознавание речи…");
+    await processUploadedAudio(chatId, bytes, audio.name, audio.type);
     return res.status(200).send("ok");
   } catch (error) {
     console.error("Telegram webhook processing failed:", error);
@@ -1965,5 +2000,6 @@ module.exports = async (req, res) => {
   }
 };
 
+module.exports.processUploadedAudio = processUploadedAudio;
 module.exports.__test = { normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath };
 module.exports.config = { maxDuration: 300 };
