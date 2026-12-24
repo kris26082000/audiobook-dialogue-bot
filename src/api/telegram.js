@@ -1145,7 +1145,7 @@ module.exports = async (req, res) => {
           }
           // Russian prose commonly marks dialogue with an em dash rather than quotes.
           // Accept only text on a dash-led dialogue clause, not arbitrary narration.
-          const dashPattern = /(?:^|[\n\r]|,\\s*)[—–]\\s*([^—–\n\r]+)/g;
+          const dashPattern = /(?:^|[\n\r]|,\s*)[—–]\s*([^—–\n\r]+)/g;
           let dashMatch;
           while ((dashMatch = dashPattern.exec(source)) !== null) spans.push(dashMatch[1]);
           return spans.map(normalizeSpeechCheck).filter(Boolean);
