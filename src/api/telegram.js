@@ -43,6 +43,7 @@ const BOT_COMMANDS = [
   { command: "transcript", description: "Показать текст и таймкоды" },
   { command: "align", description: "Найти пропущенные реплики" },
   { command: "generate", description: "Сгенерировать реплики" },
+  { command: "redo", description: "Перегенерировать одну реплику с новой подачей" },
   { command: "listen", description: "Прослушать готовые фрагменты" },
   { command: "assemble", description: "Проверить и собрать главу" },
   { command: "characters", description: "Посмотреть назначенные голоса" },
@@ -853,6 +854,63 @@ module.exports = async (req, res) => {
         "/test — проверить YandexGPT\n/storage_test — проверить хранилище");
       return res.status(200).send("ok");
     }
+    if (/^\/redo(?:@\w+)?(?:\s|$)/i.test(text)) {
+      const raw = text.replace(/^\/redo(?:@\w+)?\s*/i, "");
+      const parts = raw.split("|").map(x => x.trim());
+      const target = parts[0] || "";
+      const directionNote = parts.slice(1).join(" | ").trim();
+      const match = target.match(/^(\d+)(?:\.(\d+))?$/);
+      if (!match || !directionNote) {
+        await send(chatId, "Формат: /redo номер[.часть] | новая инструкция по подаче\nНапример: /redo 7 | Тихо, с придыханием, без крика\nДля второй части реплики: /redo 7.2 | Более насмешливо, с паузой перед последними словами");
+        return res.status(200).send("ok");
+      }
+      const job = await readJson("jobs/" + chatId + "/active.json");
+      if (!job || job.status !== "done") throw new Error("Сначала загрузи главу и дождись распознавания.");
+      const alignmentKey = "jobs/" + chatId + "/" + job.id + "-alignment.json";
+      const alignment = await readJson(alignmentKey);
+      const itemIndex = Number(match[1]) - 1;
+      const item = alignment && alignment.missing && alignment.missing[itemIndex];
+      if (!item) throw new Error("Реплика " + match[1] + " не найдена. Номер бери из списка /align.");
+      const segments = Array.isArray(item.segments) && item.segments.length
+        ? item.segments : [{ spokenText: item.spokenText, audioKey: item.audioKey, deliveryDirection: item.deliveryDirection }];
+      let segmentIndex;
+      if (match[2]) segmentIndex = Number(match[2]) - 1;
+      else if (segments.length === 1) segmentIndex = 0;
+      else throw new Error("В этой реплике " + segments.length + " частей. Укажи номер части, например /redo " + match[1] + ".2 | Тише, с придыханием.");
+      const segment = segments[segmentIndex];
+      if (!segment || !String(segment.spokenText || "").trim()) throw new Error("Указанная часть не найдена или в ней нет текста для озвучивания.");
+      const assignments = await getVoiceAssignments(chatId);
+      const voice = findCharacterVoice(assignments, item.speaker);
+      if (!voice || !voice.referenceId) throw new Error("Для «" + (item.speaker || "этого персонажа") + "» не назначен голос. Сначала исправь голос через /setspeaker и /setvoice.");
+      const originalDirection = String(segment.deliveryDirection || item.deliveryDirection || "").trim();
+      const combinedDirection = [originalDirection, "Уточнение пользователя для этой перегенерации: " + directionNote]
+        .filter(Boolean).join(" Дополнительная режиссёрская поправка: ");
+      await send(chatId, "Перегенерирую только реплику " + match[1] +
+        (segments.length > 1 ? ", часть " + (segmentIndex + 1) : "") +
+        ". Остальные фрагменты не меняю.\nТекст: «" + String(segment.spokenText).slice(0, 250) + "»");
+      const audio = await synthesizeFish(String(segment.spokenText).trim(), voice.referenceId, combinedDirection);
+      const suffix = String(itemIndex + 1).padStart(3, "0") + "-" + String(segmentIndex + 1).padStart(2, "0");
+      const audioKey = "jobs/" + chatId + "/" + job.id + "-redo-" + suffix + "-" + Date.now() + ".mp3";
+      await uploadToYandex(audioKey, audio, "audio/mpeg");
+      const previousAudioKey = segment.audioKey || item.audioKey || null;
+      segment.audioKey = audioKey;
+      segment.voiceTitle = voice.voiceTitle;
+      segment.deliveryDirection = combinedDirection;
+      segment.lastRedoAt = new Date().toISOString();
+      segment.redoHistory = [...(segment.redoHistory || []), {
+        instruction: directionNote, previousAudioKey, audioKey, createdAt: segment.lastRedoAt
+      }].slice(-10);
+      if (Array.isArray(item.segments)) item.segments[segmentIndex] = segment;
+      else {
+        item.audioKey = audioKey;
+        item.voiceTitle = voice.voiceTitle;
+        item.deliveryDirection = combinedDirection;
+      }
+      await saveJson(alignmentKey, alignment);
+      await send(chatId, "Готово! Новая версия реплики сохранена. Сейчас отправлю её на прослушивание.\nПосле того как докрутишь все нужные фразы, нажми «Сборка» ещё раз — в итоговую главу попадут последние версии фрагментов.");
+      await sendAudio(chatId, audioKey, "Перегенерация — реплика " + match[1] + (segments.length > 1 ? "." + (segmentIndex + 1) : ""), item.speaker || "Персонаж");
+      return res.status(200).send("ok");
+    }
     if (/^\/setspeaker(?:@\w+)?(?:\s|$)/i.test(text)) {
       const raw = text.replace(/^\/setspeaker(?:@\w+)?\s*/i, "");
       const parts = raw.split("|").map(x => x.trim());
@@ -1083,7 +1141,7 @@ module.exports = async (req, res) => {
       return res.status(200).send("ok");
     }
     if (text === "/help") {
-      await send(chatId, "Команды:\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты\n/generate — озвучить найденные реплики\n/listen — прослушать уже созданные фрагменты\n/assemble — проверить и собрать аудиокнигу\n/voices [поиск] — каталог голосов Fish Audio\n/setvoice Персонаж | ID | алиасы — назначить голос\n/characters — список назначений\n/unsetvoice Персонаж — сбросить назначение\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
+      await send(chatId, "Команды:\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты\n/generate — озвучить найденные реплики\n/redo номер[.часть] | инструкция — перегенерировать одну фразу с новой подачей\n/listen — прослушать уже созданные фрагменты\n/assemble — проверить и собрать аудиокнигу\n/voices [поиск] — каталог голосов Fish Audio\n/setvoice Персонаж | ID | алиасы — назначить голос\n/characters — список назначений\n/unsetvoice Персонаж — сбросить назначение\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
       return res.status(200).send("ok");
     }
     if (text === "/status") {
