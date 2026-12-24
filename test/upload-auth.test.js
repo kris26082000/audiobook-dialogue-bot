@@ -40,3 +40,14 @@ test("moderation-blocked alignment fragments are not retried", () => {
   assert.match(review.review[0].reason, /фильтром безопасности/);
   assert.equal(review.review[0].text, "— реплика из чувствительного фрагмента");
 });
+
+test("timed transcript formatting uses real line breaks", () => {
+  const { splitTimedTextLines, formatTimedWords } = require("../src/api/telegram").__test;
+  const timed = formatTimedWords([
+    { text: "Гермиона", startMs: 1200 },
+    { text: "сказала", startMs: 1800 }
+  ]);
+  assert.equal(timed, "[1.200s] Гермиона\n[1.800s] сказала");
+  assert.deepEqual(splitTimedTextLines(timed), ["[1.200s] Гермиона", "[1.800s] сказала"]);
+  assert.deepEqual(splitTimedTextLines("первая\r\nвторая"), ["первая", "вторая"]);
+});
