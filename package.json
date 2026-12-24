@@ -1,5 +1,8 @@
 {
   "name": "audiobook-dialogue-bot",
   "version": "1.0.0",
-  "private": true
+  "private": true,
+  "dependencies": {
+    "ffmpeg-static": "^5.2.0"
+  }
 }
