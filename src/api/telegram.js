@@ -29,10 +29,10 @@ async function telegramCall(method, body) {
 
 const BOT_KEYBOARD = {
   keyboard: [
-    [{ text: "/status" }, { text: "/transcript" }],
-    [{ text: "/align" }, { text: "/generate" }],
-    [{ text: "/listen" }, { text: "/assemble" }],
-    [{ text: "/characters" }, { text: "/help" }]
+    [{ text: "Проверка" }, { text: "Расшифровка" }],
+    [{ text: "Поиск реплик" }, { text: "Генерация" }],
+    [{ text: "Прослушивание" }, { text: "Сборка" }],
+    [{ text: "Голоса" }, { text: "Помощь" }]
   ],
   resize_keyboard: true,
   is_persistent: true,
@@ -592,7 +592,18 @@ module.exports = async (req, res) => {
   const chatId = message.chat.id;
 
   try {
-    const text = (message.text || message.caption || "").trim();
+    const incomingText = (message.text || message.caption || "").trim();
+    const buttonCommands = {
+      "Проверка": "/status",
+      "Расшифровка": "/transcript",
+      "Поиск реплик": "/align",
+      "Генерация": "/generate",
+      "Прослушивание": "/listen",
+      "Сборка": "/assemble",
+      "Голоса": "/characters",
+      "Помощь": "/help"
+    };
+    const text = buttonCommands[incomingText] || incomingText;
     if (text === "/start" || text.startsWith("/start ")) {
       await configureBotCommands();
       await send(chatId,
