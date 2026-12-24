@@ -19,6 +19,23 @@ async function send(chatId, text) {
   return telegramCall("sendMessage", { chat_id: chatId, text: String(text).slice(0, 4000) });
 }
 
+async function sendAudio(chatId, audioKey, title, performer) {
+  const audio = await storageRequest("GET", audioKey);
+  if (!audio) throw new Error("Аудиофайл не найден: " + audioKey);
+  const form = new FormData();
+  form.append("chat_id", String(chatId));
+  form.append("audio", new Blob([audio], { type: "audio/mpeg" }), audioKey.split("/").pop());
+  if (title) form.append("title", String(title).slice(0, 64));
+  if (performer) form.append("performer", String(performer).slice(0, 64));
+  const response = await fetch(TG + "/bot" + process.env.TELEGRAM_BOT_TOKEN + "/sendAudio", {
+    method: "POST",
+    body: form
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.ok) throw new Error("Telegram sendAudio failed: " + response.status);
+  return data.result;
+}
+
 function sha256(value) {
   return crypto.createHash("sha256").update(value).digest("hex");
 }
@@ -437,6 +454,29 @@ module.exports = async (req, res) => {
       }
       return res.status(200).send("ok");
     }
+    if (text === "/listen") {
+      const job = await readJson("jobs/" + chatId + "/active.json");
+      if (!job) throw new Error("Сначала загрузи аудио и дождись обработки.");
+      const alignmentKey = "jobs/" + chatId + "/" + job.id + "-alignment.json";
+      const alignment = await readJson(alignmentKey);
+      if (!alignment) throw new Error("Сначала выполни /align.");
+      const generated = (alignment.missing || []).filter(item => item.audioKey);
+      if (!generated.length) {
+        await send(chatId, "Пока нет созданных аудиофрагментов. Сначала запусти /generate.");
+        return res.status(200).send("ok");
+      }
+      await send(chatId, "Отправляю " + generated.length + " готовых фрагментов для прослушивания…");
+      let sent = 0;
+      for (const item of generated) {
+        const index = alignment.missing.indexOf(item) + 1;
+        await sendAudio(chatId, item.audioKey,
+          "Реплика " + index,
+          item.speaker || "Неизвестный персонаж");
+        sent++;
+      }
+      await send(chatId, "Готово: отправлено аудиофрагментов — " + sent + ". Прослушай их и отметь, где нужно поправить голос или подачу.");
+      return res.status(200).send("ok");
+    }
     if (text === "/generate") {
       const job = await readJson("jobs/" + chatId + "/active.json");
       if (!job || job.status !== "done") throw new Error("Сначала дождись распознавания аудио: /status.");
@@ -495,7 +535,7 @@ module.exports = async (req, res) => {
       return res.status(200).send("ok");
     }
     if (text === "/help") {
-      await send(chatId, "Команды:\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты\n/generate — озвучить найденные реплики\n/voices [поиск] — каталог голосов Fish Audio\n/setvoice Персонаж | ID | алиасы — назначить голос\n/characters — список назначений\n/unsetvoice Персонаж — сбросить назначение\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
+      await send(chatId, "Команды:\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты\n/generate — озвучить найденные реплики\n/listen — прослушать уже созданные фрагменты\n/voices [поиск] — каталог голосов Fish Audio\n/setvoice Персонаж | ID | алиасы — назначить голос\n/characters — список назначений\n/unsetvoice Персонаж — сбросить назначение\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
       return res.status(200).send("ok");
     }
     if (text === "/status") {
