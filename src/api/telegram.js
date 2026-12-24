@@ -432,25 +432,44 @@ async function assembleAudioTrack(originalBytes, mimeType, clips) {
     const outputPath = path.join(dir, "assembled.mp3");
     await fs.writeFile(originalPath, originalBytes);
     const originalDurationMs = await mediaDuration(originalPath);
+    const ordered = [...clips].sort((a, b) => a.insertAtMs - b.insertAtMs || a.index - b.index);
     const args = ["-hide_banner", "-y", "-i", originalPath];
-    for (let i = 0; i < clips.length; i++) {
+    for (let i = 0; i < ordered.length; i++) {
       const clipPath = path.join(dir, "clip-" + i + ".mp3");
-      await fs.writeFile(clipPath, clips[i].bytes);
-      clips[i].path = clipPath;
-      clips[i].durationMs = await mediaDuration(clipPath);
-      if (clips[i].insertAtMs + clips[i].durationMs > originalDurationMs + 100) {
-        throw new Error("Реплика " + clips[i].index + " выходит за конец исходной дорожки. Сборка остановлена.");
+      await fs.writeFile(clipPath, ordered[i].bytes);
+      ordered[i].durationMs = await mediaDuration(clipPath);
+      if (ordered[i].insertAtMs > originalDurationMs) {
+        throw new Error("Таймкод реплики " + ordered[i].index + " находится за пределами исходной дорожки. Сборка остановлена.");
       }
       args.push("-i", clipPath);
     }
-    const filters = ["[0:a]aresample=44100[base]"];
-    for (let i = 0; i < clips.length; i++) {
-      const delay = Math.max(0, Math.round(clips[i].insertAtMs));
-      filters.push("[" + (i + 1) + ":a]aresample=44100,adelay=delays=" + delay + ":all=1[clip" + i + "]");
+    const sourceLabels = Array.from({ length: ordered.length + 1 }, (_, i) => "[src" + i + "]");
+    const filters = ["[0:a]asplit=" + sourceLabels.length + sourceLabels.join("")];
+    const parts = [];
+    let cursorMs = 0;
+    let partCount = 0;
+    for (let i = 0; i < ordered.length; i++) {
+      const atMs = Math.max(cursorMs, ordered[i].insertAtMs);
+      if (atMs - cursorMs > 5) {
+        const label = "part" + partCount++;
+        filters.push(sourceLabels[i] + "atrim=start=" + (cursorMs / 1000).toFixed(3) +
+          ":end=" + (atMs / 1000).toFixed(3) +
+          ",asetpts=PTS-STARTPTS,aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[" + label + "]");
+        parts.push("[" + label + "]");
+      }
+      const clipLabel = "clip" + i;
+      filters.push("[" + (i + 1) + ":a]asetpts=PTS-STARTPTS,aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[" + clipLabel + "]");
+      parts.push("[" + clipLabel + "]");
+      cursorMs = atMs;
     }
-    const inputs = ["[base]", ...clips.map((_, i) => "[clip" + i + "]")].join("");
-    filters.push(inputs + "amix=inputs=" + (clips.length + 1) +
-      ":duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[out]");
+    if (originalDurationMs - cursorMs > 5) {
+      const label = "part" + partCount++;
+      filters.push(sourceLabels[ordered.length] + "atrim=start=" + (cursorMs / 1000).toFixed(3) +
+        ",asetpts=PTS-STARTPTS,aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[" + label + "]");
+      parts.push("[" + label + "]");
+    }
+    if (!parts.length) throw new Error("Не удалось сформировать последовательность аудиофрагментов.");
+    filters.push(parts.join("") + "concat=n=" + parts.length + ":v=0:a=1,alimiter=limit=0.95[out]");
     args.push("-filter_complex", filters.join(";"), "-map", "[out]",
       "-c:a", "libmp3lame", "-b:a", "128k", "-ar", "44100", "-write_xing", "0", outputPath);
     try {
@@ -460,7 +479,7 @@ async function assembleAudioTrack(originalBytes, mimeType, clips) {
     }
     const output = await fs.readFile(outputPath);
     if (!output.length) throw new Error("FFmpeg создал пустой итоговый файл.");
-    return { bytes: output, durationMs: originalDurationMs };
+    return { bytes: output, durationMs: originalDurationMs + ordered.reduce((sum, clip) => sum + clip.durationMs, 0) };
   } finally {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
