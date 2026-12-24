@@ -42,6 +42,6 @@ module.exports = async (req, res) => {
     service: "audiobook-dialogue-bot",
     configured,
     telegram,
-    stage: "telegram-audio-upload"
+    stage: "telegram-audio-upload-speechkit-transcription-chapter-alignment"
   });
 };
