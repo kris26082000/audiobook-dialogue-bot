@@ -434,18 +434,16 @@ module.exports = async (req, res) => {
       const alignment = await readJson(alignmentKey);
       if (!alignment) throw new Error("Сначала выполни /align.");
       const assignments = await getVoiceAssignments(chatId);
-      const eligible = (alignment.missing || []).filter(item =>
-        !item.audioKey && Number(item.confidence || 0) >= 0.85 && item.speaker);
+      const highConfidence = (alignment.missing || []).filter(item =>
+        !item.audioKey && Number(item.confidence || 0) >= 0.85);
+      const ready = highConfidence.map(item => ({ item, voice: findCharacterVoice(assignments, item.speaker) }))
+        .filter(entry => entry.voice);
+      const unresolved = highConfidence.filter(item => !findCharacterVoice(assignments, item.speaker))
+        .map(item => item.speaker || "говорящий не определён");
       const prepared = [];
-      const unresolved = [];
-      for (const item of (alignment.missing || [])) {
-        if (item.audioKey || Number(item.confidence || 0) < 0.85) continue;
-        const voice = findCharacterVoice(assignments, item.speaker);
-        if (!voice) unresolved.push(item.speaker || "говорящий не определён");
-      }
-      for (const item of eligible.slice(0, 5)) {
-        const voice = findCharacterVoice(assignments, item.speaker);
-        if (!voice) continue;
+      for (const entry of ready.slice(0, 5)) {
+        const item = entry.item;
+        const voice = entry.voice;
         const audio = await synthesizeFish(String(item.text || ""), voice.referenceId);
         const index = alignment.missing.indexOf(item) + 1;
         const audioKey = "jobs/" + chatId + "/" + job.id + "-dialogue-" + String(index).padStart(3, "0") + ".mp3";
@@ -455,12 +453,12 @@ module.exports = async (req, res) => {
         prepared.push({ speaker: item.speaker, audioKey });
       }
       await saveJson(alignmentKey, alignment);
-      let report = "Создано аудиофрагментов: " + prepared.length + ".\\n";
-      if (prepared.length) report += prepared.map(x => "• " + x.speaker + " — " + x.audioKey.split("/").pop()).join("\\n") + "\\n";
-      if (unresolved.length) report += "\\nНе назначен голос или не определён говорящий: " + [...new Set(unresolved)].slice(0, 8).join(", ");
-      if (eligible.length > 5) report += "\\nОсталось ещё " + (eligible.length - 5) + " фрагм. Запусти /generate повторно.";
+      let report = "Создано аудиофрагментов: " + prepared.length + ".\n";
+      if (prepared.length) report += prepared.map(x => "• " + x.speaker + " — " + x.audioKey.split("/").pop()).join("\n") + "\n";
+      if (unresolved.length) report += "\nНе назначен голос или не определён говорящий: " + [...new Set(unresolved)].slice(0, 8).join(", ");
+      if (ready.length > 5) report += "\nОсталось ещё " + (ready.length - 5) + " фрагм. Запусти /generate повторно.";
       if (!prepared.length && !unresolved.length) report += "Нет уверенных пропусков с определённым говорящим для синтеза.";
-      report += "\\n\\nФайлы сохранены отдельно; автоматическая вставка в исходную дорожку — следующий этап.";
+      report += "\n\nФайлы сохранены отдельно; автоматическая вставка в исходную дорожку — следующий этап.";
       await send(chatId, report.slice(0, 3900));
       return res.status(200).send("ok");
     }
