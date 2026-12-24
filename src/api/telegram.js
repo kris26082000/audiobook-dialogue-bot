@@ -1789,4 +1789,5 @@ module.exports = async (req, res) => {
   }
 };
 
+module.exports.__test = { normalizeAnchorTokens, splitDialogueFromSourceExcerpt, resolveSegmentAnchor };
 module.exports.config = { maxDuration: 300 };
