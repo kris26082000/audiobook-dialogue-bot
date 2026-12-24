@@ -1374,6 +1374,7 @@ module.exports = async (req, res) => {
             blockedAuthorText++;
           }
         }
+      }
       // Apply the strict speech check to the full queue before taking a batch.
       // Otherwise the first five rejected items can starve valid items later in the queue.
       const eligibleRemaining = candidatesToGenerate.length;
