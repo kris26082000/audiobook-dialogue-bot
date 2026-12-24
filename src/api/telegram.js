@@ -399,19 +399,22 @@ async function runAlignment(chatId) {
   if (!chunks.length) throw new Error("Текст главы пуст.");
   const combined = { missing: [], review: [] };
   const seen = new Set();
-  for (let index = 0; index < chunks.length; index++) {
-    const part = await runAlignmentSingle(chatId, chunks[index], transcript, job);
-    for (const item of (part.missing || [])) {
-      const normalized = String(item.spokenText || item.text || "").normalize("NFKC").toLocaleLowerCase("ru-RU").replace(/ё/g,"е").replace(/[^\p{L}\p{N}]+/gu," ").trim();
-      const time = Number(item.insertAtMs || (item.segments && item.segments[0] && item.segments[0].insertAtMs) || 0);
-      const key = normalized + "|" + Math.round(time / 3000);
-      if (!normalized || seen.has(key)) continue;
-      seen.add(key);
-      combined.missing.push(item);
-    }
-    for (const item of (part.review || [])) {
-      const key = String(item.text || "").normalize("NFKC").toLocaleLowerCase("ru-RU").replace(/ё/g,"е").replace(/[^\p{L}\p{N}]+/gu," ").trim();
-      if (!combined.review.some(existing => String(existing.text || "").normalize("NFKC").toLocaleLowerCase("ru-RU").replace(/ё/g,"е").replace(/[^\p{L}\p{N}]+/gu," ").trim() === key)) combined.review.push(item);
+  for (let batchStart = 0; batchStart < chunks.length; batchStart += 3) {
+    const batch = chunks.slice(batchStart, batchStart + 3);
+    const results = await Promise.all(batch.map(chunk => runAlignmentSingle(chatId, chunk, transcript, job)));
+    for (const part of results) {
+      for (const item of (part.missing || [])) {
+        const normalized = String(item.spokenText || item.text || "").normalize("NFKC").toLocaleLowerCase("ru-RU").replace(/ё/g,"е").replace(/[^\\p{L}\\p{N}]+/gu," ").trim();
+        const time = Number(item.insertAtMs || (item.segments && item.segments[0] && item.segments[0].insertAtMs) || 0);
+        const key = normalized + "|" + Math.round(time / 3000);
+        if (!normalized || seen.has(key)) continue;
+        seen.add(key);
+        combined.missing.push(item);
+      }
+      for (const item of (part.review || [])) {
+        const key = String(item.text || "").normalize("NFKC").toLocaleLowerCase("ru-RU").replace(/ё/g,"е").replace(/[^\\p{L}\\p{N}]+/gu," ").trim();
+        if (!combined.review.some(existing => String(existing.text || "").normalize("NFKC").toLocaleLowerCase("ru-RU").replace(/ё/g,"е").replace(/[^\\p{L}\\p{N}]+/gu," ").trim() === key)) combined.review.push(item);
+      }
     }
   }
   combined.createdAt = new Date().toISOString();
