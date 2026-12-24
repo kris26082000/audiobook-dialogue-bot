@@ -475,6 +475,11 @@ function validateAndResolveAlignmentAnchors(alignment, transcript) {
 }
 
 async function runAlignment(chatId) {
+  // Keep existing generated MP3 references when refreshing text/timing alignment.
+  const activeJobBefore = await readJson("jobs/" + chatId + "/active.json");
+  const previousAlignmentKey = activeJobBefore
+    ? "jobs/" + chatId + "/" + activeJobBefore.id + "-alignment.json" : null;
+  const previousAlignment = previousAlignmentKey ? await readJson(previousAlignmentKey) : null;
   const chapterBytes = await storageRequest("GET", "projects/" + chatId + "/chapter.txt");
   if (!chapterBytes) throw new Error("Сначала отправь полный текст главы файлом .txt или сообщением.");
   const job = await readJson("jobs/" + chatId + "/active.json");
@@ -563,6 +568,48 @@ async function runAlignment(chatId) {
     return (at === null ? Number.MAX_SAFE_INTEGER : at) -
       (bt === null ? Number.MAX_SAFE_INTEGER : bt);
   });
+  // Reattach previously generated audio by exact normalized spoken text + speaker.
+  // Never synthesize again during /align; unmatched new/changed segments remain ungenerated.
+  if (previousAlignment && Array.isArray(previousAlignment.missing)) {
+    const normAudioText = value => String(value || "").normalize("NFKC")
+      .toLocaleLowerCase("ru-RU").replace(/ё/g, "е")
+      .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    const previousSegments = [];
+    for (const oldItem of previousAlignment.missing) {
+      const oldSpeaker = normAudioText(oldItem.speaker);
+      const oldParts = Array.isArray(oldItem.segments) && oldItem.segments.length
+        ? oldItem.segments : [oldItem];
+      for (const oldPart of oldParts) {
+        if (oldPart.audioKey && normAudioText(oldPart.spokenText)) {
+          previousSegments.push({
+            speaker: oldSpeaker,
+            text: normAudioText(oldPart.spokenText),
+            audioKey: oldPart.audioKey,
+            voiceTitle: oldPart.voiceTitle,
+            deliveryDirection: oldPart.deliveryDirection
+          });
+        }
+      }
+    }
+    const usedAudio = new Set();
+    for (const item of combined.missing) {
+      const speaker = normAudioText(item.speaker);
+      const parts = Array.isArray(item.segments) && item.segments.length ? item.segments : [item];
+      for (const part of parts) {
+        const spoken = normAudioText(part.spokenText);
+        if (!spoken || part.audioKey) continue;
+        const match = previousSegments.find((oldPart, index) =>
+          !usedAudio.has(index) && oldPart.speaker === speaker && oldPart.text === spoken);
+        if (match) {
+          const index = previousSegments.indexOf(match);
+          usedAudio.add(index);
+          part.audioKey = match.audioKey;
+          if (match.voiceTitle) part.voiceTitle = match.voiceTitle;
+          if (match.deliveryDirection && !part.deliveryDirection) part.deliveryDirection = match.deliveryDirection;
+        }
+      }
+    }
+  }
   combined.createdAt = new Date().toISOString();
   combined.jobId = job.id;
   combined.chunkCount = chunks.length;
