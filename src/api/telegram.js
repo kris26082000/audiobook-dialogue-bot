@@ -1,4 +1,11 @@
 const crypto = require("crypto");
+const fs = require("fs/promises");
+const os = require("os");
+const path = require("path");
+const { execFile } = require("child_process");
+const { promisify } = require("util");
+const execFileAsync = promisify(execFile);
+const ffmpegPath = require("ffmpeg-static");
 
 const TG = "https://api.telegram.org";
 const YANDEX_GPT = "https://ai.api.cloud.yandex.net/v1/chat/completions";
@@ -393,6 +400,124 @@ async function runAlignment(chatId) {
   return alignment;
 }
 
+
+function parseMediaDuration(stderr) {
+  const match = String(stderr || "").match(/Duration:\\s*(\\d+):(\\d+):(\\d+(?:\\.\\d+)?)/);
+  if (!match) throw new Error("Не удалось определить длительность одного из аудиофайлов.");
+  return (Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3])) * 1000;
+}
+async function mediaDuration(filePath) {
+  try {
+    const result = await execFileAsync(ffmpegPath, ["-hide_banner", "-i", filePath, "-f", "null", "-"], {
+      timeout: 30000, maxBuffer: 2 * 1024 * 1024
+    });
+    return parseMediaDuration(result.stderr);
+  } catch (error) {
+    const stderr = error.stderr || "";
+    if (stderr) return parseMediaDuration(stderr);
+    throw new Error("FFmpeg не смог прочитать аудиофайл: " + String(error.message || error).slice(0, 180));
+  }
+}
+function audioExtension(mimeType) {
+  const types = { "audio/mpeg": ".mp3", "audio/mp3": ".mp3", "audio/ogg": ".ogg",
+    "audio/opus": ".opus", "audio/wav": ".wav", "audio/x-wav": ".wav",
+    "audio/mp4": ".m4a", "audio/x-m4a": ".m4a", "audio/flac": ".flac" };
+  return types[mimeType] || ".audio";
+}
+async function assembleAudioTrack(originalBytes, mimeType, clips) {
+  if (!ffmpegPath) throw new Error("FFmpeg не найден в сборке. Проверь зависимость ffmpeg-static.");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "audiobook-"));
+  try {
+    const originalPath = path.join(dir, "original" + audioExtension(mimeType));
+    const outputPath = path.join(dir, "assembled.mp3");
+    await fs.writeFile(originalPath, originalBytes);
+    const originalDurationMs = await mediaDuration(originalPath);
+    const args = ["-hide_banner", "-y", "-i", originalPath];
+    for (let i = 0; i < clips.length; i++) {
+      const clipPath = path.join(dir, "clip-" + i + ".mp3");
+      await fs.writeFile(clipPath, clips[i].bytes);
+      clips[i].path = clipPath;
+      clips[i].durationMs = await mediaDuration(clipPath);
+      if (clips[i].insertAtMs + clips[i].durationMs > originalDurationMs + 100) {
+        throw new Error("Реплика " + clips[i].index + " выходит за конец исходной дорожки. Сборка остановлена.");
+      }
+      args.push("-i", clipPath);
+    }
+    const filters = ["[0:a]aresample=44100[base]"];
+    for (let i = 0; i < clips.length; i++) {
+      const delay = Math.max(0, Math.round(clips[i].insertAtMs));
+      filters.push("[" + (i + 1) + ":a]aresample=44100,adelay=delays=" + delay + ":all=1[clip" + i + "]");
+    }
+    const inputs = ["[base]", ...clips.map((_, i) => "[clip" + i + "]")].join("");
+    filters.push(inputs + "amix=inputs=" + (clips.length + 1) +
+      ":duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[out]");
+    args.push("-filter_complex", filters.join(";"), "-map", "[out]",
+      "-c:a", "libmp3lame", "-b:a", "128k", "-ar", "44100", "-write_xing", "0", outputPath);
+    try {
+      await execFileAsync(ffmpegPath, args, { timeout: 240000, maxBuffer: 8 * 1024 * 1024 });
+    } catch (error) {
+      throw new Error("Ошибка FFmpeg при сборке: " + String(error.stderr || error.message || error).slice(-700));
+    }
+    const output = await fs.readFile(outputPath);
+    if (!output.length) throw new Error("FFmpeg создал пустой итоговый файл.");
+    return { bytes: output, durationMs: originalDurationMs };
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+async function runAssembly(chatId) {
+  const job = await readJson("jobs/" + chatId + "/active.json");
+  if (!job || job.status !== "done" || !job.audioKey) {
+    throw new Error("Не найдена завершённая задача с исходной аудиодорожкой.");
+  }
+  const alignmentKey = "jobs/" + chatId + "/" + job.id + "-alignment.json";
+  const alignment = await readJson(alignmentKey);
+  if (!alignment || !Array.isArray(alignment.missing) || !alignment.missing.length) {
+    throw new Error("Нет списка пропущенных реплик. Сначала выполни /align.");
+  }
+  const issues = [];
+  const clips = [];
+  for (let i = 0; i < alignment.missing.length; i++) {
+    const item = alignment.missing[i] || {};
+    const label = "Реплика " + (i + 1) + (item.speaker ? " (" + item.speaker + ")" : "");
+    const timestamp = Number(item.insertAtMs);
+    if (!item.audioKey) issues.push(label + ": нет аудиофайла");
+    if (!Number.isFinite(timestamp) || timestamp < 0) issues.push(label + ": нет корректного таймкода");
+    if (typeof item.spokenText !== "string" || !item.spokenText.trim()) issues.push(label + ": нет текста произносимой реплики");
+    if (item.audioKey && Number.isFinite(timestamp) && timestamp >= 0) {
+      try {
+        const bytes = await storageRequest("GET", item.audioKey);
+        if (!bytes || !bytes.length) issues.push(label + ": аудиофайл не найден в хранилище");
+        else clips.push({ index: i + 1, insertAtMs: timestamp, bytes });
+      } catch (error) {
+        issues.push(label + ": не удалось проверить аудио (" + String(error.message || error).slice(0, 120) + ")");
+      }
+    }
+  }
+  if (issues.length) {
+    const detail = issues.slice(0, 25).map(x => "• " + x).join("\n");
+    await send(chatId, "Сборку не начинаю: проверка нашла " + issues.length +
+      " проблем. Ничего не пропущено молча.\n\n" + detail +
+      (issues.length > 25 ? "\n…и ещё " + (issues.length - 25) : "") +
+      "\n\nИсправь недостающие фрагменты и снова отправь /assemble.");
+    return;
+  }
+  await send(chatId, "Проверка пройдена: " + clips.length +
+    " из " + alignment.missing.length + " реплик имеют аудио и таймкоды. Начинаю сборку…");
+  const original = await storageRequest("GET", job.audioKey);
+  if (!original) throw new Error("Исходная аудиодорожка не найдена в хранилище.");
+  const assembled = await assembleAudioTrack(original, job.mimeType, clips);
+  const outputKey = "jobs/" + chatId + "/" + job.id + "-assembled.mp3";
+  await uploadToYandex(outputKey, assembled.bytes, "audio/mpeg");
+  job.assembledKey = outputKey;
+  job.assembledAt = new Date().toISOString();
+  job.assembledClipCount = clips.length;
+  await saveJson("jobs/" + chatId + "/active.json", job);
+  await send(chatId, "Сборка завершена. Вставлено реплик: " + clips.length +
+    ". Исходная дорожка сохранена без изменений. Отправляю итоговый файл…");
+  await sendAudio(chatId, outputKey, "Аудиокнига — собранная глава", "Audiobook Dialogue Bot");
+}
+
 module.exports = async (req, res) => {
   console.log("Telegram webhook request", { method: req.method, hasBody: Boolean(req.body), hasSecretHeader: Boolean(req.headers["x-telegram-bot-api-secret-token"]) });
   if (req.method !== "POST") return res.status(405).send("Method Not Allowed");
@@ -483,6 +608,10 @@ module.exports = async (req, res) => {
         sent++;
       }
       await send(chatId, "Готово: отправлено аудиофрагментов — " + sent + ". Прослушай их и отметь, где нужно поправить голос или подачу.");
+      return res.status(200).send("ok");
+    }
+    if (text === "/assemble") {
+      await runAssembly(chatId);
       return res.status(200).send("ok");
     }
     if (text === "/generate") {
