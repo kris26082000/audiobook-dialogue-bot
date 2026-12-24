@@ -2,7 +2,7 @@ name: Tests
 
 on:
   push:
-    branches: ["main", "stabilize-audio-pipeline"]
+    branches: ["main", "stabilize-audio-pipeline", "fix/monotonic-dialogue-alignment"]
   pull_request:
 
 jobs:
