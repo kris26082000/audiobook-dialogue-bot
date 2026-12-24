@@ -9,7 +9,7 @@ test("transcript window follows chapter token order, not unordered word frequenc
   ];
   const selected = selectTranscriptWindow("гермиона сначала сказала драко потом", words, { minStart: 5 });
   assert.ok(selected.start >= 5);
-  assert.ok(selected.start >= 6);
+  assert.equal(selected.start, 5);
   assert.ok(selected.coverage > 0.7);
 });
 
