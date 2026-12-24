@@ -386,7 +386,8 @@ async function runAlignment(chatId) {
   }
   const prompt = [
     "Ты редактор аудиокниг и специалист по разметке прямой речи. Сопоставь полный текст главы с транскриптом начитки, в которой некоторые реплики персонажей пропущены.",
-    "Найди только отсутствующие в начитке реплики, которые персонажи действительно произносят вслух. Не считай различия пунктуации, регистра, сокращений и близкие ASR-ошибки пропусками.",
+    "Найди ВСЕ отсутствующие в начитке реплики персонажей. Не ограничивай количество результатов: проверь каждую реплику в главе, включая короткие ответы, междометия и отдельные фразы. Не считай различия пунктуации, регистра, сокращений и близкие ASR-ошибки пропусками.",
+    "Не пропускай реплики из-за того, что они похожи на повествование. Но в spokenText и каждом segments[].spokenText включай только дословные слова, которые персонаж произносит вслух. Авторские ремарки, теги речи, действия, жесты, мысли и косвенную речь запрещено включать в синтез. Если в одном фрагменте смешаны речь и ремарка, раздели на отдельные непрерывные сегменты; если нельзя надёжно разделить — отправь в review.",
     "КРИТИЧЕСКИ ВАЖНО: разделяй прямую речь персонажа и авторскую речь. В text/spokenText включай ТОЛЬКО слова, которые персонаж произносит вслух. Никогда не включай слова автора: 'сказал он', 'протянул Мальсибер', 'подходя ближе', 'усмехнулась Гермиона', 'прошептал', описания жестов, действий, взгляда, эмоций и т.п.",
     "Пример: '— Грейнджер, — протянул Мальсибер, подходя ближе, — неужели ты без своего надзирателя?' Поле spokenText должно быть ровно 'Грейнджер, неужели ты без своего надзирателя?' Поле sourceExcerpt может содержать весь исходный фрагмент с авторской вставкой, но sourceExcerpt НИКОГДА не синтезируется.",
     "КРИТИЧЕСКОЕ ПРАВИЛО РАСПОЛОЖЕНИЯ: не объединяй в один аудиофайл части прямой речи, если между ними стоит авторская ремарка, которую чтец произносит в исходной начитке. Для каждой непрерывной отсутствующей части прямой речи создай отдельный объект в segments, со своим точным insertAtMs, before/after и deliveryDirection. Например: «— Грейнджер, — протянул Мальсибер, подходя ближе, — неужели ты без своего надзирателя?» Если транскрипт содержит авторскую фразу «протянул Мальсибер, подходя ближе», а обе части прямой речи отсутствуют, верни ДВА сегмента: «Грейнджер,» с таймкодом ДО слов авторской ремарки и «неужели ты без своего надзирателя?» с таймкодом ПОСЛЕ ремарки. Не ставь обе части в один таймкод и не синтезируй их одним файлом. Если одна часть уже присутствует в транскрипте, не синтезируй её повторно. Слова автора должны остаться в исходной дорожке между вставками.",
@@ -415,8 +416,8 @@ async function runAlignment(chatId) {
     },
     body: JSON.stringify({
       model: "gpt://" + folder + "/yandexgpt-5.1",
-      max_tokens: 4000,
-      temperature: 0.1,
+      max_tokens: 8000,
+      temperature: 0,
       stream: false,
       messages: [{ role: "user", content: prompt }]
     })
@@ -776,8 +777,48 @@ module.exports = async (req, res) => {
           candidates.push({ item, segment, itemIndex, segmentIndex, voice });
         }
       }
+      const candidatesToGenerate = candidates.slice(0, 5);
+      let blockedAuthorText = 0;
+      if (candidatesToGenerate.length) {
+        const validationPayload = candidatesToGenerate.map((entry, index) => ({
+          index: index,
+          speaker: entry.item.speaker || "",
+          sourceExcerpt: String(entry.item.sourceExcerpt || entry.item.text || ""),
+          spokenText: String(entry.segment.spokenText || "")
+        }));
+        const validationResponse = await fetch(YANDEX_GPT, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Authorization": "Api-Key " + process.env.YANDEX_API_KEY,
+            "OpenAI-Project": (process.env.YANDEX_FOLDER_ID || "").trim()
+          },
+          body: JSON.stringify({
+            model: "gpt://" + (process.env.YANDEX_FOLDER_ID || "").trim() + "/yandexgpt-5.1",
+            max_tokens: 1200,
+            temperature: 0,
+            stream: false,
+            messages: [{ role: "user", content:
+              "Проверь каждый spokenText по sourceExcerpt. Верни только JSON {\\"approved\\":[индексы]}. В approved включай индекс ТОЛЬКО если весь spokenText — точные слова прямой речи персонажа, произносимые вслух. Не включай авторские ремарки, слова автора о том, кто что сказал, действия, жесты, описания, мысли и косвенную речь. Если spokenText содержит хотя бы часть авторского текста или смешивает речь с ремаркой, не одобряй его. Не делай вывод по одному стилю фразы: учитывай кавычки, тире и контекст исходного фрагмента. Если сомневаешься — исключи индекс.\n" + JSON.stringify(validationPayload)
+          }]
+          })
+        });
+        const validationData = await validationResponse.json().catch(() => ({}));
+        const validationText = validationData.choices && validationData.choices[0] && validationData.choices[0].message
+          ? validationData.choices[0].message.content || "" : "";
+        const approvedMatch = String(validationText).match(/"approved"\\s*:\\s*\\[([^\\]]*)\\]/);
+        if (!validationResponse.ok || !approvedMatch) {
+          throw new Error("Не удалось проверить, что фрагменты содержат только прямую речь. Синтез остановлен, чтобы не озвучить авторскую ремарку.");
+        }
+        const approvedIndexes = approvedMatch[1].split(",").map(value => Number(value.trim())).filter(value => Number.isInteger(value));
+        const approvedSet = new Set(approvedIndexes);
+        blockedAuthorText = candidatesToGenerate.length - approvedSet.size;
+        for (let i = candidatesToGenerate.length - 1; i >= 0; i--) {
+          if (!approvedSet.has(i)) candidatesToGenerate.splice(i, 1);
+        }
+      }
       const prepared = [];
-      for (const entry of candidates.slice(0, 5)) {
+      for (const entry of candidatesToGenerate) {
         const { item, segment, itemIndex, segmentIndex, voice } = entry;
         const audio = await synthesizeFish(String(segment.spokenText).trim(), voice.referenceId,
           segment.deliveryDirection || item.deliveryDirection);
@@ -797,6 +838,7 @@ module.exports = async (req, res) => {
       if (prepared.length) report += prepared.map(x => "• " + x.speaker + " — «" + String(x.text).slice(0, 90) + "»").join("\\n") + "\\n";
       if (unresolved.length) report += "\\nНе назначен голос или не определён говорящий: " + [...new Set(unresolved)].slice(0, 8).join(", ");
       if (excludedWithoutDialogue) report += "\\nБез отдельного текста произносимого фрагмента исключено из синтеза: " + excludedWithoutDialogue + ".";
+      if (blockedAuthorText) report += "\\nФрагментов с возможной авторской ремаркой отправлено на проверку без синтеза: " + blockedAuthorText + ".";
       if (candidates.length > 5) report += "\\nОсталось ещё " + (candidates.length - 5) + " фрагм. Запусти /generate повторно.";
       if (!prepared.length && !unresolved.length) report += "Нет уверенных пропусков с определённым говорящим для синтеза.";
       report += "\\n\\nКаждая часть, разделённая авторской ремаркой, сохраняется отдельным файлом и получает собственный таймкод.";
