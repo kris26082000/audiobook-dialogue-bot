@@ -23,6 +23,8 @@ module.exports = async (req, res) => {
         const info = data.result || {};
         telegram.webhookConfigured = Boolean(info.url);
         telegram.webhookHost = info.url ? new URL(info.url).host : null;
+        telegram.webhookPath = info.url ? new URL(info.url).pathname : null;
+        telegram.webhookMatchesExpectedRoute = info.url ? new URL(info.url).pathname === "/api/telegram" : false;
         telegram.pendingUpdates = Number(info.pending_update_count || 0);
         telegram.lastErrorDate = info.last_error_date || null;
         telegram.lastErrorMessage = info.last_error_message || null;
