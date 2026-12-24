@@ -415,6 +415,22 @@ function normalizeAnchorTokens(value) {
     .replace(/ё/g, "е").match(/[\p{L}\p{N}]+/gu) || [];
 }
 
+function shouldRetryAlignment(finishReason) {
+  // A moderation block is not a malformed JSON response; retrying smaller
+  // fragments cannot make this safe or useful and only wastes paid requests.
+  return finishReason !== "content_filter";
+}
+
+function makeModerationReview(chapter) {
+  return {
+    missing: [],
+    review: [{
+      text: String(chapter || "").trim(),
+      reason: "YandexGPT заблокировал этот фрагмент фильтром безопасности. Автоматически определить реплики здесь не удалось; проверьте вручную."
+    }]
+  };
+}
+
 
 function selectTranscriptWindow(chapterText, words, options = {}) {
   const tokens = normalizeAnchorTokens(chapterText).filter(token => token.length >= 2);
@@ -1305,10 +1321,16 @@ async function runAlignmentSingle(chatId, chapter, transcript, job, retryDepth =
   const repairWasUnrecoverable = alignment && Array.isArray(alignment.review) &&
     alignment.review.some(item => /поврежд|обрезан|неполный json/i.test(String(item.reason || item.text || "")));
   if (repairWasUnrecoverable) alignment = null;
+  const normalized = String(chapter || "").trim();
+  if (!alignment && !shouldRetryAlignment(initialChoice.finish_reason)) {
+    console.warn("YandexGPT moderation blocked alignment fragment; leaving it for manual review", {
+      chatId, chapterChars: normalized.length
+    });
+    return makeModerationReview(normalized);
+  }
   if (!alignment) {
     // A long model response can be truncated even when the request itself succeeds.
     // Split only the failing chapter fragment and retry each half independently.
-    const normalized = String(chapter || "").trim();
     const maxRetryDepth = 4;
     if (retryDepth < maxRetryDepth && normalized.length > 500) {
       const midpoint = Math.floor(normalized.length / 2);
@@ -1332,18 +1354,6 @@ async function runAlignmentSingle(chatId, chapter, transcript, job, retryDepth =
           review: [...(leftResult.review || []), ...(rightResult.review || [])]
         };
       }
-    }
-    if (initialChoice.finish_reason === "content_filter") {
-      console.warn("YandexGPT moderation blocked a short alignment fragment; leaving it for manual review", {
-        chatId, retryDepth, chapterChars: normalized.length
-      });
-      return {
-        missing: [],
-        review: [{
-          text: normalized,
-          reason: "YandexGPT заблокировал этот фрагмент фильтром безопасности. Автоматически определить реплики здесь не удалось; проверьте вручную."
-        }]
-      };
     }
     throw new Error("YandexGPT не смог вернуть полный JSON даже после автоматического дробления фрагмента. Исходные аудио и текст сохранены.");
   }
@@ -2001,5 +2011,5 @@ module.exports = async (req, res) => {
 };
 
 module.exports.processUploadedAudio = processUploadedAudio;
-module.exports.__test = { normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath };
+module.exports.__test = { normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, shouldRetryAlignment, makeModerationReview, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath };
 module.exports.config = { maxDuration: 300 };
