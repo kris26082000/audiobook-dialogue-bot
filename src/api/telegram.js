@@ -803,7 +803,7 @@ async function runAlignment(chatId) {
       if (boundary > cursor + Math.floor(chunkSize * 0.65)) end = boundary;
     }
     const chunk = chapter.slice(cursor, end).trim();
-    if (chunk) chunks.push(chunk);
+    if (chunk) chunks.push({ text: chunk, start: cursor, end });
     if (end >= chapter.length) break;
     cursor = Math.max(cursor + 1, end - overlap);
   }
@@ -827,9 +827,31 @@ async function runAlignment(chatId) {
     const parentTime = Number(item.insertAtMs);
     return Number.isFinite(parentTime) ? parentTime : null;
   };
+  // Send only the timed transcript window corresponding to this chapter fragment.
+  // The previous implementation sent the ENTIRE chapter transcript with every fragment;
+  // this exceeded YandexGPT's effective context budget and caused truncated JSON even
+  // after recursively shrinking the chapter text.
+  const makeLocalTranscript = chunk => {
+    const words = Array.isArray(transcript.words) ? transcript.words : [];
+    if (!words.length) {
+      const raw = String(transcript.timedText || transcript.text || "");
+      const lines = raw.split("\\n");
+      const center = Math.floor(((chunk.start + chunk.end) / 2 / Math.max(1, chapter.length)) * lines.length);
+      const radius = 700;
+      const local = lines.slice(Math.max(0, center - radius), Math.min(lines.length, center + radius));
+      return { ...transcript, timedText: local.join("\\n"), text: local.join(" ") };
+    }
+    const center = Math.floor(((chunk.start + chunk.end) / 2 / Math.max(1, chapter.length)) * words.length);
+    const radius = 650;
+    const localWords = words.slice(Math.max(0, center - radius), Math.min(words.length, center + radius));
+    const timedText = localWords.map(word => "[" + (Number(word.startMs || 0) / 1000).toFixed(3) + "s] " + word.text).join("\\n");
+    return { ...transcript, words: localWords, timedText, text: localWords.map(word => word.text).join(" ") };
+  };
   for (let batchStart = 0; batchStart < chunks.length; batchStart += 1) {
     const batch = chunks.slice(batchStart, batchStart + 1);
-    const results = await Promise.all(batch.map(chunk => runAlignmentSingle(chatId, chunk, transcript, job)));
+    const results = await Promise.all(batch.map(chunk =>
+      runAlignmentSingle(chatId, chunk.text, makeLocalTranscript(chunk), job)
+    ));
     for (const part of results) {
       for (const item of (part.missing || [])) {
         const dialogueKey = itemDialogueKey(item);
