@@ -4,6 +4,7 @@ const os = require("os");
 const path = require("path");
 const { execFile } = require("child_process");
 const { promisify } = require("util");
+const { createUploadToken } = require("../upload-auth");
 const execFileAsync = promisify(execFile);
 let ffmpegPath = null;
 try {
@@ -32,7 +33,7 @@ const BOT_KEYBOARD = {
     [{ text: "Проверка" }, { text: "Расшифровка" }],
     [{ text: "Поиск реплик" }, { text: "Генерация" }],
     [{ text: "Прослушивание" }, { text: "Сборка" }],
-    [{ text: "Голоса" }, { text: "Помощь" }]
+    [{ text: "Голоса" }, { text: "Большое аудио" }, { text: "Помощь" }]
   ],
   resize_keyboard: true,
   is_persistent: true,
@@ -40,6 +41,7 @@ const BOT_KEYBOARD = {
 };
 const BOT_COMMANDS = [
   { command: "status", description: "Проверить распознавание аудио" },
+  { command: "upload", description: "Загрузить аудио больше 20 МБ" },
   { command: "transcript", description: "Показать текст и таймкоды" },
   { command: "align", description: "Найти пропущенные реплики" },
   { command: "generate", description: "Сгенерировать реплики" },
@@ -197,6 +199,7 @@ async function synthesizeFish(text, referenceId, deliveryDirection) {
     body: JSON.stringify({
       text: (deliveryDirection ? "[" + String(deliveryDirection).replaceAll("[", " ").replaceAll("]", " ").replaceAll("<", " ").replaceAll(">", " ").trim().slice(0, 420) + "] " : "") + text,
       reference_id: referenceId,
+      language: "ru",
       format: "mp3",
       mp3_bitrate: 128
     })
@@ -347,6 +350,41 @@ function getAudio(message) {
   return null;
 }
 
+function createLargeUploadUrl(chatId) {
+  const host = process.env.RAILWAY_PUBLIC_DOMAIN || "audiobook-dialogue-bot-production.up.railway.app";
+  const token = createUploadToken(chatId, process.env.TELEGRAM_WEBHOOK_SECRET);
+  return "https://" + host + "/upload?token=" + encodeURIComponent(token);
+}
+
+async function processUploadedAudio(chatId, bytes, name, mimeType) {
+  if (!Buffer.isBuffer(bytes) || !bytes.length) throw new Error("Аудиофайл пуст.");
+  if (bytes.length > 250 * 1024 * 1024) throw new Error("Максимальный размер аудио — 250 МБ.");
+  const safeName = String(name || "audio.mp3").replace(/[^\p{L}\p{N}._-]/gu, "_").slice(0, 100) || "audio";
+  const contentType = String(mimeType || "audio/mpeg").split(";")[0].trim().toLowerCase();
+  if (!contentType.startsWith("audio/") && contentType !== "application/octet-stream") {
+    throw new Error("Поддерживаются только аудиофайлы.");
+  }
+  const jobId = Date.now() + "-" + crypto.randomBytes(4).toString("hex");
+  const objectKey = "telegram/" + chatId + "/" + jobId + "-" + safeName;
+  await uploadToYandex(objectKey, bytes, contentType);
+  const uploadedJob = { id: jobId, chatId, audioKey: objectKey, size: bytes.length, mimeType: contentType,
+    status: "starting", createdAt: new Date().toISOString() };
+  try {
+    const operation = await startSpeechRecognition(objectKey, contentType);
+    uploadedJob.operationId = operation.id;
+    uploadedJob.status = "processing";
+    await saveJson("jobs/" + chatId + "/active.json", uploadedJob);
+    await send(chatId, "Аудио сохранено (" + (bytes.length / 1024 / 1024).toFixed(1) +
+      " МБ). SpeechKit начал распознавание. Когда закончится, отправь /status.");
+  } catch (sttError) {
+    uploadedJob.status = "failed";
+    uploadedJob.error = sttError.message || "неизвестная ошибка";
+    await saveJson("jobs/" + chatId + "/active.json", uploadedJob);
+    await send(chatId, "Аудио сохранено, но распознавание не запустилось: " + uploadedJob.error.slice(0, 700));
+  }
+  return { jobId, status: uploadedJob.status, size: bytes.length };
+}
+
 async function testYandexGPT(chatId) {
   const key = process.env.YANDEX_API_KEY;
   const folder = (process.env.YANDEX_FOLDER_ID || "").trim();
@@ -376,6 +414,32 @@ async function testYandexGPT(chatId) {
 function normalizeAnchorTokens(value) {
   return String(value || "").normalize("NFKC").toLocaleLowerCase("ru-RU")
     .replace(/ё/g, "е").match(/[\p{L}\p{N}]+/gu) || [];
+}
+
+function splitTimedTextLines(value) {
+  return String(value || "").split(/\r?\n/);
+}
+
+function formatTimedWords(words) {
+  return (Array.isArray(words) ? words : []).map(word =>
+    "[" + (Number(word.startMs || 0) / 1000).toFixed(3) + "s] " + word.text
+  ).join("\n");
+}
+
+function shouldRetryAlignment(finishReason) {
+  // A moderation block is not a malformed JSON response; retrying smaller
+  // fragments cannot make this safe or useful and only wastes paid requests.
+  return finishReason !== "content_filter";
+}
+
+function makeModerationReview(chapter) {
+  return {
+    missing: [],
+    review: [{
+      text: String(chapter || "").trim(),
+      reason: "YandexGPT заблокировал этот фрагмент фильтром безопасности. Автоматически определить реплики здесь не удалось; проверьте вручную."
+    }]
+  };
 }
 
 
@@ -922,11 +986,11 @@ async function runAlignment(chatId) {
     const words = Array.isArray(transcript.words) ? transcript.words : [];
     if (!words.length) {
       const raw = String(transcript.timedText || transcript.text || "");
-      const lines = raw.split(/\\r?\\n/);
+      const lines = splitTimedTextLines(raw);
       const center = Math.floor(((chunk.start + chunk.end) / 2 / Math.max(1, chapter.length)) * lines.length);
       const radius = 350;
       const local = lines.slice(Math.max(0, center - radius), Math.min(lines.length, center + radius));
-      return { ...transcript, timedText: local.join("\\n"), text: local.join(" ") };
+      return { ...transcript, timedText: local.join("\n"), text: local.join(" ") };
     }
     const minStart = previousTranscriptStart < 0 ? 0 :
       Math.min(words.length - 1, previousTranscriptStart + Math.max(1, Math.floor(previousWindowSize * 0.48)));
@@ -940,7 +1004,7 @@ async function runAlignment(chatId) {
       orderedCoverage: Number(selected.coverage.toFixed(3)),
       matchedWords: selected.matched, windowWords: localWords.length
     });
-    const timedText = localWords.map(word => "[" + (Number(word.startMs || 0) / 1000).toFixed(3) + "s] " + word.text).join("\\n");
+    const timedText = formatTimedWords(localWords);
     return { ...transcript, words: localWords, timedText, text: localWords.map(word => word.text).join(" ") };
   };
   for (let batchStart = 0; batchStart < chunks.length; batchStart += 1) {
@@ -1255,7 +1319,7 @@ async function runAlignmentSingle(chatId, chapter, transcript, job, retryDepth =
           "Если ответ обрезан и восстановить его нельзя, верни объект с пустым missing и одним review, объясняющим, что исходный ответ повреждён.",
           "ОТВЕТ ДЛЯ ИСПРАВЛЕНИЯ:",
           String(answer).slice(0, 24000)
-        ].join("\\n") }],
+        ].join("\n") }],
         response_format: { type: "json_object" }
       })
     });
@@ -1268,10 +1332,16 @@ async function runAlignmentSingle(chatId, chapter, transcript, job, retryDepth =
   const repairWasUnrecoverable = alignment && Array.isArray(alignment.review) &&
     alignment.review.some(item => /поврежд|обрезан|неполный json/i.test(String(item.reason || item.text || "")));
   if (repairWasUnrecoverable) alignment = null;
+  const normalized = String(chapter || "").trim();
+  if (!alignment && !shouldRetryAlignment(initialChoice.finish_reason)) {
+    console.warn("YandexGPT moderation blocked alignment fragment; leaving it for manual review", {
+      chatId, chapterChars: normalized.length
+    });
+    return makeModerationReview(normalized);
+  }
   if (!alignment) {
     // A long model response can be truncated even when the request itself succeeds.
     // Split only the failing chapter fragment and retry each half independently.
-    const normalized = String(chapter || "").trim();
     const maxRetryDepth = 4;
     if (retryDepth < maxRetryDepth && normalized.length > 500) {
       const midpoint = Math.floor(normalized.length / 2);
@@ -1295,18 +1365,6 @@ async function runAlignmentSingle(chatId, chapter, transcript, job, retryDepth =
           review: [...(leftResult.review || []), ...(rightResult.review || [])]
         };
       }
-    }
-    if (initialChoice.finish_reason === "content_filter") {
-      console.warn("YandexGPT moderation blocked a short alignment fragment; leaving it for manual review", {
-        chatId, retryDepth, chapterChars: normalized.length
-      });
-      return {
-        missing: [],
-        review: [{
-          text: normalized,
-          reason: "YandexGPT заблокировал этот фрагмент фильтром безопасности. Автоматически определить реплики здесь не удалось; проверьте вручную."
-        }]
-      };
     }
     throw new Error("YandexGPT не смог вернуть полный JSON даже после автоматического дробления фрагмента. Исходные аудио и текст сохранены.");
   }
@@ -1528,6 +1586,7 @@ module.exports = async (req, res) => {
       "Прослушивание": "/listen",
       "Сборка": "/assemble",
       "Голоса": "/characters",
+      "Большое аудио": "/upload",
       "Помощь": "/help"
     };
     const text = buttonCommands[incomingText] || incomingText;
@@ -1535,9 +1594,14 @@ module.exports = async (req, res) => {
       await configureBotCommands();
       await send(chatId,
         "Привет! Я помощник для монтажа аудиокниг.\n\n" +
-        "Отправь аудиофайл до 20 МБ — я сохраню его и запущу распознавание через Yandex SpeechKit.\n" +
+        "Отправь аудио до 20 МБ прямо в чат. Для больших файлов используй /upload — откроется защищённая страница загрузки без ручной нарезки.\n" +
         "Затем отправь полный текст главы файлом .txt или сообщением. Основные шаги доступны кнопками внизу: проверка, расшифровка, поиск реплик, генерация, прослушивание и сборка.\n\n" +
-        "/test — проверить YandexGPT\n/storage_test — проверить хранилище");
+        "/upload — загрузить большое аудио\n/test — проверить YandexGPT\n/storage_test — проверить хранилище");
+      return res.status(200).send("ok");
+    }
+    if (text === "/upload") {
+      const uploadUrl = createLargeUploadUrl(chatId);
+      await send(chatId, "Загрузи часовую начитку через защищённую страницу. Выбери MP3/M4A/WAV — вручную делить файл не нужно. Ссылка действует 20 минут:\n" + uploadUrl);
       return res.status(200).send("ok");
     }
     if (/^\/redo(?:@\w+)?(?:\s|$)/i.test(text)) {
@@ -1620,7 +1684,7 @@ module.exports = async (req, res) => {
       const previousSpeaker = item.speaker || "не определён";
       item.speaker = voice.character || character;
       await saveJson(alignmentKey, alignment);
-      await send(chatId, "Говорящий исправлен для реплики " + itemNumber + ": «" + previousSpeaker + "» → «" + item.speaker + "».\\nТеперь нажми «Генерация», чтобы создать недостающий фрагмент голосом этого персонажа.");
+      await send(chatId, "Говорящий исправлен для реплики " + itemNumber + ": «" + previousSpeaker + "» → «" + item.speaker + "».\nТеперь нажми «Генерация», чтобы создать недостающий фрагмент голосом этого персонажа.");
       return res.status(200).send("ok");
     }
     if (/^\/acceptreview(?:@\w+)?(?:\s|$)/i.test(text)) {
@@ -1822,14 +1886,14 @@ module.exports = async (req, res) => {
         prepared.push({ speaker: item.speaker, text: segment.spokenText, audioKey });
       }
       await saveJson(alignmentKey, alignment);
-      let report = "Создано аудиофрагментов: " + prepared.length + ".\\n";
-      if (prepared.length) report += prepared.map(x => "• " + x.speaker + " — «" + String(x.text).slice(0, 90) + "»").join("\\n") + "\\n";
-      if (unresolved.length) report += "\\nНе назначен голос или не определён говорящий: " + [...new Set(unresolved)].slice(0, 8).join(", ");
-      if (excludedWithoutDialogue) report += "\\nБез отдельного текста произносимого фрагмента исключено из синтеза: " + excludedWithoutDialogue + ".";
-      if (blockedAuthorText) report += "\\nФрагментов, не прошедших строгую локальную проверку прямой речи (включая реплики без кавычек), оставлено без синтеза: " + blockedAuthorText + ".";
-      if (eligibleRemaining > prepared.length) report += "\\nОсталось ещё " + (eligibleRemaining - prepared.length) + " подходящих фрагм. Запусти /generate повторно.";
+      let report = "Создано аудиофрагментов: " + prepared.length + ".\n";
+      if (prepared.length) report += prepared.map(x => "• " + x.speaker + " — «" + String(x.text).slice(0, 90) + "»").join("\n") + "\n";
+      if (unresolved.length) report += "\nНе назначен голос или не определён говорящий: " + [...new Set(unresolved)].slice(0, 8).join(", ");
+      if (excludedWithoutDialogue) report += "\nБез отдельного текста произносимого фрагмента исключено из синтеза: " + excludedWithoutDialogue + ".";
+      if (blockedAuthorText) report += "\nФрагментов, не прошедших строгую локальную проверку прямой речи (включая реплики без кавычек), оставлено без синтеза: " + blockedAuthorText + ".";
+      if (eligibleRemaining > prepared.length) report += "\nОсталось ещё " + (eligibleRemaining - prepared.length) + " подходящих фрагм. Запусти /generate повторно.";
       if (!prepared.length && !unresolved.length) report += "Нет уверенных пропусков с определённым говорящим для синтеза.";
-      report += "\\n\\nКаждая часть, разделённая авторской ремаркой, сохраняется отдельным файлом и получает собственный таймкод.";
+      report += "\n\nКаждая часть, разделённая авторской ремаркой, сохраняется отдельным файлом и получает собственный таймкод.";
       await send(chatId, report.slice(0, 3900));
       return res.status(200).send("ok");
     }
@@ -1864,7 +1928,7 @@ module.exports = async (req, res) => {
       return res.status(200).send("ok");
     }
     if (text === "/help") {
-      await send(chatId, "Команды:\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты\n/generate — озвучить найденные реплики\n/redo номер[.часть] | инструкция — перегенерировать одну фразу с новой подачей\n/acceptreview номер | Персонаж — принять реплику из проверки с известным говорящим\n/listen — прослушать уже созданные фрагменты\n/assemble — проверить и собрать аудиокнигу\n/voices [поиск] — каталог голосов Fish Audio\n/setvoice Персонаж | ID | алиасы — назначить голос\n/characters — список назначений\n/unsetvoice Персонаж — сбросить назначение\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
+      await send(chatId, "Команды:\n/upload — загрузить большое аудио без нарезки\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты\n/generate — озвучить найденные реплики\n/redo номер[.часть] | инструкция — перегенерировать одну фразу с новой подачей\n/acceptreview номер | Персонаж — принять реплику из проверки с известным говорящим\n/listen — прослушать уже созданные фрагменты\n/assemble — проверить и собрать аудиокнигу\n/voices [поиск] — каталог голосов Fish Audio\n/setvoice Персонаж | ID | алиасы — назначить голос\n/characters — список назначений\n/unsetvoice Персонаж — сбросить назначение\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
       return res.status(200).send("ok");
     }
     if (text === "/status") {
@@ -1938,25 +2002,18 @@ module.exports = async (req, res) => {
       return res.status(200).send("ok");
     }
 
-    await send(chatId, "Получила аудио. Сохраняю файл и запускаю распознавание речи…");
-    const bytes = await downloadTelegramFile(audio.fileId);
-    const safeName = audio.name.replace(/[^\p{L}\p{N}._-]/gu, "_").slice(0, 100) || "audio";
-    const jobId = Date.now() + "-" + crypto.randomBytes(4).toString("hex");
-    const objectKey = "telegram/" + chatId + "/" + jobId + "-" + safeName;
-    await uploadToYandex(objectKey, bytes, audio.type);
-    const uploadedJob = { id: jobId, chatId, audioKey: objectKey, size: bytes.length, mimeType: audio.type,
-      status: "starting", createdAt: new Date().toISOString() };
+    let bytes;
     try {
-      const operation = await startSpeechRecognition(objectKey, audio.type);
-      uploadedJob.operationId = operation.id;
-      uploadedJob.status = "processing";
-      await saveJson("jobs/" + chatId + "/active.json", uploadedJob);
-      await send(chatId, "Аудио сохранено. SpeechKit начал распознавание. Когда закончится, отправь /status.");
-    } catch (sttError) {
-      uploadedJob.status = "failed"; uploadedJob.error = sttError.message || "неизвестная ошибка";
-      await saveJson("jobs/" + chatId + "/active.json", uploadedJob);
-      await send(chatId, "Аудио сохранено, но распознавание не запустилось: " + uploadedJob.error.slice(0, 700));
+      bytes = await downloadTelegramFile(audio.fileId);
+    } catch (downloadError) {
+      if (/20 MB download limit/i.test(String(downloadError.message || downloadError))) {
+        await send(chatId, "Этот файл больше лимита Telegram Bot API. Нажми ссылку ниже, чтобы загрузить его целиком без нарезки:\n" + createLargeUploadUrl(chatId));
+        return res.status(200).send("ok");
+      }
+      throw downloadError;
     }
+    await send(chatId, "Получила аудио. Сохраняю файл и запускаю распознавание речи…");
+    await processUploadedAudio(chatId, bytes, audio.name, audio.type);
     return res.status(200).send("ok");
   } catch (error) {
     console.error("Telegram webhook processing failed:", error);
@@ -1965,5 +2022,6 @@ module.exports = async (req, res) => {
   }
 };
 
-module.exports.__test = { normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath };
+module.exports.processUploadedAudio = processUploadedAudio;
+module.exports.__test = { normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, shouldRetryAlignment, makeModerationReview, splitTimedTextLines, formatTimedWords, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath };
 module.exports.config = { maxDuration: 300 };
