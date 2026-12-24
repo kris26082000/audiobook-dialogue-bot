@@ -665,9 +665,10 @@ async function runAlignment(chatId) {
       }
     }
   }
-  // Second-pass audit: split a character line only when narrator text interrupts it.
-  // A proposed split is accepted only if its spoken parts reconstruct the original
-  // spokenText exactly after normalization, and every part has independent anchors.
+  // Second-pass audit: process each possible interrupted line separately.
+  // Sending the entire chapter transcript for every candidate made the audit too large
+  // and unreliable. A local timed-word window gives the model the exact narration
+  // between the two spoken fragments while keeping the request focused.
   const segmentationCandidates = combined.missing
     .map((item, index) => ({ item, index }))
     .filter(({ item }) => {
@@ -675,25 +676,33 @@ async function runAlignment(chatId) {
       return parts.length <= 1 && String(item.sourceExcerpt || "").trim() &&
         String(item.spokenText || item.text || "").trim();
     });
-  if (segmentationCandidates.length) {
+  const timedWords = Array.isArray(transcript.words) ? transcript.words : [];
+  for (const { item, index } of segmentationCandidates) {
     try {
-      const folder = (process.env.YANDEX_FOLDER_ID || "").trim();
-      const auditInput = segmentationCandidates.map(({ item, index }) => ({
-        index, sourceExcerpt: item.sourceExcerpt,
-        spokenText: item.spokenText || item.text,
-        currentSegment: (item.segments || [item])[0]?.spokenText || item.spokenText || item.text,
-        speaker: item.speaker
-      }));
+      const proposedMs = Number(item.insertAtMs);
+      const centerMs = Number.isFinite(proposedMs) ? proposedMs :
+        (Number.isFinite(Number(item.segments?.[0]?.insertAtMs)) ? Number(item.segments[0].insertAtMs) : null);
+      const localWords = centerMs === null ? timedWords :
+        timedWords.filter(word => Number(word.startMs) >= centerMs - 60000 &&
+          Number(word.startMs) <= centerMs + 60000);
+      const localTimedText = localWords.map(word =>
+        "[" + (Number(word.startMs) / 1000).toFixed(3) + "s] " + word.text
+      ).join("\\n") || String(transcript.timedText || transcript.text || "").slice(0, 18000);
       const auditPrompt = [
-        "Проверь разбиение реплик. Если прямая речь персонажа в sourceExcerpt разорвана авторской ремаркой, которую диктор произносит в исходной дорожке, создай отдельный segment для каждой непрерывной части прямой речи.",
-        "Пример: «— Грейнджер, — протянул Мальсибер, подходя ближе, — неужели ты без своего надзирателя?» Нужно вернуть две части: «Грейнджер,» и «неужели ты без своего надзирателя?». Слова автора не включать.",
-        "Если между частями нет произносимой авторской ремарки, не меняй объект. Если сомневаешься — не меняй.",
-        "Объединение spokenText всех частей по порядку должно точно совпасть с исходным spokenText после нормализации пробелов и пунктуации. Не перефразируй.",
-        "Для каждой части укажи spokenText, before, after, insertAtMs, confidence, deliveryDirection. before/after — разные точные соседние слова из timedText, а insertAtMs — время начала after. Части по разные стороны ремарки должны иметь разные anchors и таймкоды.",
-        'Верни только JSON: {"splits":[{"index":0,"segments":[{"spokenText":"...","before":"...","after":"...","insertAtMs":123,"confidence":0.9,"deliveryDirection":"..."}]}]}. Если нечего разделять: {"splits":[]}.',
-        "ОБЪЕКТЫ:\n" + JSON.stringify(auditInput),
-        "ТРАНСКРИПТ:\n" + String(transcript.timedText || transcript.text || "").slice(0, 50000)
-      ].join("\n");
+        "Ты выполняешь обязательную проверку сегментации пропущенной реплики аудиокниги.",
+        "Задача: сравнить sourceExcerpt с spokenText и определить, разрывает ли авторская ремарка одну реплику персонажа на две или более непрерывные произносимые части.",
+        "Если прямая речь в sourceExcerpt прервана словами автора (например: «— Грейнджер, — протянул Мальсибер, подходя ближе, — неужели ты без своего надзирателя?»), ТЫ ОБЯЗАН вернуть отдельный segment для каждой части прямой речи: «Грейнджер,» и «неужели ты без своего надзирателя?». Слова автора не включать ни в один spokenText.",
+        "Если ремарки между словами персонажа нет, верни один сегмент без изменений. Не дели фразу произвольно по запятым или по длине.",
+        "Каждый spokenText должен быть точной последовательной частью исходного spokenText. При соединении всех частей через пробелы их текст должен в точности восстановить исходный spokenText после нормализации регистра, пробелов, ё/е и пунктуации. Ничего не пропускай и не перефразируй.",
+        "Для КАЖДОЙ части найди независимое место вставки в транскрипте. before — последние дословные слова транскрипта перед вставкой; after — первые дословные слова транскрипта после вставки. Если между частями звучит авторская ремарка, первая часть должна стоять ДО этой ремарки, а следующая — ПОСЛЕ неё. У частей должны быть разные before/after и разные insertAtMs.",
+        "Если по транскрипту нельзя надёжно определить отдельные места вставки, верни needsSplit:true и segments:[] — не объединяй части в один аудиофайл.",
+        "Верни только JSON указанной формы: {\\"needsSplit\\":true,\\"segments\\":[{\\"spokenText\\":\\"...\\",\\"before\\":\\"...\\",\\"after\\":\\"...\\",\\"insertAtMs\\":12345,\\"confidence\\":0.9,\\"deliveryDirection\\":\\"...\\"}]}. Для обычной цельной реплики needsSplit:false и один сегмент.",
+        "SOURCE_EXCERPT: " + String(item.sourceExcerpt || ""),
+        "SPOKEN_TEXT: " + String(item.spokenText || item.text || ""),
+        "SPEAKER: " + String(item.speaker || "не определён"),
+        "TIMED_TRANSCRIPT_NEAR_INSERTION:\\n" + localTimedText
+      ].join("\\n");
+      const folder = (process.env.YANDEX_FOLDER_ID || "").trim();
       const auditResponse = await fetch(YANDEX_GPT, {
         method: "POST",
         headers: {
@@ -703,7 +712,7 @@ async function runAlignment(chatId) {
         },
         body: JSON.stringify({
           model: "gpt://" + folder + "/yandexgpt-5.1",
-          max_tokens: 8000, temperature: 0, stream: false,
+          max_tokens: 3000, temperature: 0, stream: false,
           messages: [{ role: "user", content: auditPrompt }]
         })
       });
@@ -711,29 +720,37 @@ async function runAlignment(chatId) {
       const auditText = auditData.choices?.[0]?.message?.content || "";
       const jsonStart = auditText.indexOf("{");
       const jsonEnd = auditText.lastIndexOf("}");
-      if (auditResponse.ok && jsonStart >= 0 && jsonEnd > jsonStart) {
-        const audit = JSON.parse(auditText.slice(jsonStart, jsonEnd + 1));
-        for (const split of (Array.isArray(audit.splits) ? audit.splits : [])) {
-          const index = Number(split.index);
-          const target = combined.missing[index];
-          const parts = Array.isArray(split.segments) ? split.segments : [];
-          if (!target || parts.length < 2) continue;
-          const original = normalizeDialogue(target.spokenText || target.text);
-          const reconstructed = parts.map(part => normalizeDialogue(part.spokenText)).join(" ");
-          if (!original || reconstructed !== original ||
-              parts.some(part => !String(part.spokenText || "").trim() ||
-                !String(part.before || "").trim() || !String(part.after || "").trim() ||
-                !Number.isFinite(Number(part.insertAtMs)))) continue;
-          target.segments = parts.map(part => ({
-            ...part,
-            confidence: Number(part.confidence ?? target.confidence ?? 0),
-            deliveryDirection: part.deliveryDirection || target.deliveryDirection || ""
-          })).sort((a, b) => Number(a.insertAtMs) - Number(b.insertAtMs));
-          target.insertAtMs = Number(target.segments[0].insertAtMs);
-        }
+      if (!auditResponse.ok || jsonStart < 0 || jsonEnd <= jsonStart) {
+        console.warn("Dialogue segmentation audit returned no usable JSON for item", index,
+          auditData.error?.message || auditData.choices?.[0]?.finish_reason || auditResponse.status);
+        continue;
       }
+      const audit = JSON.parse(auditText.slice(jsonStart, jsonEnd + 1));
+      const parts = Array.isArray(audit.segments) ? audit.segments : [];
+      if (parts.length < 2) continue;
+      const original = normalizeDialogue(item.spokenText || item.text);
+      const reconstructed = parts.map(part => normalizeDialogue(part.spokenText)).join(" ");
+      if (!original || reconstructed !== original ||
+          parts.some(part => !String(part.spokenText || "").trim() ||
+            !String(part.before || "").trim() || !String(part.after || "").trim() ||
+            !Number.isFinite(Number(part.insertAtMs)))) {
+        console.warn("Dialogue segmentation audit rejected an invalid split for item", index);
+        continue;
+      }
+      const sortedParts = parts.map(part => ({
+        ...part,
+        confidence: Number(part.confidence ?? item.confidence ?? 0),
+        deliveryDirection: part.deliveryDirection || item.deliveryDirection || ""
+      })).sort((a, b) => Number(a.insertAtMs) - Number(b.insertAtMs));
+      if (sortedParts.some((part, partIndex) => partIndex > 0 &&
+          Number(part.insertAtMs) <= Number(sortedParts[partIndex - 1].insertAtMs))) {
+        console.warn("Dialogue segmentation audit rejected non-increasing anchors for item", index);
+        continue;
+      }
+      item.segments = sortedParts;
+      item.insertAtMs = Number(sortedParts[0].insertAtMs);
     } catch (error) {
-      console.warn("Dialogue segmentation audit skipped:", error.message || error);
+      console.warn("Dialogue segmentation audit skipped for item", index, error.message || error);
     }
   }
   // Recalculate insertion points against exact neighboring SpeechKit word timestamps.
