@@ -413,7 +413,7 @@ function resolveSegmentAnchor(segment, transcriptWords) {
     return previous[b.length];
   };
   const findMatches = (target, side) => {
-    if (target.length < 2) return [];
+    if (target.length < 1) return [];
     const matches = [];
     for (let coverage = Math.min(8, target.length); coverage >= 2; coverage--) {
       const phrase = side === "before" ? target.slice(-coverage) : target.slice(0, coverage);
@@ -472,14 +472,14 @@ function resolveSegmentAnchor(segment, transcriptWords) {
   } else if (afterTokens.length) {
     for (const match of afterMatches) {
       const at = Number(words[match.start].startMs);
-      if (Number.isFinite(at)) candidates.push({ at, replaceUntilMs: at,
-        errors: match.errors, distance: Number.isFinite(proposed) ? Math.abs(at - proposed) : 0, adjacent: false });
+      if (Number.isFinite(at) && Number.isFinite(proposed) && Math.abs(at - proposed) <= 5000) candidates.push({ at, replaceUntilMs: at,
+        errors: match.errors, coverage: match.coverage, distance: Math.abs(at - proposed), adjacent: false });
     }
   } else if (beforeTokens.length) {
     for (const match of beforeMatches) {
       const at = Number(words[match.end].endMs);
-      if (Number.isFinite(at)) candidates.push({ at, replaceUntilMs: at,
-        errors: match.errors, distance: Number.isFinite(proposed) ? Math.abs(at - proposed) : 0, adjacent: false });
+      if (Number.isFinite(at) && Number.isFinite(proposed) && Math.abs(at - proposed) <= 5000) candidates.push({ at, replaceUntilMs: at,
+        errors: match.errors, coverage: match.coverage, distance: Math.abs(at - proposed), adjacent: false });
     }
   }
   if (!candidates.length) return { ok: false, reason: "Не удалось сопоставить якоря before/after в допустимом временном интервале." };
@@ -668,7 +668,15 @@ async function runAlignment(chatId) {
   }
   combined.missing = deduplicated;
   const acceptedDialogueKeys = new Set(deduplicated.map(itemDialogueKey));
-  combined.review = (combined.review || []).filter(entry => !acceptedDialogueKeys.has(normalizeDialogue(entry.text)));
+  // Anchor validation appends rejected items after the chunk-level review merge.
+  // Deduplicate again here so repeated chunk excerpts do not appear twice in Telegram.
+  const seenReviewKeys = new Set();
+  combined.review = (combined.review || []).filter(entry => {
+    const key = normalizeDialogue(entry.text);
+    if (!key || acceptedDialogueKeys.has(key) || seenReviewKeys.has(key)) return false;
+    seenReviewKeys.add(key);
+    return true;
+  });
   // Sort by the first inserted segment, not by the order returned from parallel chunk passes.
   for (const item of combined.missing) {
     if (Array.isArray(item.segments)) {
