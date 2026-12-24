@@ -1129,84 +1129,35 @@ module.exports = async (req, res) => {
             blockedAuthorText++;
           }
         }
-        const validationPayload = candidatesToGenerate.map((entry, index) => ({
-          index: index,
-          speaker: entry.item.speaker || "",
-          sourceExcerpt: String(entry.item.sourceExcerpt || ""),
-          spokenText: String(entry.segment.spokenText || "")
-        }));
-        const validationResponse = await fetch(YANDEX_GPT, {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "Authorization": "Api-Key " + process.env.YANDEX_API_KEY,
-            "OpenAI-Project": (process.env.YANDEX_FOLDER_ID || "").trim()
-          },
-          body: JSON.stringify({
-            model: "gpt://" + (process.env.YANDEX_FOLDER_ID || "").trim() + "/yandexgpt-5.1",
-            max_tokens: 1200,
-            temperature: 0,
-            stream: false,
-            messages: [{ role: "user", content:
-              'Проверь каждый spokenText по sourceExcerpt. Верни только JSON с полем approved, содержащим массив одобренных индексов. В approved включай индекс ТОЛЬКО если весь spokenText — точные слова прямой речи персонажа, произносимые вслух. Не включай авторские ремарки, слова автора о том, кто что сказал, действия, жесты, описания, мысли и косвенную речь. Если spokenText содержит хотя бы часть авторского текста или смешивает речь с ремаркой, не одобряй его. Не делай вывод по одному стилю фразы: учитывай кавычки, тире и контекст исходного фрагмента. Если сомневаешься — исключи индекс.\n' + JSON.stringify(validationPayload)
-          }]
-          })
-        });
-        const validationRaw = await validationResponse.text();
-        let validationData = {};
-        try { validationData = JSON.parse(validationRaw); } catch (_) {}
-        if (!validationResponse.ok) {
-          const detail = validationData.error?.message || validationData.message || validationRaw || ("HTTP " + validationResponse.status);
-          throw new Error("Проверка прямой речи не прошла (" + validationResponse.status + "): " + String(detail).slice(0, 240) + ". MP3 не создавались.");
-        }
-        const validationMessage = validationData.choices?.[0]?.message;
-        const content = validationMessage?.content ?? validationData.output_text ?? validationData.result?.content ?? "";
-        const validationText = Array.isArray(content)
-          ? content.map(part => typeof part === "string" ? part : String(part?.text || part?.content || "")).join("\n").trim()
-          : (typeof content === "string" ? content.trim() : (content && typeof content === "object" ? JSON.stringify(content) : ""));
-        let validationJson = content && typeof content === "object" && !Array.isArray(content) && Array.isArray(content.approved)
-          ? content : null;
-        const cleanValidationText = validationText.replace(/^\x60{3}(?:json)?\s*/i, "").replace(/\s*\x60{3}$/i, "").trim();
-        const parseCandidate = candidate => {
-          try {
-            const parsed = JSON.parse(candidate);
-            if (Array.isArray(parsed)) return { approved: parsed };
-            if (parsed && Array.isArray(parsed.approved)) return parsed;
-          } catch (_) {}
-          return null;
+        // Deterministic, fail-closed validation: only synthesize text that can be
+        // matched verbatim inside an explicitly quoted direct-speech span.
+        // Do not call YandexGPT here: its content_filter rejects these literary excerpts.
+        const normalizeSpeechCheck = value => String(value || "").normalize("NFKC")
+          .toLocaleLowerCase("ru-RU").replace(/ё/g, "е")
+          .replace(/[^\\p{L}\\p{N}]+/gu, " ").trim();
+        const extractQuotedSpeech = value => {
+          const spans = [];
+          const patterns = [/«([^»]+)»/g, /“([^”]+)”/g, /„([^“]+)“/g, /"([^"]+)"/g, /「([^」]+)」/g];
+          for (const pattern of patterns) {
+            let match;
+            while ((match = pattern.exec(String(value || ""))) !== null) {
+              const normalized = normalizeSpeechCheck(match[1]);
+              if (normalized) spans.push(normalized);
+            }
+          }
+          return spans;
         };
-        if (!validationJson && cleanValidationText) {
-          validationJson = parseCandidate(cleanValidationText);
-          if (!validationJson) {
-            // Recover a JSON object even if the model adds a short explanation around it.
-            const start = cleanValidationText.indexOf("{");
-            const last = cleanValidationText.lastIndexOf("}");
-            if (start >= 0 && last > start) validationJson = parseCandidate(cleanValidationText.slice(start, last + 1));
-          }
-          if (!validationJson) {
-            const arrayMatch = cleanValidationText.match(/\[\s*\d+(?:\s*,\s*\d+)*\s*\]/);
-            if (arrayMatch) validationJson = parseCandidate(arrayMatch[0]);
-          }
-        }
-        if (!validationJson || !Array.isArray(validationJson.approved)) {
-          const finishReason = validationData.choices?.[0]?.finish_reason || validationData.choices?.[0]?.finishReason || "не указан";
-          const contentType = Array.isArray(content) ? "массив" : typeof content;
-          console.error("YandexGPT speech validation returned an unrecognized format", {
-            status: validationResponse.status, finishReason, contentType,
-            responseKeys: Object.keys(validationData || {}),
-            messageKeys: Object.keys(validationMessage || {}),
-            responsePreview: validationRaw.slice(0, 1200)
-          });
-          throw new Error("Проверочная модель вернула ответ в неожиданном формате (тип: " + contentType +
-            ", завершение: " + finishReason + "). Синтез остановлен; MP3 не создавались. Подробности записаны в журнал.");
-        }
-        const approvedIndexes = validationJson.approved.map(value => Number(value)).filter(value => Number.isInteger(value) && value >= 0 && value < candidatesToGenerate.length);
-        const approvedSet = new Set(approvedIndexes);
-        blockedAuthorText = candidatesToGenerate.length - approvedSet.size;
         for (let i = candidatesToGenerate.length - 1; i >= 0; i--) {
-          if (!approvedSet.has(i)) candidatesToGenerate.splice(i, 1);
+          const entry = candidatesToGenerate[i];
+          const spoken = normalizeSpeechCheck(entry.segment.spokenText);
+          const quotedSpans = extractQuotedSpeech(entry.item.sourceExcerpt);
+          const isVerbatimQuotedSpeech = !!spoken && quotedSpans.some(span =>
+            (" " + span + " ").includes(" " + spoken + " "));
+          if (!isVerbatimQuotedSpeech) {
+            candidatesToGenerate.splice(i, 1);
+            blockedAuthorText++;
+          }
         }
-      }
       const prepared = [];
       for (const entry of candidatesToGenerate) {
         const { item, segment, itemIndex, segmentIndex, voice } = entry;
@@ -1228,7 +1179,7 @@ module.exports = async (req, res) => {
       if (prepared.length) report += prepared.map(x => "• " + x.speaker + " — «" + String(x.text).slice(0, 90) + "»").join("\\n") + "\\n";
       if (unresolved.length) report += "\\nНе назначен голос или не определён говорящий: " + [...new Set(unresolved)].slice(0, 8).join(", ");
       if (excludedWithoutDialogue) report += "\\nБез отдельного текста произносимого фрагмента исключено из синтеза: " + excludedWithoutDialogue + ".";
-      if (blockedAuthorText) report += "\\nФрагментов с возможной авторской ремаркой отправлено на проверку без синтеза: " + blockedAuthorText + ".";
+      if (blockedAuthorText) report += "\\nФрагментов, не прошедших строгую локальную проверку прямой речи (включая реплики без кавычек), оставлено без синтеза: " + blockedAuthorText + ".";
       if (candidates.length > 5) report += "\\nОсталось ещё " + (candidates.length - 5) + " фрагм. Запусти /generate повторно.";
       if (!prepared.length && !unresolved.length) report += "Нет уверенных пропусков с определённым говорящим для синтеза.";
       report += "\\n\\nКаждая часть, разделённая авторской ремаркой, сохраняется отдельным файлом и получает собственный таймкод.";
