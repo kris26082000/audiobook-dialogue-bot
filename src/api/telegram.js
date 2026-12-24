@@ -1137,7 +1137,7 @@ async function runAlignmentSingle(chatId, chapter, transcript, job, retryDepth =
     completionTokens: data.usage?.completion_tokens ?? null,
     promptTokens: data.usage?.prompt_tokens ?? null
   });
-  if (!alignment) {
+  if (!alignment && initialChoice.finish_reason !== "content_filter") {
     // Ask the model to repair only its structured output; do not rerun the full chapter analysis.
     const repairResponse = await fetch(YANDEX_GPT, {
       method: "POST",
@@ -1198,6 +1198,18 @@ async function runAlignmentSingle(chatId, chapter, transcript, job, retryDepth =
           review: [...(leftResult.review || []), ...(rightResult.review || [])]
         };
       }
+    }
+    if (initialChoice.finish_reason === "content_filter") {
+      console.warn("YandexGPT moderation blocked a short alignment fragment; leaving it for manual review", {
+        chatId, retryDepth, chapterChars: normalized.length
+      });
+      return {
+        missing: [],
+        review: [{
+          text: normalized,
+          reason: "YandexGPT заблокировал этот фрагмент фильтром безопасности. Автоматически определить реплики здесь не удалось; проверьте вручную."
+        }]
+      };
     }
     throw new Error("YandexGPT не смог вернуть полный JSON даже после автоматического дробления фрагмента. Исходные аудио и текст сохранены.");
   }
