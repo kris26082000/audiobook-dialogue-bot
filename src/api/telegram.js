@@ -414,7 +414,7 @@ module.exports = async (req, res) => {
       return res.status(200).send("ok");
     }
     if (text === "/help") {
-      await send(chatId, "Команды:\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты в главе\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.\\n/voices [поиск] — каталог голосов Fish Audio\\n/setvoice Персонаж | ID | алиасы — назначить голос\\n/characters — список назначений\\n/unsetvoice Персонаж — сбросить назначение.");
+      await send(chatId, "Команды:\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты в главе\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.\n/voices [поиск] — каталог голосов Fish Audio\\n/setvoice Персонаж | ID | алиасы — назначить голос\\n/characters — список назначений\\n/unsetvoice Персонаж — сбросить назначение.");
       return res.status(200).send("ok");
     }
     if (text === "/status") {
