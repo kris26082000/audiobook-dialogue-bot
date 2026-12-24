@@ -763,13 +763,13 @@ module.exports = async (req, res) => {
         "/test — проверить YandexGPT\n/storage_test — проверить хранилище");
       return res.status(200).send("ok");
     }
-    if (text.startsWith("/setspeaker")) {
-      const raw = text.replace(/^\/setspeaker(?:@\\w+)?\\s*/i, "");
+    if (/^\/setspeaker(?:@\w+)?(?:\s|$)/i.test(text)) {
+      const raw = text.replace(/^\/setspeaker(?:@\w+)?\s*/i, "");
       const parts = raw.split("|").map(x => x.trim());
       const itemNumber = Number(parts[0]);
       const character = parts[1];
       if (!Number.isInteger(itemNumber) || itemNumber < 1 || !character) {
-        await send(chatId, "Формат: /setspeaker номер_реплики | Персонаж\\nНапример: /setspeaker 14 | Мальсибер");
+        await send(chatId, "Формат: /setspeaker номер_реплики | Персонаж\nНапример: /setspeaker 14 | Мальсибер");
         return res.status(200).send("ok");
       }
       const job = await readJson("jobs/" + chatId + "/active.json");
