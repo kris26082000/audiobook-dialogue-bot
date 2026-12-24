@@ -1162,7 +1162,7 @@ module.exports = async (req, res) => {
         const validationMessage = validationData.choices?.[0]?.message;
         const content = validationMessage?.content ?? validationData.output_text ?? validationData.result?.content ?? "";
         const validationText = Array.isArray(content)
-          ? content.map(part => typeof part === "string" ? part : String(part?.text || part?.content || "")).join("\\n").trim()
+          ? content.map(part => typeof part === "string" ? part : String(part?.text || part?.content || "")).join("\n").trim()
           : (typeof content === "string" ? content.trim() : (content && typeof content === "object" ? JSON.stringify(content) : ""));
         let validationJson = content && typeof content === "object" && !Array.isArray(content) && Array.isArray(content.approved)
           ? content : null;
