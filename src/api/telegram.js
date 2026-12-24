@@ -1152,24 +1152,53 @@ module.exports = async (req, res) => {
           }]
           })
         });
-        const validationData = await validationResponse.json().catch(() => ({}));
-        const validationText = validationData.choices && validationData.choices[0] && validationData.choices[0].message
-          ? String(validationData.choices[0].message.content || "").trim() : "";
+        const validationRaw = await validationResponse.text();
+        let validationData = {};
+        try { validationData = JSON.parse(validationRaw); } catch (_) {}
         if (!validationResponse.ok) {
-          const detail = validationData.error?.message || validationData.message || ("HTTP " + validationResponse.status);
+          const detail = validationData.error?.message || validationData.message || validationRaw || ("HTTP " + validationResponse.status);
           throw new Error("Проверка прямой речи не прошла (" + validationResponse.status + "): " + String(detail).slice(0, 240) + ". MP3 не создавались.");
         }
-        let validationJson = null;
-        const cleanValidationText = validationText.replace(/^\x60{3}(?:json)?\s*/i, "").replace(/\s*\x60{3}$/i, "").trim();
-        try { validationJson = JSON.parse(cleanValidationText); } catch (_) {
-          const start = cleanValidationText.indexOf("{");
-          const last = cleanValidationText.lastIndexOf("}");
-          if (start >= 0 && last > start) {
-            try { validationJson = JSON.parse(cleanValidationText.slice(start, last + 1)); } catch (_) {}
+        const validationMessage = validationData.choices?.[0]?.message;
+        const content = validationMessage?.content ?? validationData.output_text ?? validationData.result?.content ?? "";
+        const validationText = Array.isArray(content)
+          ? content.map(part => typeof part === "string" ? part : String(part?.text || part?.content || "")).join("\\n").trim()
+          : (typeof content === "string" ? content.trim() : (content && typeof content === "object" ? JSON.stringify(content) : ""));
+        let validationJson = content && typeof content === "object" && !Array.isArray(content) && Array.isArray(content.approved)
+          ? content : null;
+        const cleanValidationText = validationText.replace(/^\\x60{3}(?:json)?\\s*/i, "").replace(/\\s*\\x60{3}$/i, "").trim();
+        const parseCandidate = candidate => {
+          try {
+            const parsed = JSON.parse(candidate);
+            if (Array.isArray(parsed)) return { approved: parsed };
+            if (parsed && Array.isArray(parsed.approved)) return parsed;
+          } catch (_) {}
+          return null;
+        };
+        if (!validationJson && cleanValidationText) {
+          validationJson = parseCandidate(cleanValidationText);
+          if (!validationJson) {
+            // Recover a JSON object even if the model adds a short explanation around it.
+            const start = cleanValidationText.indexOf("{");
+            const last = cleanValidationText.lastIndexOf("}");
+            if (start >= 0 && last > start) validationJson = parseCandidate(cleanValidationText.slice(start, last + 1));
+          }
+          if (!validationJson) {
+            const arrayMatch = cleanValidationText.match(/\\[\\s*\\d+(?:\\s*,\\s*\\d+)*\\s*\\]/);
+            if (arrayMatch) validationJson = parseCandidate(arrayMatch[0]);
           }
         }
         if (!validationJson || !Array.isArray(validationJson.approved)) {
-          throw new Error("Проверочная модель вернула ответ не в ожидаемом формате. Синтез остановлен; MP3 не создавались. Повтори /generate позже.");
+          const finishReason = validationData.choices?.[0]?.finish_reason || validationData.choices?.[0]?.finishReason || "не указан";
+          const contentType = Array.isArray(content) ? "массив" : typeof content;
+          console.error("YandexGPT speech validation returned an unrecognized format", {
+            status: validationResponse.status, finishReason, contentType,
+            responseKeys: Object.keys(validationData || {}),
+            messageKeys: Object.keys(validationMessage || {}),
+            responsePreview: validationRaw.slice(0, 1200)
+          });
+          throw new Error("Проверочная модель вернула ответ в неожиданном формате (тип: " + contentType +
+            ", завершение: " + finishReason + "). Синтез остановлен; MP3 не создавались. Подробности записаны в журнал.");
         }
         const approvedIndexes = validationJson.approved.map(value => Number(value)).filter(value => Number.isInteger(value) && value >= 0 && value < candidatesToGenerate.length);
         const approvedSet = new Set(approvedIndexes);
