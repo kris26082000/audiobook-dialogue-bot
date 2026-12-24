@@ -990,7 +990,7 @@ async function runAlignment(chatId) {
       const center = Math.floor(((chunk.start + chunk.end) / 2 / Math.max(1, chapter.length)) * lines.length);
       const radius = 350;
       const local = lines.slice(Math.max(0, center - radius), Math.min(lines.length, center + radius));
-      return { ...transcript, timedText: local.join("\\n"), text: local.join(" ") };
+      return { ...transcript, timedText: local.join("\n"), text: local.join(" ") };
     }
     const minStart = previousTranscriptStart < 0 ? 0 :
       Math.min(words.length - 1, previousTranscriptStart + Math.max(1, Math.floor(previousWindowSize * 0.48)));
@@ -1319,7 +1319,7 @@ async function runAlignmentSingle(chatId, chapter, transcript, job, retryDepth =
           "Если ответ обрезан и восстановить его нельзя, верни объект с пустым missing и одним review, объясняющим, что исходный ответ повреждён.",
           "ОТВЕТ ДЛЯ ИСПРАВЛЕНИЯ:",
           String(answer).slice(0, 24000)
-        ].join("\\n") }],
+        ].join("\n") }],
         response_format: { type: "json_object" }
       })
     });
@@ -1684,7 +1684,7 @@ module.exports = async (req, res) => {
       const previousSpeaker = item.speaker || "не определён";
       item.speaker = voice.character || character;
       await saveJson(alignmentKey, alignment);
-      await send(chatId, "Говорящий исправлен для реплики " + itemNumber + ": «" + previousSpeaker + "» → «" + item.speaker + "».\\nТеперь нажми «Генерация», чтобы создать недостающий фрагмент голосом этого персонажа.");
+      await send(chatId, "Говорящий исправлен для реплики " + itemNumber + ": «" + previousSpeaker + "» → «" + item.speaker + "».\nТеперь нажми «Генерация», чтобы создать недостающий фрагмент голосом этого персонажа.");
       return res.status(200).send("ok");
     }
     if (/^\/acceptreview(?:@\w+)?(?:\s|$)/i.test(text)) {
@@ -1886,14 +1886,14 @@ module.exports = async (req, res) => {
         prepared.push({ speaker: item.speaker, text: segment.spokenText, audioKey });
       }
       await saveJson(alignmentKey, alignment);
-      let report = "Создано аудиофрагментов: " + prepared.length + ".\\n";
-      if (prepared.length) report += prepared.map(x => "• " + x.speaker + " — «" + String(x.text).slice(0, 90) + "»").join("\\n") + "\\n";
-      if (unresolved.length) report += "\\nНе назначен голос или не определён говорящий: " + [...new Set(unresolved)].slice(0, 8).join(", ");
-      if (excludedWithoutDialogue) report += "\\nБез отдельного текста произносимого фрагмента исключено из синтеза: " + excludedWithoutDialogue + ".";
-      if (blockedAuthorText) report += "\\nФрагментов, не прошедших строгую локальную проверку прямой речи (включая реплики без кавычек), оставлено без синтеза: " + blockedAuthorText + ".";
-      if (eligibleRemaining > prepared.length) report += "\\nОсталось ещё " + (eligibleRemaining - prepared.length) + " подходящих фрагм. Запусти /generate повторно.";
+      let report = "Создано аудиофрагментов: " + prepared.length + ".\n";
+      if (prepared.length) report += prepared.map(x => "• " + x.speaker + " — «" + String(x.text).slice(0, 90) + "»").join("\n") + "\n";
+      if (unresolved.length) report += "\nНе назначен голос или не определён говорящий: " + [...new Set(unresolved)].slice(0, 8).join(", ");
+      if (excludedWithoutDialogue) report += "\nБез отдельного текста произносимого фрагмента исключено из синтеза: " + excludedWithoutDialogue + ".";
+      if (blockedAuthorText) report += "\nФрагментов, не прошедших строгую локальную проверку прямой речи (включая реплики без кавычек), оставлено без синтеза: " + blockedAuthorText + ".";
+      if (eligibleRemaining > prepared.length) report += "\nОсталось ещё " + (eligibleRemaining - prepared.length) + " подходящих фрагм. Запусти /generate повторно.";
       if (!prepared.length && !unresolved.length) report += "Нет уверенных пропусков с определённым говорящим для синтеза.";
-      report += "\\n\\nКаждая часть, разделённая авторской ремаркой, сохраняется отдельным файлом и получает собственный таймкод.";
+      report += "\n\nКаждая часть, разделённая авторской ремаркой, сохраняется отдельным файлом и получает собственный таймкод.";
       await send(chatId, report.slice(0, 3900));
       return res.status(200).send("ok");
     }
