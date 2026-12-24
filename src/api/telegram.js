@@ -213,28 +213,38 @@ async function getSpeechResults(operationId) {
   }
 }
 function buildTranscript(events) {
-  const refinements = events.filter(e => e.finalRefinement?.normalizedText?.alternatives?.length);
-  const finals = events.filter(e => e.final?.alternatives?.length);
-  const source = refinements.length ? refinements : finals;
+  // REST/proxy responses may wrap each SpeechKit event in a top-level "result".
+  // Normalize wrapped/direct event shapes and both camelCase/snake_case fields.
+  const normalized = events.map(e => e && e.result && typeof e.result === "object"
+    ? { ...e, ...e.result } : (e || {}));
+  const refinements = normalized.filter(e =>
+    (e.finalRefinement?.normalizedText?.alternatives || e.final_refinement?.normalized_text?.alternatives || []).length);
+  const finals = normalized.filter(e => (e.final?.alternatives || []).length);
+  const direct = normalized.filter(e => (e.alternatives || []).length);
+  const source = refinements.length ? refinements : finals.length ? finals : direct;
+  const getAlternative = event => {
+    if (event.finalRefinement?.normalizedText?.alternatives?.length) return event.finalRefinement.normalizedText.alternatives[0];
+    if (event.final_refinement?.normalized_text?.alternatives?.length) return event.final_refinement.normalized_text.alternatives[0];
+    if (event.final?.alternatives?.length) return event.final.alternatives[0];
+    return event.alternatives?.[0] || {};
+  };
   const words = [];
   const seen = new Set();
   for (const event of source) {
-    const alt = refinements.length ? event.finalRefinement.normalizedText.alternatives[0] : event.final.alternatives[0];
+    const alt = getAlternative(event);
     for (const w of (alt.words || [])) {
-      const item = { text: w.text, startMs: Number(w.startTimeMs || 0), endMs: Number(w.endTimeMs || 0) };
+      const item = { text: w.text || "", startMs: Number(w.startTimeMs ?? w.start_time_ms ?? 0),
+        endMs: Number(w.endTimeMs ?? w.end_time_ms ?? 0) };
       const key = item.startMs + ":" + item.endMs + ":" + item.text;
-      if (!seen.has(key)) { seen.add(key); words.push(item); }
+      if (item.text && !seen.has(key)) { seen.add(key); words.push(item); }
     }
   }
   words.sort((a,b) => a.startMs - b.startMs);
-  const text = source.map(e => {
-    const a = refinements.length ? e.finalRefinement.normalizedText.alternatives[0] : e.final.alternatives[0];
-    return a.text || "";
-  }).filter(Boolean).join(" ").replace(/\s+/g, " ").trim() || words.map(w => w.text).join(" ");
-  const timedText = words.map(w => "[" + (w.startMs / 1000).toFixed(3) + "s] " + w.text).join("\n");
+  const text = source.map(e => getAlternative(e).text || "")
+    .filter(Boolean).join(" ").replace(/\\s+/g, " ").trim() || words.map(w => w.text).join(" ");
+  const timedText = words.map(w => "[" + (w.startMs / 1000).toFixed(3) + "s] " + w.text).join("\\n");
   return { text, words, timedText, eventsCount: events.length };
 }
-
 async function downloadTelegramFile(fileId) {
   const file = await telegramCall("getFile", { file_id: fileId });
   if (!file.file_path) throw new Error("Telegram did not return a file path");
