@@ -1154,12 +1154,24 @@ module.exports = async (req, res) => {
         });
         const validationData = await validationResponse.json().catch(() => ({}));
         const validationText = validationData.choices && validationData.choices[0] && validationData.choices[0].message
-          ? validationData.choices[0].message.content || "" : "";
-        const approvedMatch = String(validationText).match(/"approved"\s*:\s*\[([^\]]*)\]/);
-        if (!validationResponse.ok || !approvedMatch) {
-          throw new Error("Не удалось проверить, что фрагменты содержат только прямую речь. Синтез остановлен, чтобы не озвучить авторскую ремарку.");
+          ? String(validationData.choices[0].message.content || "").trim() : "";
+        if (!validationResponse.ok) {
+          const detail = validationData.error?.message || validationData.message || ("HTTP " + validationResponse.status);
+          throw new Error("Проверка прямой речи не прошла (" + validationResponse.status + "): " + String(detail).slice(0, 240) + ". MP3 не создавались.");
         }
-        const approvedIndexes = approvedMatch[1].split(",").map(value => Number(value.trim())).filter(value => Number.isInteger(value));
+        let validationJson = null;
+        const cleanValidationText = validationText.replace(/^\x60{3}(?:json)?\s*/i, "").replace(/\s*\x60{3}$/i, "").trim();
+        try { validationJson = JSON.parse(cleanValidationText); } catch (_) {
+          const start = cleanValidationText.indexOf("{");
+          const last = cleanValidationText.lastIndexOf("}");
+          if (start >= 0 && last > start) {
+            try { validationJson = JSON.parse(cleanValidationText.slice(start, last + 1)); } catch (_) {}
+          }
+        }
+        if (!validationJson || !Array.isArray(validationJson.approved)) {
+          throw new Error("Проверочная модель вернула ответ не в ожидаемом формате. Синтез остановлен; MP3 не создавались. Повтори /generate позже.");
+        }
+        const approvedIndexes = validationJson.approved.map(value => Number(value)).filter(value => Number.isInteger(value) && value >= 0 && value < candidatesToGenerate.length);
         const approvedSet = new Set(approvedIndexes);
         blockedAuthorText = candidatesToGenerate.length - approvedSet.size;
         for (let i = candidatesToGenerate.length - 1; i >= 0; i--) {
