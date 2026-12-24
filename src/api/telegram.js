@@ -889,16 +889,29 @@ module.exports = async (req, res) => {
       const alignment = await runAlignment(chatId);
       const missing = alignment.missing || [];
       const review = alignment.review || [];
-      let report = "Возможных пропусков: " + missing.length + ". На проверку: " + review.length + ".\n\n";
-      for (let i = 0; i < Math.min(missing.length, 10); i++) {
+      const header = "Найдено возможных реплик: " + missing.length + ". На проверку: " + review.length + ".\n\n";
+      const reportLines = [];
+      for (let i = 0; i < missing.length; i++) {
         const item = missing[i];
-        const stamp = Number.isFinite(Number(item.insertAtMs)) ? " около " + (Number(item.insertAtMs) / 1000).toFixed(1) + " сек." : "";
-        report += (i + 1) + ". Уверенность " + Math.round((Number(item.confidence) || 0) * 100) + "%" + stamp + "\n" +
-          String(item.text || "").slice(0, 500) + "\n\n";
+        const stampValue = Number(item.insertAtMs || (item.segments && item.segments[0] && item.segments[0].insertAtMs));
+        const stamp = Number.isFinite(stampValue) ? " около " + (stampValue / 1000).toFixed(1) + " сек." : "";
+        const fragments = Array.isArray(item.segments) ? item.segments.map(x => String(x.spokenText || "")).filter(Boolean).join(" … ") : String(item.spokenText || item.text || "");
+        reportLines.push((i + 1) + ". " + Math.round((Number(item.confidence) || 0) * 100) + "%" + stamp + "\n" +
+          String(item.speaker || "Говорящий не определён") + ": " + fragments.slice(0, 420));
       }
-      if (review.length) report += "Требуют проверки:\n" + review.slice(0, 5).map(x => "• " + String(x.text || "") + " — " + String(x.reason || "")).join("\n");
-      if (!missing.length && !review.length) report += "Пропусков не найдено.";
-      await send(chatId, report.slice(0, 3900));
+      for (let i = 0; i < review.length; i++) {
+        reportLines.push("Проверка " + (i + 1) + ": " + String(review[i].text || "").slice(0, 220) + " — " + String(review[i].reason || "").slice(0, 180));
+      }
+      if (!reportLines.length) reportLines.push("Пропусков не найдено.");
+      let report = header;
+      for (const line of reportLines) {
+        if ((report + line + "\n\n").length > 3400) {
+          await send(chatId, report);
+          report = "";
+        }
+        report += line + "\n\n";
+      }
+      if (report.trim()) await send(chatId, report);
       return res.status(200).send("ok");
     }
     if (text === "/help") {
