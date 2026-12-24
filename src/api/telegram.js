@@ -381,8 +381,50 @@ async function runAlignment(chatId) {
   if (!transcriptBytes) throw new Error("Файл расшифровки не найден.");
   const chapter = chapterBytes.toString("utf8");
   const transcript = JSON.parse(transcriptBytes.toString("utf8"));
-  if (chapter.length > 24000 || transcript.text.length > 24000) {
-    throw new Error("Для первого сравнения текст должен быть не длиннее 24 000 символов. Разбей главу на части.");
+  const chunkSize = 6500;
+  const overlap = 650;
+  const chunks = [];
+  let cursor = 0;
+  while (cursor < chapter.length) {
+    let end = Math.min(chapter.length, cursor + chunkSize);
+    if (end < chapter.length) {
+      const boundary = chapter.lastIndexOf("\\n", end);
+      if (boundary > cursor + Math.floor(chunkSize * 0.65)) end = boundary;
+    }
+    const chunk = chapter.slice(cursor, end).trim();
+    if (chunk) chunks.push(chunk);
+    if (end >= chapter.length) break;
+    cursor = Math.max(cursor + 1, end - overlap);
+  }
+  if (!chunks.length) throw new Error("Текст главы пуст.");
+  const combined = { missing: [], review: [] };
+  const seen = new Set();
+  for (let index = 0; index < chunks.length; index++) {
+    const part = await runAlignmentSingle(chatId, chunks[index], transcript, job);
+    for (const item of (part.missing || [])) {
+      const normalized = String(item.spokenText || item.text || "").normalize("NFKC").toLocaleLowerCase("ru-RU").replace(/ё/g,"е").replace(/[^\\p{L}\\p{N}]+/gu," ").trim();
+      const time = Number(item.insertAtMs || (item.segments && item.segments[0] && item.segments[0].insertAtMs) || 0);
+      const key = normalized + "|" + Math.round(time / 3000);
+      if (!normalized || seen.has(key)) continue;
+      seen.add(key);
+      combined.missing.push(item);
+    }
+    for (const item of (part.review || [])) {
+      const key = String(item.text || "").normalize("NFKC").toLocaleLowerCase("ru-RU").replace(/ё/g,"е").replace(/[^\\p{L}\\p{N}]+/gu," ").trim();
+      if (!combined.review.some(existing => String(existing.text || "").normalize("NFKC").toLocaleLowerCase("ru-RU").replace(/ё/g,"е").replace(/[^\\p{L}\\p{N}]+/gu," ").trim() === key)) combined.review.push(item);
+    }
+  }
+  combined.createdAt = new Date().toISOString();
+  combined.jobId = job.id;
+  combined.chunkCount = chunks.length;
+  await saveJson("jobs/" + chatId + "/" + job.id + "-alignment.json", combined);
+  return combined;
+}
+
+async function runAlignmentSingle(chatId, chapter, transcript, job) {
+  if (!chapter || !transcript || !job) throw new Error("Не переданы данные для прохода сопоставления.");
+  if ((transcript.timedText || transcript.text || "").length > 50000) {
+    throw new Error("Расшифровка слишком длинная для одного прохода. Исходные данные сохранены.");
   }
   const prompt = [
     "Ты редактор аудиокниг и специалист по разметке прямой речи. Сопоставь полный текст главы с транскриптом начитки, в которой некоторые реплики персонажей пропущены.",
@@ -483,9 +525,6 @@ async function runAlignment(chatId) {
     }
   }
   if (!alignment) throw new Error("YandexGPT не смог вернуть полный JSON. Повтори «Поиск реплик»; исходные аудио и текст сохранены.");
-  alignment.createdAt = new Date().toISOString();
-  alignment.jobId = job.id;
-  await saveJson("jobs/" + chatId + "/" + job.id + "-alignment.json", alignment);
   return alignment;
 }
 
