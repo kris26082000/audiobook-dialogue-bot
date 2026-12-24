@@ -1208,7 +1208,7 @@ module.exports = async (req, res) => {
       const reviewNumber = Number(parts[0]);
       const character = parts[1];
       if (!Number.isInteger(reviewNumber) || reviewNumber < 1 || !character) {
-        await send(chatId, "Формат: /acceptreview номер_проверки | Персонаж\nНапример: /acceptreview 1 | Мальсибер");
+        await send(chatId, "Формат: /acceptreview номер_проверки | Персонаж\nНапример: /acceptreview 1 | Мальсибер | 560.0 (время в секундах, если таймкода нет)");
         return res.status(200).send("ok");
       }
       const job = await readJson("jobs/" + chatId + "/active.json");
@@ -1222,14 +1222,25 @@ module.exports = async (req, res) => {
       const voice = findCharacterVoice(assignments, character);
       if (!voice) throw new Error("Для «" + character + "» не назначен голос. Сначала назначь его через /setvoice.");
       const candidate = alignment.review[reviewNumber - 1];
-      if (!Array.isArray(candidate.segments) || !candidate.segments.length ||
-          !candidate.segments.every(segment => Number.isFinite(Number(segment.insertAtMs)))) {
-        throw new Error("У этой записи нет надёжных таймкодов. Её нельзя безопасно добавить в сборку автоматически.");
+      const suppliedSeconds = parts.length >= 3 && parts[2] ? Number(parts[2].replace(",", ".")) : NaN;
+      const hasAnchors = Array.isArray(candidate.segments) && candidate.segments.length &&
+        candidate.segments.every(segment => Number.isFinite(Number(segment.insertAtMs)));
+      if (!hasAnchors && (!Number.isFinite(suppliedSeconds) || suppliedSeconds < 0)) {
+        throw new Error("У этой записи нет таймкода. Укажи примерное время в секундах третьим параметром: /acceptreview 1 | Мальсибер | 560.0. Вставка будет без удаления исходного звука.");
       }
-      const item = { ...candidate, speaker: voice.character || character };
+      const reviewText = candidate.spokenText || candidate.text ||
+        (Array.isArray(candidate.segments) ? candidate.segments.map(segment => segment.spokenText || "").join(" … ") : "");
+      const item = { ...candidate, speaker: voice.character || character, confidence: 1, manualApproval: true };
       delete item.reason;
       delete item.text;
-      item.spokenText = item.spokenText || candidate.segments.map(segment => segment.spokenText || "").join(" … ");
+      item.spokenText = reviewText;
+      if (!hasAnchors) {
+        const insertAtMs = Math.round(suppliedSeconds * 1000);
+        item.insertAtMs = insertAtMs;
+        item.segments = [{ spokenText: reviewText, insertAtMs, replaceUntilMs: insertAtMs, confidence: 1, manualApproval: true }];
+      } else {
+        item.segments = candidate.segments.map(segment => ({ ...segment, confidence: 1, manualApproval: true }));
+      }
       alignment.missing = [...(alignment.missing || []), item].sort((a, b) =>
         Number(a.insertAtMs ?? a.segments?.[0]?.insertAtMs ?? Number.MAX_SAFE_INTEGER) -
         Number(b.insertAtMs ?? b.segments?.[0]?.insertAtMs ?? Number.MAX_SAFE_INTEGER));
@@ -1341,7 +1352,7 @@ module.exports = async (req, res) => {
       let blockedAuthorText = 0;
       if (candidatesToGenerate.length) {
         for (let i = candidatesToGenerate.length - 1; i >= 0; i--) {
-          if (!String(candidatesToGenerate[i].item.sourceExcerpt || "").trim()) {
+          if (!candidatesToGenerate[i].item.manualApproval && !String(candidatesToGenerate[i].item.sourceExcerpt || "").trim()) {
             candidatesToGenerate.splice(i, 1);
             blockedAuthorText++;
           }
@@ -1373,7 +1384,7 @@ module.exports = async (req, res) => {
           const directSpeechSpans = extractDirectSpeech(entry.item.sourceExcerpt);
           const isVerbatimDirectSpeech = !!spoken && directSpeechSpans.some(span =>
             (" " + span + " ").includes(" " + spoken + " "));
-          if (!isVerbatimDirectSpeech) {
+          if (!entry.item.manualApproval && !isVerbatimDirectSpeech) {
             candidatesToGenerate.splice(i, 1);
             blockedAuthorText++;
           }
