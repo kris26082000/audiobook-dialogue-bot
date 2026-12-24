@@ -57,6 +57,39 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+async function configureTelegramWebhook() {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
+  if (!token || !secret) {
+    console.log("Telegram webhook setup skipped: Telegram credentials are not configured yet.");
+    return;
+  }
+
+  const host = process.env.RAILWAY_PUBLIC_DOMAIN || "audiobook-dialogue-bot-production.up.railway.app";
+  const url = "https://" + host + "/api/telegram";
+  try {
+    const response = await fetch("https://api.telegram.org/bot" + token + "/setWebhook", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        url,
+        secret_token: secret,
+        allowed_updates: ["message", "edited_message"],
+        drop_pending_updates: false
+      })
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.ok) {
+      console.error("Telegram webhook setup failed:", data.description || response.status);
+      return;
+    }
+    console.log("Telegram webhook configured:", url);
+  } catch (error) {
+    console.error("Telegram webhook setup request failed:", error.message || error);
+  }
+}
+
 server.listen(PORT, "0.0.0.0", () => {
   console.log("Audiobook Telegram webhook listening on port " + PORT);
+  configureTelegramWebhook();
 });
