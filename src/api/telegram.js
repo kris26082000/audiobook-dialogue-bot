@@ -803,9 +803,8 @@ module.exports = async (req, res) => {
       const unresolved = [];
       for (let itemIndex = 0; itemIndex < (alignment.missing || []).length; itemIndex++) {
         const item = alignment.missing[itemIndex];
-        const segments = Array.isArray(item.segments) && item.segments.length
-          ? item.segments
-          : [{ spokenText: item.spokenText, insertAtMs: item.insertAtMs, confidence: item.confidence, deliveryDirection: item.deliveryDirection, audioKey: item.audioKey }];
+        const segments = Array.isArray(item.segments) ? item.segments : [];
+        if (!segments.length) { excludedWithoutDialogue++; continue; }
         const voice = findCharacterVoice(assignments, item.speaker);
         for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex++) {
           const segment = segments[segmentIndex];
