@@ -1366,9 +1366,14 @@ module.exports = async (req, res) => {
         for (let i = candidatesToGenerate.length - 1; i >= 0; i--) {
           const entry = candidatesToGenerate[i];
           const spoken = normalizeSpeechCheck(entry.segment.spokenText);
-          const source = normalizeSpeechCheck(entry.item.sourceExcerpt);
-          const isVerbatimInSource = !!spoken && !!source &&
-            (" " + source + " ").includes(" " + spoken + " ");
+          const sourceTexts = [
+            entry.item.sourceExcerpt,
+            entry.item.spokenText,
+            entry.item.text
+          ].map(normalizeSpeechCheck).filter(Boolean);
+          const isVerbatimInSource = !!spoken && sourceTexts.some(source =>
+            (" " + source + " ").includes(" " + spoken + " ")
+          );
           if (!entry.item.manualApproval && !isVerbatimInSource) {
             candidatesToGenerate.splice(i, 1);
             blockedAuthorText++;
