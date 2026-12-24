@@ -33,7 +33,7 @@ const BOT_KEYBOARD = {
     [{ text: "Проверка" }, { text: "Расшифровка" }],
     [{ text: "Поиск реплик" }, { text: "Генерация" }],
     [{ text: "Прослушивание" }, { text: "Сборка" }],
-    [{ text: "Голоса" }, { text: "Помощь" }]
+    [{ text: "Голоса" }, { text: "Большое аудио" }, { text: "Помощь" }]
   ],
   resize_keyboard: true,
   is_persistent: true,
@@ -1575,6 +1575,7 @@ module.exports = async (req, res) => {
       "Прослушивание": "/listen",
       "Сборка": "/assemble",
       "Голоса": "/characters",
+      "Большое аудио": "/upload",
       "Помощь": "/help"
     };
     const text = buttonCommands[incomingText] || incomingText;
