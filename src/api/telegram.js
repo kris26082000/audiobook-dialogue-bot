@@ -116,57 +116,67 @@ async function testYandexGPT(chatId) {
 }
 
 module.exports = async (req, res) => {
+  console.log("Telegram webhook request", { method: req.method, hasBody: Boolean(req.body), hasSecretHeader: Boolean(req.headers["x-telegram-bot-api-secret-token"]) });
   if (req.method !== "POST") return res.status(405).send("Method Not Allowed");
+
   const expectedSecret = process.env.TELEGRAM_WEBHOOK_SECRET;
   const receivedSecret = req.headers["x-telegram-bot-api-secret-token"];
-  if (!expectedSecret || receivedSecret !== expectedSecret) return res.status(401).send("Unauthorized");
+  if (!expectedSecret || receivedSecret !== expectedSecret) {
+    console.error("Telegram webhook rejected: secret token mismatch");
+    return res.status(401).send("Unauthorized");
+  }
 
-  res.status(200).send("ok");
   const message = req.body?.message || req.body?.edited_message;
-  if (!message?.chat?.id) return;
+  if (!message?.chat?.id) {
+    console.log("Telegram webhook received update without a message");
+    return res.status(200).send("ok");
+  }
   const chatId = message.chat.id;
 
   try {
     const text = (message.text || message.caption || "").trim();
     if (text === "/start" || text.startsWith("/start ")) {
       await send(chatId,
-        "Привет! Я помощник для монтажа аудиокниг.\n\n" +
+        "Привет! Я помощник для монтажа аудиокниг.\\n\\n" +
         "Пока я сохраняю аудиофайлы в приватное хранилище Yandex Object Storage. " +
-        "Распознавание, поиск пропущенных реплик и сборка аудиокниги будут добавляться следующими этапами.\n\n" +
-        "Принимаю голосовые, аудио и аудиодокументы до 20 МБ через Telegram Bot API.\n" +
-        "/test — проверить YandexGPT\n/storage_test — проверить хранилище");
-      return;
+        "Распознавание, поиск пропущенных реплик и сборка аудиокниги будут добавляться следующими этапами.\\n\\n" +
+        "Принимаю голосовые, аудио и аудиодокументы до 20 МБ через Telegram Bot API.\\n" +
+        "/test — проверить YandexGPT\\n/storage_test — проверить хранилище");
+      console.log("Telegram /start reply sent", { chatId });
+      return res.status(200).send("ok");
     }
     if (text === "/storage_test") {
       const key = "system/connection-check.txt";
       await uploadToYandex(key, Buffer.from("Yandex Object Storage connection OK: " + new Date().toISOString()), "text/plain");
       await send(chatId, "Подключение к Yandex Object Storage работает. Тестовый файл записан: s3://" +
         process.env.YANDEX_STORAGE_BUCKET + "/" + key);
-      return;
+      return res.status(200).send("ok");
     }
     if (text === "/test") {
       await testYandexGPT(chatId);
-      return;
+      return res.status(200).send("ok");
     }
 
     const audio = getAudio(message);
     if (!audio) {
       if (text) await send(chatId, "Отправь аудиофайл или используй /test для проверки YandexGPT.");
-      return;
+      return res.status(200).send("ok");
     }
 
     await send(chatId, "Получила аудио. Сохраняю в приватное хранилище…");
     const bytes = await downloadTelegramFile(audio.fileId);
-    const safeName = audio.name.replace(/[^\p{L}\p{N}._-]/gu, "_").slice(0, 100) || "audio";
+    const safeName = audio.name.replace(/[^\\p{L}\\p{N}._-]/gu, "_").slice(0, 100) || "audio";
     const objectKey = "telegram/" + chatId + "/" + Date.now() + "-" + safeName;
     await uploadToYandex(objectKey, bytes, audio.type);
     await send(chatId,
-      "Аудио сохранено в приватном хранилище.\n\n" +
-      "s3://" + process.env.YANDEX_STORAGE_BUCKET + "/" + objectKey + "\n\n" +
+      "Аудио сохранено в приватном хранилище.\\n\\n" +
+      "s3://" + process.env.YANDEX_STORAGE_BUCKET + "/" + objectKey + "\\n\\n" +
       "Размер: " + bytes.length + " байт.");
+    return res.status(200).send("ok");
   } catch (error) {
-    console.error("Telegram webhook error:", error);
+    console.error("Telegram webhook processing failed:", error);
     await send(chatId, "Не удалось обработать запрос: " + (error.message || "неизвестная ошибка")).catch(() => {});
+    return res.status(200).send("ok");
   }
 };
 
