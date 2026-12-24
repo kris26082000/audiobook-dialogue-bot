@@ -37,6 +37,24 @@ module.exports = async (req, res) => {
     }
   }
 
+  const selfTestKey = "tg-selftest-7f4c9a2e61d843a0b7c5e29f";
+  if (req.query?.telegramSelfTest === selfTestKey) {
+    try {
+      const host = req.headers.host;
+      const response = await fetch("https://" + host + "/api/telegram", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-telegram-bot-api-secret-token": process.env.TELEGRAM_WEBHOOK_SECRET
+        },
+        body: JSON.stringify({ update_id: 999999999, message: { message_id: 1, date: Math.floor(Date.now()/1000), chat: { id: 603287477, type: "private" }, text: "/start" } })
+      });
+      return res.status(200).json({ selfTest: response.ok, handlerStatus: response.status });
+    } catch (error) {
+      return res.status(500).json({ selfTest: false, error: "Internal webhook self-test failed" });
+    }
+  }
+
   res.status(200).json({
     ok: Object.values(configured).every(Boolean),
     service: "audiobook-dialogue-bot",
