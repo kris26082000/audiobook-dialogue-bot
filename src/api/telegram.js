@@ -665,6 +665,77 @@ async function runAlignment(chatId) {
       }
     }
   }
+  // Second-pass audit: split a character line only when narrator text interrupts it.
+  // A proposed split is accepted only if its spoken parts reconstruct the original
+  // spokenText exactly after normalization, and every part has independent anchors.
+  const segmentationCandidates = combined.missing
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => {
+      const parts = Array.isArray(item.segments) ? item.segments : [];
+      return parts.length <= 1 && String(item.sourceExcerpt || "").trim() &&
+        String(item.spokenText || item.text || "").trim();
+    });
+  if (segmentationCandidates.length) {
+    try {
+      const folder = (process.env.YANDEX_FOLDER_ID || "").trim();
+      const auditInput = segmentationCandidates.map(({ item, index }) => ({
+        index, sourceExcerpt: item.sourceExcerpt,
+        spokenText: item.spokenText || item.text,
+        currentSegment: (item.segments || [item])[0]?.spokenText || item.spokenText || item.text,
+        speaker: item.speaker
+      }));
+      const auditPrompt = [
+        "Проверь разбиение реплик. Если прямая речь персонажа в sourceExcerpt разорвана авторской ремаркой, которую диктор произносит в исходной дорожке, создай отдельный segment для каждой непрерывной части прямой речи.",
+        "Пример: «— Грейнджер, — протянул Мальсибер, подходя ближе, — неужели ты без своего надзирателя?» Нужно вернуть две части: «Грейнджер,» и «неужели ты без своего надзирателя?». Слова автора не включать.",
+        "Если между частями нет произносимой авторской ремарки, не меняй объект. Если сомневаешься — не меняй.",
+        "Объединение spokenText всех частей по порядку должно точно совпасть с исходным spokenText после нормализации пробелов и пунктуации. Не перефразируй.",
+        "Для каждой части укажи spokenText, before, after, insertAtMs, confidence, deliveryDirection. before/after — разные точные соседние слова из timedText, а insertAtMs — время начала after. Части по разные стороны ремарки должны иметь разные anchors и таймкоды.",
+        "Верни только JSON: {""splits"":[{""index"":0,""segments"":[{""spokenText"":""..."",""before"":""..."",""after"":""..."",""insertAtMs"":123,""confidence"":0.9,""deliveryDirection"":""...""}]}]}. Если нечего разделять: {""splits"":[]}.",
+        "ОБЪЕКТЫ:\n" + JSON.stringify(auditInput),
+        "ТРАНСКРИПТ:\n" + String(transcript.timedText || transcript.text || "").slice(0, 50000)
+      ].join("\n");
+      const auditResponse = await fetch(YANDEX_GPT, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Authorization": "Api-Key " + process.env.YANDEX_API_KEY,
+          "OpenAI-Project": folder
+        },
+        body: JSON.stringify({
+          model: "gpt://" + folder + "/yandexgpt-5.1",
+          max_tokens: 8000, temperature: 0, stream: false,
+          messages: [{ role: "user", content: auditPrompt }]
+        })
+      });
+      const auditData = await auditResponse.json().catch(() => ({}));
+      const auditText = auditData.choices?.[0]?.message?.content || "";
+      const jsonStart = auditText.indexOf("{");
+      const jsonEnd = auditText.lastIndexOf("}");
+      if (auditResponse.ok && jsonStart >= 0 && jsonEnd > jsonStart) {
+        const audit = JSON.parse(auditText.slice(jsonStart, jsonEnd + 1));
+        for (const split of (Array.isArray(audit.splits) ? audit.splits : [])) {
+          const index = Number(split.index);
+          const target = combined.missing[index];
+          const parts = Array.isArray(split.segments) ? split.segments : [];
+          if (!target || parts.length < 2) continue;
+          const original = normalizeDialogue(target.spokenText || target.text);
+          const reconstructed = parts.map(part => normalizeDialogue(part.spokenText)).join(" ");
+          if (!original || reconstructed !== original ||
+              parts.some(part => !String(part.spokenText || "").trim() ||
+                !String(part.before || "").trim() || !String(part.after || "").trim() ||
+                !Number.isFinite(Number(part.insertAtMs)))) continue;
+          target.segments = parts.map(part => ({
+            ...part,
+            confidence: Number(part.confidence ?? target.confidence ?? 0),
+            deliveryDirection: part.deliveryDirection || target.deliveryDirection || ""
+          })).sort((a, b) => Number(a.insertAtMs) - Number(b.insertAtMs));
+          target.insertAtMs = Number(target.segments[0].insertAtMs);
+        }
+      }
+    } catch (error) {
+      console.warn("Dialogue segmentation audit skipped:", error.message || error);
+    }
+  }
   // Recalculate insertion points against exact neighboring SpeechKit word timestamps.
   validateAndResolveAlignmentAnchors(combined, transcript);
   // Do not synthesize lines whose speaker is still generic/unknown.
