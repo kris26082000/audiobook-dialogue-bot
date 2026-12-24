@@ -472,7 +472,7 @@ async function runAlignment(chatId) {
           "Если ответ обрезан и восстановить его нельзя, верни объект с пустым missing и одним review, объясняющим, что исходный ответ повреждён.",
           "ОТВЕТ ДЛЯ ИСПРАВЛЕНИЯ:",
           String(answer).slice(0, 24000)
-        ].join("\\n") }]]
+        ].join("\\n") }]
       })
     });
     const repairedData = await repairResponse.json().catch(() => ({}));
