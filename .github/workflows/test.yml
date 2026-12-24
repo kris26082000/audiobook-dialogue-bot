@@ -14,4 +14,5 @@ jobs:
         with:
           node-version: 22
       - run: npm install
+      - run: node --check server.js && node --check src/api/telegram.js && node --check src/upload-auth.js
       - run: npm test
