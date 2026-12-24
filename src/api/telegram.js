@@ -1165,6 +1165,19 @@ function audioExtension(mimeType) {
     "audio/mp4": ".m4a", "audio/x-m4a": ".m4a", "audio/flac": ".flac" };
   return types[mimeType] || ".audio";
 }
+function orderClipsForAssembly(clips) {
+  const ordered = [...clips].sort((a, b) => a.insertAtMs - b.insertAtMs || a.index - b.index);
+  for (let i = 1; i < ordered.length; i++) {
+    const previousAt = Number(ordered[i - 1].insertAtMs);
+    const currentAt = Number(ordered[i].insertAtMs);
+    if (Number.isFinite(previousAt) && Number.isFinite(currentAt) && currentAt - previousAt < 80) {
+      throw new Error("Две реплики получили практически одинаковую точку вставки (" +
+        ordered[i - 1].index + " и " + ordered[i].index +
+        "). Сборка остановлена, чтобы не склеить или не наложить реплики в неверном порядке. Нужно уточнить таймкоды.");
+    }
+  }
+  return ordered;
+}
 async function assembleAudioTrack(originalBytes, mimeType, clips) {
   if (!ffmpegPath) throw new Error("FFmpeg не найден в сборке. Проверь зависимость ffmpeg-static.");
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "audiobook-"));
@@ -1173,16 +1186,7 @@ async function assembleAudioTrack(originalBytes, mimeType, clips) {
     const outputPath = path.join(dir, "assembled.mp3");
     await fs.writeFile(originalPath, originalBytes);
     const originalDurationMs = await mediaDuration(originalPath);
-    const ordered = [...clips].sort((a, b) => a.insertAtMs - b.insertAtMs || a.index - b.index);
-    for (let i = 1; i < ordered.length; i++) {
-      const previousAt = Number(ordered[i - 1].insertAtMs);
-      const currentAt = Number(ordered[i].insertAtMs);
-      if (Number.isFinite(previousAt) && Number.isFinite(currentAt) && currentAt - previousAt < 80) {
-        throw new Error("Две реплики получили практически одинаковую точку вставки (" +
-          ordered[i - 1].index + " и " + ordered[i].index +
-          "). Сборка остановлена, чтобы не склеить или не наложить реплики в неверном порядке. Нужно уточнить таймкоды.");
-      }
-    }
+    const ordered = orderClipsForAssembly(clips);
     const args = ["-hide_banner", "-y", "-i", originalPath];
     for (let i = 0; i < ordered.length; i++) {
       const clipPath = path.join(dir, "clip-" + i + ".mp3");
@@ -1789,5 +1793,5 @@ module.exports = async (req, res) => {
   }
 };
 
-module.exports.__test = { normalizeAnchorTokens, splitDialogueFromSourceExcerpt, resolveSegmentAnchor };
+module.exports.__test = { normalizeAnchorTokens, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath };
 module.exports.config = { maxDuration: 300 };
