@@ -690,7 +690,7 @@ async function runAlignment(chatId) {
         "Если между частями нет произносимой авторской ремарки, не меняй объект. Если сомневаешься — не меняй.",
         "Объединение spokenText всех частей по порядку должно точно совпасть с исходным spokenText после нормализации пробелов и пунктуации. Не перефразируй.",
         "Для каждой части укажи spokenText, before, after, insertAtMs, confidence, deliveryDirection. before/after — разные точные соседние слова из timedText, а insertAtMs — время начала after. Части по разные стороны ремарки должны иметь разные anchors и таймкоды.",
-        "Верни только JSON: {""splits"":[{""index"":0,""segments"":[{""spokenText"":""..."",""before"":""..."",""after"":""..."",""insertAtMs"":123,""confidence"":0.9,""deliveryDirection"":""...""}]}]}. Если нечего разделять: {""splits"":[]}.",
+        'Верни только JSON: {"splits":[{"index":0,"segments":[{"spokenText":"...","before":"...","after":"...","insertAtMs":123,"confidence":0.9,"deliveryDirection":"..."}]}]}. Если нечего разделять: {"splits":[]}.',
         "ОБЪЕКТЫ:\n" + JSON.stringify(auditInput),
         "ТРАНСКРИПТ:\n" + String(transcript.timedText || transcript.text || "").slice(0, 50000)
       ].join("\n");
