@@ -404,7 +404,7 @@ async function runAlignment(chatId) {
     const results = await Promise.all(batch.map(chunk => runAlignmentSingle(chatId, chunk, transcript, job)));
     for (const part of results) {
       for (const item of (part.missing || [])) {
-        const normalized = String(item.spokenText || item.text || "").normalize("NFKC").toLocaleLowerCase("ru-RU").replace(/ё/g,"е").replace(/[^\\p{L}\\p{N}]+/gu," ").trim();
+        const normalized = String(item.spokenText || item.text || "").normalize("NFKC").toLocaleLowerCase("ru-RU").replace(/ё/g,"е").replace(/[^\p{L}\p{N}]+/gu," ").trim();
         const time = Number(item.insertAtMs || (item.segments && item.segments[0] && item.segments[0].insertAtMs) || 0);
         const key = normalized + "|" + Math.round(time / 3000);
         if (!normalized || seen.has(key)) continue;
@@ -412,8 +412,8 @@ async function runAlignment(chatId) {
         combined.missing.push(item);
       }
       for (const item of (part.review || [])) {
-        const key = String(item.text || "").normalize("NFKC").toLocaleLowerCase("ru-RU").replace(/ё/g,"е").replace(/[^\\p{L}\\p{N}]+/gu," ").trim();
-        if (!combined.review.some(existing => String(existing.text || "").normalize("NFKC").toLocaleLowerCase("ru-RU").replace(/ё/g,"е").replace(/[^\\p{L}\\p{N}]+/gu," ").trim() === key)) combined.review.push(item);
+        const key = String(item.text || "").normalize("NFKC").toLocaleLowerCase("ru-RU").replace(/ё/g,"е").replace(/[^\p{L}\p{N}]+/gu," ").trim();
+        if (!combined.review.some(existing => String(existing.text || "").normalize("NFKC").toLocaleLowerCase("ru-RU").replace(/ё/g,"е").replace(/[^\p{L}\p{N}]+/gu," ").trim() === key)) combined.review.push(item);
       }
     }
   }
