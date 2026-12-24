@@ -193,7 +193,24 @@ async function getSpeechResults(operationId) {
   });
   const raw = await response.text();
   if (!response.ok) throw new Error("SpeechKit results failed (" + response.status + "): " + raw.slice(0, 250));
-  return raw.split(/\r?\n/).filter(Boolean).map(line => { try { return JSON.parse(line); } catch (_) { return null; } }).filter(Boolean);
+  // REST may return one JSON document, while some gateways expose NDJSON.
+  // Try the complete response first so pretty-printed JSON is not discarded line by line.
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed;
+    if (Array.isArray(parsed.events)) return parsed.events;
+    if (Array.isArray(parsed.results)) return parsed.results;
+    if (parsed.result && typeof parsed.result === "object") {
+      if (Array.isArray(parsed.result.events)) return parsed.result.events;
+      if (Array.isArray(parsed.result.results)) return parsed.result.results;
+      return [parsed.result];
+    }
+    return parsed && typeof parsed === "object" ? [parsed] : [];
+  } catch (_) {
+    return raw.split(/\\r?\\n/).filter(Boolean).map(line => {
+      try { return JSON.parse(line); } catch (_) { return null; }
+    }).filter(Boolean);
+  }
 }
 function buildTranscript(events) {
   const refinements = events.filter(e => e.finalRefinement?.normalizedText?.alternatives?.length);
@@ -445,8 +462,15 @@ module.exports = async (req, res) => {
         await send(chatId, "SpeechKit вернул ошибку: " + job.error.slice(0, 600));
         return res.status(200).send("ok");
       }
-      const transcript = buildTranscript(await getSpeechResults(job.operationId));
-      if (!transcript.text && !transcript.words.length) { await send(chatId, "Распознавание завершилось, но текст не получен."); return res.status(200).send("ok"); }
+      const speechEvents = await getSpeechResults(job.operationId);
+      const transcript = buildTranscript(speechEvents);
+      if (!transcript.text && !transcript.words.length) {
+        job.resultDebug = { eventCount: speechEvents.length, eventKeys: [...new Set(speechEvents.flatMap(e => Object.keys(e || {})))].slice(0, 20), checkedAt: new Date().toISOString() };
+        await saveJson("jobs/" + chatId + "/active.json", job);
+        console.error("SpeechKit returned no transcript text", job.resultDebug);
+        await send(chatId, "SpeechKit завершил задачу, но в ответе не нашлось распознанного текста. Событий: " + speechEvents.length + ". Поля ответа: " + (job.resultDebug.eventKeys.join(", ") || "нет") + ". Исправление формата ответа уже проверяется; повторно загружать аудио не нужно.");
+        return res.status(200).send("ok");
+      }
       job.status = "done"; job.wordCount = transcript.words.length;
       job.transcriptKey = "jobs/" + chatId + "/" + job.id + "-transcript.json";
       await saveJson(job.transcriptKey, transcript);
