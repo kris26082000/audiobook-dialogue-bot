@@ -372,6 +372,93 @@ async function testYandexGPT(chatId) {
 }
 
 
+function normalizeAnchorTokens(value) {
+  return String(value || "").normalize("NFKC").toLocaleLowerCase("ru-RU")
+    .replace(/ё/g, "е").match(/[\\p{L}\\p{N}]+/gu) || [];
+}
+function resolveSegmentAnchor(segment, transcriptWords) {
+  const words = Array.isArray(transcriptWords) ? transcriptWords : [];
+  if (!words.length) return { ok: false, reason: "В расшифровке нет пословных таймкодов." };
+  const normalizeWord = value => normalizeAnchorTokens(value).join("");
+  const tokens = words.map(word => normalizeWord(word.text));
+  const beforeTokens = normalizeAnchorTokens(segment.before).map(normalizeWord);
+  const afterTokens = normalizeAnchorTokens(segment.after).map(normalizeWord);
+  const findSequences = target => {
+    if (!target.length) return [];
+    const matches = [];
+    for (let i = 0; i <= tokens.length - target.length; i++) {
+      if (target.every((token, offset) => tokens[i + offset] === token)) matches.push(i);
+    }
+    return matches;
+  };
+  const afterMatches = findSequences(afterTokens);
+  const beforeMatches = findSequences(beforeTokens);
+  const proposed = Number(segment.insertAtMs);
+  const candidates = [];
+  if (afterTokens.length && afterMatches.length) {
+    for (const afterIndex of afterMatches) {
+      const afterStart = Number(words[afterIndex].startMs);
+      if (!Number.isFinite(afterStart)) continue;
+      let beforeEnd = null;
+      if (beforeTokens.length) {
+        const prior = beforeMatches.filter(index => index + beforeTokens.length <= afterIndex)
+          .map(index => Number(words[index + beforeTokens.length - 1]?.endMs))
+          .filter(Number.isFinite);
+        if (!prior.length) continue;
+        beforeEnd = Math.max(...prior);
+        if (beforeEnd > afterStart) continue;
+      }
+      if (beforeEnd !== null && afterStart - beforeEnd > 45000) continue;
+      candidates.push({ at: afterStart, distance: Number.isFinite(proposed) ? Math.abs(afterStart - proposed) : 0 });
+    }
+  } else if (!afterTokens.length && beforeTokens.length) {
+    for (const index of beforeMatches) {
+      const end = Number(words[index + beforeTokens.length - 1]?.endMs);
+      if (Number.isFinite(end)) candidates.push({ at: end, distance: Number.isFinite(proposed) ? Math.abs(end - proposed) : 0 });
+    }
+  }
+  if (!candidates.length) return { ok: false, reason: "Не удалось подтвердить место вставки по соседним словам транскрипта (before/after)." };
+  candidates.sort((a, b) => a.distance - b.distance);
+  if (candidates.length > 1 && Math.abs(candidates[1].distance - candidates[0].distance) < 80 &&
+      Math.abs(candidates[1].at - candidates[0].at) > 250) {
+    return { ok: false, reason: "Соседние слова before/after встречаются в нескольких местах; точка вставки неоднозначна." };
+  }
+  return { ok: true, insertAtMs: Math.round(candidates[0].at) };
+}
+function validateAndResolveAlignmentAnchors(alignment, transcript) {
+  const words = transcript && Array.isArray(transcript.words) ? transcript.words : [];
+  const kept = [];
+  const rejected = [];
+  for (const item of (alignment.missing || [])) {
+    const segments = Array.isArray(item.segments) && item.segments.length ? item.segments : [item];
+    const resolved = [];
+    let failure = null;
+    for (let index = 0; index < segments.length; index++) {
+      const segment = segments[index];
+      const result = resolveSegmentAnchor(segment, words);
+      if (!result.ok) {
+        failure = "Часть " + (index + 1) + " («" + String(segment.spokenText || "").slice(0, 100) + "»): " + result.reason;
+        break;
+      }
+      resolved.push({ ...segment, insertAtMs: result.insertAtMs });
+    }
+    if (failure) {
+      rejected.push({ text: item.spokenText || item.text || segments.map(x => x.spokenText).join(" … "), reason: failure });
+      continue;
+    }
+    resolved.sort((a, b) => Number(a.insertAtMs) - Number(b.insertAtMs));
+    kept.push({ ...item, segments: resolved, insertAtMs: resolved.length ? resolved[0].insertAtMs : item.insertAtMs });
+  }
+  alignment.missing = kept;
+  alignment.review = [...(alignment.review || []), ...rejected];
+  alignment.anchorValidation = {
+    checkedAt: new Date().toISOString(),
+    acceptedSegments: kept.reduce((sum, item) => sum + item.segments.length, 0),
+    rejectedItems: rejected.length
+  };
+  return alignment;
+}
+
 async function runAlignment(chatId) {
   const chapterBytes = await storageRequest("GET", "projects/" + chatId + "/chapter.txt");
   if (!chapterBytes) throw new Error("Сначала отправь полный текст главы файлом .txt или сообщением.");
@@ -448,7 +535,7 @@ async function runAlignment(chatId) {
       }
     }
   }
-  // Sort by the first inserted segment, not by the order returned from parallel chunk passes.
+  // Recalculate insertion points against exact neighboring SpeechKit word timestamps.\n  validateAndResolveAlignmentAnchors(combined, transcript);\n  // Sort by the first inserted segment, not by the order returned from parallel chunk passes.
   for (const item of combined.missing) {
     if (Array.isArray(item.segments)) {
       item.segments.sort((a, b) => Number(a.insertAtMs || 0) - Number(b.insertAtMs || 0));
@@ -486,7 +573,7 @@ async function runAlignmentSingle(chatId, chapter, transcript, job) {
     "Для каждой реплики дополнительно создай поле deliveryDirection — короткую, но конкретную режиссёрскую инструкцию для актёра на русском языке (1–2 предложения). Не ограничивайся названием эмоции: определи характер персонажа в этой сцене, его отношение к собеседнику, скрытое намерение, эмоциональную причину и изменение чувства внутри фразы. Опиши слышимую подачу: темп, высоту и окраску голоса, степень громкости, артикуляцию, паузы и слова для смыслового акцента. Не выдумывай черты характера, которых не подтверждает контекст главы; если данных мало, выбери сдержанную естественную подачу.",
     "Пример для Мальсибера в реплике 'Грейнджер, неужели ты без своего надзирателя?': 'Он неожиданно замечает Гермиону; первое мгновение — узнавание и живое удивление, затем оно переходит в самоуверенную насмешку и лёгкий провокационный вызов. Имя «Грейнджер» произнеси протяжно, с приподнятой интонацией узнавания; вторую часть — чуть быстрее, с язвительной усмешкой, подчёркивая «надзирателя», но без крика.' Это инструкция, НЕ добавляй её слова в spokenText.",
     "Учитывай индивидуальную манеру персонажа, его отношения и положение в сцене. Не делай всех персонажей одинаково театральными; эмоция должна быть выразительной, но правдоподобной. Если чувство меняется внутри фразы, укажи последовательность по частям.",
-    "Для КАЖДОГО segments элемента укажи короткие дословные цитаты предыдущих и следующих произнесённых слов из транскрипта, ближайший startMs следующего слова и confidence от 0 до 1. Не используй один общий таймкод для нескольких частей реплики.",
+    "Для КАЖДОГО segments элемента укажи before и after как дословные непрерывные фрагменты именно из транскрипта, непосредственно окружающие место вставки. before — последние слова транскрипта ПЕРЕД вставкой, after — первые слова транскрипта ПОСЛЕ вставки; это могут быть слова авторской ремарки, а не только реплики персонажей. Если вставляемая реплика идёт после ремарки «протянул Мальсибер, подходя ближе», before обязан включать окончание ремарки «подходя ближе», а after — следующие реально произнесённые слова транскрипта. Не ставь before на «Мальсибер», если после него в транскрипте ещё звучит «подходя ближе». Таймкод будет пересчитан программно по началу первого слова after; если after отсутствует, используй endMs последнего слова before. Не угадывай якоря и не используй один общий таймкод для нескольких частей реплики.",
     "Для каждой реплики определи говорящего по контексту диалога и укажи speaker — имя персонажа так, как оно встречается в главе. Если говорящего нельзя определить уверенно, поставь speaker:null и добавь элемент в review.",
     "Если нельзя уверенно отделить слова персонажа от авторского текста, не угадывай: отправь фрагмент в review и не включай его в missing.",
     "Каждый missing обязан иметь segments — массив непрерывных отсутствующих фрагментов, и каждый сегмент должен содержать только реально пропущенные произносимые слова. Верхние text/spokenText могут объединять фрагменты только для контекста; их НЕЛЬЗЯ синтезировать напрямую. sourceExcerpt — полный исходный фрагмент только для контекста, не для озвучивания.",
