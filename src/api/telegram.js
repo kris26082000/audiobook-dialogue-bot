@@ -305,14 +305,18 @@ async function runAlignment(chatId) {
     throw new Error("Для первого сравнения текст должен быть не длиннее 24 000 символов. Разбей главу на части.");
   }
   const prompt = [
-    "Ты редактор аудиокниг. Сопоставь полный текст главы с транскриптом начитки, в которой некоторые реплики персонажей пропущены.",
-    "Найди только фрагменты исходной главы, которые отсутствуют в начитке. Не считай различия пунктуации, регистра, сокращений и близкие ASR-ошибки пропусками.",
-    "Не добавляй авторский текст, который невозможно уверенно классифицировать как произносимую реплику. Сохраняй точный текст пропущенного фрагмента.",
+    "Ты редактор аудиокниг и специалист по разметке прямой речи. Сопоставь полный текст главы с транскриптом начитки, в которой некоторые реплики персонажей пропущены.",
+    "Найди только отсутствующие в начитке реплики, которые персонажи действительно произносят вслух. Не считай различия пунктуации, регистра, сокращений и близкие ASR-ошибки пропусками.",
+    "КРИТИЧЕСКИ ВАЖНО: разделяй прямую речь персонажа и авторскую речь. В text/spokenText включай ТОЛЬКО слова, которые персонаж произносит вслух. Никогда не включай слова автора: 'сказал он', 'протянул Мальсибер', 'подходя ближе', 'усмехнулась Гермиона', 'прошептал', описания жестов, действий, взгляда, эмоций и т.п.",
+    "Пример: '— Грейнджер, — протянул Мальсибер, подходя ближе, — неужели ты без своего надзирателя?' Поле spokenText должно быть ровно 'Грейнджер, неужели ты без своего надзирателя?' Поле sourceExcerpt может содержать весь исходный фрагмент с авторской вставкой, но sourceExcerpt НИКОГДА не синтезируется.",
+    "Если прямая речь разорвана авторской ремаркой, объедини только произнесённые части в spokenText в исходном порядке, без ремарки. Если между ними меняется говорящий, создай отдельные элементы.",
+    "Не включай в spokenText мысли персонажа, внутренний монолог, авторское повествование или косвенную речь. Репликой считается только явно произнесённая прямая речь, обозначенная кавычками/тире или однозначно подтверждённая контекстом.",
     "Для каждого пропуска укажи короткую дословную цитату предыдущих и следующих произнесённых слов из транскрипта, ближайший startMs следующего слова и confidence от 0 до 1.",
-    "Для каждой пропущенной реплики определи говорящего по контексту диалога и укажи speaker — имя персонажа так, как оно встречается в главе. Если говорящего нельзя определить уверенно, поставь speaker:null и добавь элемент в review.",
-    "Отделяй мысли персонажа и авторское повествование от реплик, которые действительно произносятся вслух. Не назначай говорящего по догадке.",
+    "Для каждой реплики определи говорящего по контексту диалога и укажи speaker — имя персонажа так, как оно встречается в главе. Если говорящего нельзя определить уверенно, поставь speaker:null и добавь элемент в review.",
+    "Если нельзя уверенно отделить слова персонажа от авторского текста, не угадывай: отправь фрагмент в review и не включай его в missing.",
+    "Каждый missing обязан иметь непустое поле spokenText, состоящее только из произносимых слов. Поле text должно быть точной копией spokenText для совместимости. sourceExcerpt — полный исходный фрагмент только для контекста, не для озвучивания.",
     "Если место, сам пропуск или говорящий неуверенные, добавь в review, не выдавай это за подтверждённый пропуск.",
-    "Верни только JSON: {\"missing\":[{\"text\":\"...\",\"speaker\":\"...\",\"after\":\"...\",\"before\":\"...\",\"insertAtMs\":12345,\"confidence\":0.95,\"reason\":\"...\"}],\"review\":[{\"text\":\"...\",\"reason\":\"...\"}]}",
+    "Верни только JSON: {\"missing\":[{\"text\":\"только прямая речь\",\"spokenText\":\"только прямая речь\",\"sourceExcerpt\":\"исходный фрагмент с ремарками\",\"speaker\":\"...\",\"after\":\"...\",\"before\":\"...\",\"insertAtMs\":12345,\"confidence\":0.95,\"reason\":\"...\"}],\"review\":[{\"text\":\"...\",\"reason\":\"...\"}]}",
     "\nИСХОДНАЯ ГЛАВА:\n" + chapter,
     "\nТРАНСКРИПТ С ТАЙМКОДАМИ:\n" + (transcript.timedText || transcript.text)
   ].join("\n");
@@ -425,15 +429,19 @@ module.exports = async (req, res) => {
       const assignments = await getVoiceAssignments(chatId);
       const highConfidence = (alignment.missing || []).filter(item =>
         !item.audioKey && Number(item.confidence || 0) >= 0.85);
-      const ready = highConfidence.map(item => ({ item, voice: findCharacterVoice(assignments, item.speaker) }))
+      // Safety gate: never synthesize legacy/full source text. Only explicit spokenText is allowed.
+      const dialogueOnly = highConfidence.filter(item =>
+        typeof item.spokenText === "string" && item.spokenText.trim().length > 0);
+      const excludedWithoutDialogue = highConfidence.length - dialogueOnly.length;
+      const ready = dialogueOnly.map(item => ({ item, voice: findCharacterVoice(assignments, item.speaker) }))
         .filter(entry => entry.voice);
-      const unresolved = highConfidence.filter(item => !findCharacterVoice(assignments, item.speaker))
+      const unresolved = dialogueOnly.filter(item => !findCharacterVoice(assignments, item.speaker))
         .map(item => item.speaker || "говорящий не определён");
       const prepared = [];
       for (const entry of ready.slice(0, 5)) {
         const item = entry.item;
         const voice = entry.voice;
-        const audio = await synthesizeFish(String(item.text || ""), voice.referenceId);
+        const audio = await synthesizeFish(String(item.spokenText).trim(), voice.referenceId);
         const index = alignment.missing.indexOf(item) + 1;
         const audioKey = "jobs/" + chatId + "/" + job.id + "-dialogue-" + String(index).padStart(3, "0") + ".mp3";
         await uploadToYandex(audioKey, audio, "audio/mpeg");
@@ -445,6 +453,7 @@ module.exports = async (req, res) => {
       let report = "Создано аудиофрагментов: " + prepared.length + ".\n";
       if (prepared.length) report += prepared.map(x => "• " + x.speaker + " — " + x.audioKey.split("/").pop()).join("\n") + "\n";
       if (unresolved.length) report += "\nНе назначен голос или не определён говорящий: " + [...new Set(unresolved)].slice(0, 8).join(", ");
+      if (excludedWithoutDialogue) report += "\nБез отдельного поля spokenText исключено из синтеза: " + excludedWithoutDialogue + " (повтори /align для новой разметки).";
       if (ready.length > 5) report += "\nОсталось ещё " + (ready.length - 5) + " фрагм. Запусти /generate повторно.";
       if (!prepared.length && !unresolved.length) report += "Нет уверенных пропусков с определённым говорящим для синтеза.";
       report += "\n\nФайлы сохранены отдельно; автоматическая вставка в исходную дорожку — следующий этап.";
