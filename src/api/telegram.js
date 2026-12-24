@@ -142,7 +142,7 @@ function normalizeCharacterName(value) {
   return String(value || "").normalize("NFKC").toLocaleLowerCase("ru-RU")
     .replace(/ё/g, "е").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
-async function synthesizeFish(text, referenceId) {
+async function synthesizeFish(text, referenceId, deliveryDirection) {
   const key = process.env.FISH_API_KEY;
   if (!key) throw new Error("Не задан FISH_API_KEY в Vercel Production.");
   const response = await fetch("https://api.fish.audio/v1/tts", {
@@ -152,7 +152,12 @@ async function synthesizeFish(text, referenceId) {
       "Content-Type": "application/json",
       "model": "s3-pro-free"
     },
-    body: JSON.stringify({ text, reference_id: referenceId, format: "mp3", mp3_bitrate: 128 })
+    body: JSON.stringify({
+      text: (deliveryDirection ? "[" + String(deliveryDirection).replace(/[\\[\\]<>]/g, " ").replace(/\\s+/g, " ").trim().slice(0, 420) + "] " : "") + text,
+      reference_id: referenceId,
+      format: "mp3",
+      mp3_bitrate: 128
+    })
   });
   if (!response.ok) {
     const detail = await response.text().catch(() => "");
@@ -345,12 +350,15 @@ async function runAlignment(chatId) {
     "Пример: '— Грейнджер, — протянул Мальсибер, подходя ближе, — неужели ты без своего надзирателя?' Поле spokenText должно быть ровно 'Грейнджер, неужели ты без своего надзирателя?' Поле sourceExcerpt может содержать весь исходный фрагмент с авторской вставкой, но sourceExcerpt НИКОГДА не синтезируется.",
     "Если прямая речь разорвана авторской ремаркой, объедини только произнесённые части в spokenText в исходном порядке, без ремарки. Если между ними меняется говорящий, создай отдельные элементы.",
     "Не включай в spokenText мысли персонажа, внутренний монолог, авторское повествование или косвенную речь. Репликой считается только явно произнесённая прямая речь, обозначенная кавычками/тире или однозначно подтверждённая контекстом.",
+    "Для каждой реплики дополнительно создай поле deliveryDirection — короткую, но конкретную режиссёрскую инструкцию для актёра на русском языке (1–2 предложения). Не ограничивайся названием эмоции: определи характер персонажа в этой сцене, его отношение к собеседнику, скрытое намерение, эмоциональную причину и изменение чувства внутри фразы. Опиши слышимую подачу: темп, высоту и окраску голоса, степень громкости, артикуляцию, паузы и слова для смыслового акцента. Не выдумывай черты характера, которых не подтверждает контекст главы; если данных мало, выбери сдержанную естественную подачу.",
+    "Пример для Мальсибера в реплике 'Грейнджер, неужели ты без своего надзирателя?': 'Он неожиданно замечает Гермиону; первое мгновение — узнавание и живое удивление, затем оно переходит в самоуверенную насмешку и лёгкий провокационный вызов. Имя «Грейнджер» произнеси протяжно, с приподнятой интонацией узнавания; вторую часть — чуть быстрее, с язвительной усмешкой, подчёркивая «надзирателя», но без крика.' Это инструкция, НЕ добавляй её слова в spokenText.",
+    "Учитывай индивидуальную манеру персонажа, его отношения и положение в сцене. Не делай всех персонажей одинаково театральными; эмоция должна быть выразительной, но правдоподобной. Если чувство меняется внутри фразы, укажи последовательность по частям.",
     "Для каждого пропуска укажи короткую дословную цитату предыдущих и следующих произнесённых слов из транскрипта, ближайший startMs следующего слова и confidence от 0 до 1.",
     "Для каждой реплики определи говорящего по контексту диалога и укажи speaker — имя персонажа так, как оно встречается в главе. Если говорящего нельзя определить уверенно, поставь speaker:null и добавь элемент в review.",
     "Если нельзя уверенно отделить слова персонажа от авторского текста, не угадывай: отправь фрагмент в review и не включай его в missing.",
     "Каждый missing обязан иметь непустое поле spokenText, состоящее только из произносимых слов. Поле text должно быть точной копией spokenText для совместимости. sourceExcerpt — полный исходный фрагмент только для контекста, не для озвучивания.",
     "Если место, сам пропуск или говорящий неуверенные, добавь в review, не выдавай это за подтверждённый пропуск.",
-    "Верни только JSON: {\"missing\":[{\"text\":\"только прямая речь\",\"spokenText\":\"только прямая речь\",\"sourceExcerpt\":\"исходный фрагмент с ремарками\",\"speaker\":\"...\",\"after\":\"...\",\"before\":\"...\",\"insertAtMs\":12345,\"confidence\":0.95,\"reason\":\"...\"}],\"review\":[{\"text\":\"...\",\"reason\":\"...\"}]}",
+    "Верни только JSON: {\"missing\":[{\"text\":\"только прямая речь\",\"spokenText\":\"только прямая речь\",\"sourceExcerpt\":\"исходный фрагмент с ремарками\",\"speaker\":\"...\",\"after\":\"...\",\"before\":\"...\",\"insertAtMs\":12345,\"confidence\":0.95,\"reason\":\"...\",\"deliveryDirection\":\"режиссёрская инструкция для интонации и эмоции\"}],\"review\":[{\"text\":\"...\",\"reason\":\"...\"}]}",
     "\nИСХОДНАЯ ГЛАВА:\n" + chapter,
     "\nТРАНСКРИПТ С ТАЙМКОДАМИ:\n" + (transcript.timedText || transcript.text)
   ].join("\n");
@@ -498,7 +506,7 @@ module.exports = async (req, res) => {
       for (const entry of ready.slice(0, 5)) {
         const item = entry.item;
         const voice = entry.voice;
-        const audio = await synthesizeFish(String(item.spokenText).trim(), voice.referenceId);
+        const audio = await synthesizeFish(String(item.spokenText).trim(), voice.referenceId, item.deliveryDirection);
         const index = alignment.missing.indexOf(item) + 1;
         const audioKey = "jobs/" + chatId + "/" + job.id + "-dialogue-" + String(index).padStart(3, "0") + ".mp3";
         await uploadToYandex(audioKey, audio, "audio/mpeg");
