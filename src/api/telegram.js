@@ -480,7 +480,7 @@ module.exports = async (req, res) => {
       return res.status(200).send("ok");
     }
     if (text === "/help") {
-      await send(chatId, "Команды:\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты в главе\\n/generate — озвучить найденные реплики\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.\n/voices [поиск] — каталог голосов Fish Audio\\n/setvoice Персонаж | ID | алиасы — назначить голос\\n/characters — список назначений\\n/unsetvoice Персонаж — сбросить назначение.\\n/generate — создать аудиофайлы пропущенных реплик.");
+      await send(chatId, "Команды:\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты\n/generate — озвучить найденные реплики\n/voices [поиск] — каталог голосов Fish Audio\n/setvoice Персонаж | ID | алиасы — назначить голос\n/characters — список назначений\n/unsetvoice Персонаж — сбросить назначение\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
       return res.status(200).send("ok");
     }
     if (text === "/status") {
