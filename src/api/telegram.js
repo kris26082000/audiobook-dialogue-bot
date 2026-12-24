@@ -268,20 +268,26 @@ function getAudio(message) {
 
 async function testYandexGPT(chatId) {
   const key = process.env.YANDEX_API_KEY;
-  const folder = process.env.YANDEX_FOLDER_ID;
+  const folder = (process.env.YANDEX_FOLDER_ID || "").trim();
   if (!key || !folder) throw new Error("YANDEX_API_KEY or YANDEX_FOLDER_ID is missing");
   const response = await fetch(YANDEX_GPT, {
     method: "POST",
-    headers: { "content-type": "application/json", "Authorization": "Api-Key " + key },
+    headers: {
+      "content-type": "application/json",
+      "Authorization": "Api-Key " + key,
+      "OpenAI-Project": folder
+    },
     body: JSON.stringify({
-      modelUri: "gpt://" + folder + "/yandexgpt-5.1",
-      completionOptions: { stream: false, temperature: 0.1, maxTokens: "80" },
-      messages: [{ role: "user", text: "Ответь одним словом: работает." }]
+      model: "gpt://" + folder + "/yandexgpt-5.1",
+      max_tokens: 80,
+      temperature: 0.1,
+      stream: false,
+      messages: [{ role: "user", content: "Ответь одним словом: работает." }]
     })
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error("YandexGPT request failed: " + response.status + " " + JSON.stringify(data).slice(0, 500));
-  const answer = data.choices?.[0]?.message?.text || "YandexGPT ответил, но текст не найден.";
+  const answer = data.choices?.[0]?.message?.content || "YandexGPT ответил, но текст не найден.";
   await send(chatId, "YandexGPT подключён. Ответ: " + answer);
 }
 
@@ -310,18 +316,25 @@ async function runAlignment(chatId) {
     "\nИСХОДНАЯ ГЛАВА:\n" + chapter,
     "\nТРАНСКРИПТ С ТАЙМКОДАМИ:\n" + (transcript.timedText || transcript.text)
   ].join("\n");
+  const folder = (process.env.YANDEX_FOLDER_ID || "").trim();
   const response = await fetch(YANDEX_GPT, {
     method: "POST",
-    headers: { "content-type": "application/json", "Authorization": "Api-Key " + process.env.YANDEX_API_KEY },
+    headers: {
+      "content-type": "application/json",
+      "Authorization": "Api-Key " + process.env.YANDEX_API_KEY,
+      "OpenAI-Project": folder
+    },
     body: JSON.stringify({
-      modelUri: "gpt://" + process.env.YANDEX_FOLDER_ID + "/yandexgpt-5.1",
-      completionOptions: { stream: false, temperature: 0.1, maxTokens: "4000" },
-      messages: [{ role: "user", text: prompt }]
+      model: "gpt://" + folder + "/yandexgpt-5.1",
+      max_tokens: 4000,
+      temperature: 0.1,
+      stream: false,
+      messages: [{ role: "user", content: prompt }]
     })
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error("YandexGPT alignment failed (" + response.status + "): " + JSON.stringify(data).slice(0, 300));
-  const answer = data.choices?.[0]?.message?.text || "";
+  const answer = data.choices?.[0]?.message?.content || "";
   const first = answer.indexOf("{");
   const last = answer.lastIndexOf("}");
   if (first < 0 || last <= first) throw new Error("YandexGPT вернул ответ без JSON. Повтори /align.");
