@@ -1357,39 +1357,23 @@ module.exports = async (req, res) => {
             blockedAuthorText++;
           }
         }
-        // Deterministic, fail-closed validation: only synthesize text that can be
-        // matched verbatim inside an explicitly quoted direct-speech span.
+        // Deterministic validation: require the complete spoken fragment to occur
+        // verbatim in the aligned source excerpt, regardless of quote/dash typography.
         // Do not call YandexGPT here: its content_filter rejects these literary excerpts.
         const normalizeSpeechCheck = value => String(value || "").normalize("NFKC")
           .toLocaleLowerCase("ru-RU").replace(/ё/g, "е")
           .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-        const extractDirectSpeech = value => {
-          const source = String(value || "");
-          const spans = [];
-          const quotePatterns = [/«([^»]+)»/g, /“([^”]+)”/g, /„([^“]+)“/g, /"([^"]+)"/g, /「([^」]+)」/g];
-          for (const pattern of quotePatterns) {
-            let match;
-            while ((match = pattern.exec(source)) !== null) spans.push(match[1]);
-          }
-          // Russian prose commonly marks dialogue with an em dash rather than quotes.
-          // Accept only text on a dash-led dialogue clause, not arbitrary narration.
-          const dashPattern = /(?:^|[\n\r]|,\s*)[—–]\s*([^—–\n\r]+)/g;
-          let dashMatch;
-          while ((dashMatch = dashPattern.exec(source)) !== null) spans.push(dashMatch[1]);
-          return spans.map(normalizeSpeechCheck).filter(Boolean);
-        };
         for (let i = candidatesToGenerate.length - 1; i >= 0; i--) {
           const entry = candidatesToGenerate[i];
           const spoken = normalizeSpeechCheck(entry.segment.spokenText);
-          const directSpeechSpans = extractDirectSpeech(entry.item.sourceExcerpt);
-          const isVerbatimDirectSpeech = !!spoken && directSpeechSpans.some(span =>
-            (" " + span + " ").includes(" " + spoken + " "));
-          if (!entry.item.manualApproval && !isVerbatimDirectSpeech) {
+          const source = normalizeSpeechCheck(entry.item.sourceExcerpt);
+          const isVerbatimInSource = !!spoken && !!source &&
+            (" " + source + " ").includes(" " + spoken + " ");
+          if (!entry.item.manualApproval && !isVerbatimInSource) {
             candidatesToGenerate.splice(i, 1);
             blockedAuthorText++;
           }
         }
-      }
       // Apply the strict speech check to the full queue before taking a batch.
       // Otherwise the first five rejected items can starve valid items later in the queue.
       const eligibleRemaining = candidatesToGenerate.length;
