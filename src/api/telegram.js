@@ -456,6 +456,8 @@ async function assembleAudioTrack(originalBytes, mimeType, clips) {
           ":end=" + (atMs / 1000).toFixed(3) +
           ",asetpts=PTS-STARTPTS,aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[" + label + "]");
         parts.push("[" + label + "]");
+      } else {
+        filters.push(sourceLabels[i] + "anullsink");
       }
       const clipLabel = "clip" + i;
       filters.push("[" + (i + 1) + ":a]asetpts=PTS-STARTPTS,aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[" + clipLabel + "]");
