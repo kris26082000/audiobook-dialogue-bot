@@ -677,6 +677,7 @@ async function runAlignment(chatId) {
         String(item.spokenText || item.text || "").trim();
     });
   const timedWords = Array.isArray(transcript.words) ? transcript.words : [];
+  const segmentationBlocked = new Map();
   for (const { item, index } of segmentationCandidates) {
     try {
       const proposedMs = Number(item.insertAtMs);
@@ -723,11 +724,17 @@ async function runAlignment(chatId) {
       if (!auditResponse.ok || jsonStart < 0 || jsonEnd <= jsonStart) {
         console.warn("Dialogue segmentation audit returned no usable JSON for item", index,
           auditData.error?.message || auditData.choices?.[0]?.finish_reason || auditResponse.status);
+        segmentationBlocked.set(index, "Не удалось проверить, разделена ли реплика авторской ремаркой. Повторный поиск нужен после исправления проверки.");
         continue;
       }
       const audit = JSON.parse(auditText.slice(jsonStart, jsonEnd + 1));
       const parts = Array.isArray(audit.segments) ? audit.segments : [];
-      if (parts.length < 2) continue;
+      if (parts.length < 2) {
+        if (audit.needsSplit === true) {
+          segmentationBlocked.set(index, "Обнаружена авторская ремарка внутри реплики, но не удалось надёжно определить отдельные таймкоды. Не генерируем её цельным фрагментом.");
+        }
+        continue;
+      }
       const original = normalizeDialogue(item.spokenText || item.text);
       const reconstructed = parts.map(part => normalizeDialogue(part.spokenText)).join(" ");
       if (!original || reconstructed !== original ||
@@ -735,6 +742,7 @@ async function runAlignment(chatId) {
             !String(part.before || "").trim() || !String(part.after || "").trim() ||
             !Number.isFinite(Number(part.insertAtMs)))) {
         console.warn("Dialogue segmentation audit rejected an invalid split for item", index);
+        segmentationBlocked.set(index, "Предложенное разделение не прошло проверку текста или временных якорей. Реплика отправлена на проверку вместо цельной генерации.");
         continue;
       }
       const sortedParts = parts.map(part => ({
@@ -745,13 +753,26 @@ async function runAlignment(chatId) {
       if (sortedParts.some((part, partIndex) => partIndex > 0 &&
           Number(part.insertAtMs) <= Number(sortedParts[partIndex - 1].insertAtMs))) {
         console.warn("Dialogue segmentation audit rejected non-increasing anchors for item", index);
+        segmentationBlocked.set(index, "Таймкоды частей не идут по порядку. Реплика отправлена на проверку вместо цельной генерации.");
         continue;
       }
       item.segments = sortedParts;
       item.insertAtMs = Number(sortedParts[0].insertAtMs);
     } catch (error) {
       console.warn("Dialogue segmentation audit skipped for item", index, error.message || error);
+      segmentationBlocked.set(index, "Ошибка проверки разделения реплики. Она не будет озвучена цельным фрагментом.");
     }
+  }
+  if (segmentationBlocked.size) {
+    for (const [index, reason] of segmentationBlocked) {
+      const item = combined.missing[index];
+      if (item) combined.review.push({
+        ...item,
+        text: item.spokenText || item.text || "",
+        reason
+      });
+    }
+    combined.missing = combined.missing.filter((item, index) => !segmentationBlocked.has(index));
   }
   // Recalculate insertion points against exact neighboring SpeechKit word timestamps.
   validateAndResolveAlignmentAnchors(combined, transcript);
