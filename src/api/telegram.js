@@ -497,7 +497,6 @@ function splitDialogueFromSourceExcerpt(item, transcript) {
   const proposed = Number(item.insertAtMs ?? item.segments?.[0]?.insertAtMs);
   const spans = [];
   let minimumStart = 0;
-
   for (const asideText of asideTexts) {
     const target = normalizeAnchorTokens(asideText);
     if (target.length < 2) {
@@ -997,8 +996,7 @@ async function runAlignment(chatId) {
   // Sort by the first inserted segment, not by the order returned from parallel chunk passes.
   for (const item of combined.missing) {
     if (Array.isArray(item.segments)) {
-      item.segments.sort((a, b) => Number(a.insertAtMs || 0) - Number(b.insertAtMs || 0));
-      if (item.segments.length) item.insertAtMs = itemTimeMs(item);
+      item.segments.sort((a, b) => Number(a.insertAtMs || 0) - Number(b.insertAtMs || 0));      if (item.segments.length) item.insertAtMs = itemTimeMs(item);
     }
   }
   combined.missing.sort((a, b) => {
@@ -1096,7 +1094,8 @@ async function runAlignmentSingle(chatId, chapter, transcript, job, retryDepth =
       max_tokens: 8000,
       temperature: 0,
       stream: false,
-      messages: [{ role: "user", content: prompt }]
+      messages: [{ role: "user", content: prompt }],
+      response_format: { type: "json_object" }
     })
   });
   const data = await response.json().catch(() => ({}));
@@ -1128,7 +1127,14 @@ async function runAlignmentSingle(chatId, chapter, transcript, job, retryDepth =
     }
     return null;
   };
+  const initialChoice = data.choices?.[0] || {};
   let alignment = parseAlignmentJson(answer);
+  if (!alignment) console.warn("YandexGPT returned invalid alignment JSON", {
+    chatId, finishReason: initialChoice.finish_reason || null,
+    answerChars: String(answer).length,
+    completionTokens: data.usage?.completion_tokens ?? null,
+    promptTokens: data.usage?.prompt_tokens ?? null
+  });
   if (!alignment) {
     // Ask the model to repair only its structured output; do not rerun the full chapter analysis.
     const repairResponse = await fetch(YANDEX_GPT, {
@@ -1150,7 +1156,8 @@ async function runAlignmentSingle(chatId, chapter, transcript, job, retryDepth =
           "Если ответ обрезан и восстановить его нельзя, верни объект с пустым missing и одним review, объясняющим, что исходный ответ повреждён.",
           "ОТВЕТ ДЛЯ ИСПРАВЛЕНИЯ:",
           String(answer).slice(0, 24000)
-        ].join("\\n") }]
+        ].join("\\n") }],
+        response_format: { type: "json_object" }
       })
     });
     const repairedData = await repairResponse.json().catch(() => ({}));
@@ -1497,8 +1504,7 @@ module.exports = async (req, res) => {
       }
       const assignments = await getVoiceAssignments(chatId);
       const voice = findCharacterVoice(assignments, character);
-      if (!voice) throw new Error("Для «" + character + "» не назначен голос. Сначала назначь его через /setvoice.");
-      const item = alignment.missing[itemNumber - 1];
+      if (!voice) throw new Error("Для «" + character + "» не назначен голос. Сначала назначь его через /setvoice.");      const item = alignment.missing[itemNumber - 1];
       const previousSpeaker = item.speaker || "не определён";
       item.speaker = voice.character || character;
       await saveJson(alignmentKey, alignment);
