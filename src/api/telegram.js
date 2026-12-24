@@ -569,7 +569,51 @@ async function runAlignment(chatId) {
       }
     }
   }
-  // Recalculate insertion points against exact neighboring SpeechKit word timestamps.\n  validateAndResolveAlignmentAnchors(combined, transcript);\n  // Sort by the first inserted segment, not by the order returned from parallel chunk passes.
+  // Recalculate insertion points against exact neighboring SpeechKit word timestamps.
+  validateAndResolveAlignmentAnchors(combined, transcript);
+  // A second pass catches exact duplicate dialogue that chunk-level merging can miss:
+  // the same line may be assigned to different speakers, or survive as adjacent copies.
+  const normalizedSource = value => normalizeDialogue(value || "");
+  const genericSpeakerNames = new Set([
+    "мужчина", "женщина", "парень", "девушка", "неизвестный", "неизвестный мужчина",
+    "неизвестная женщина", "unknown", "male", "female"
+  ]);
+  const speakerSpecificity = value => {
+    const key = normalizeDialogue(value);
+    return !key || genericSpeakerNames.has(key) ? 0 : 1;
+  };
+  const duplicateQuality = value => {
+    const parts = Array.isArray(value.segments) && value.segments.length ? value.segments : [value];
+    const anchored = parts.filter(part => String(part.before || "").trim() && String(part.after || "").trim()).length;
+    return [speakerSpecificity(value.speaker), parts.length, anchored, Number(value.confidence || 0)];
+  };
+  const isBetterDuplicate = (candidate, current) => {
+    const a = duplicateQuality(candidate);
+    const b = duplicateQuality(current);
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== b[i]) return a[i] > b[i];
+    }
+    return false;
+  };
+  const deduplicated = [];
+  for (const item of combined.missing) {
+    const key = itemDialogueKey(item);
+    const time = itemTimeMs(item);
+    const excerpt = normalizedSource(item.sourceExcerpt);
+    const duplicateIndex = deduplicated.findIndex(existing => {
+      if (itemDialogueKey(existing) !== key) return false;
+      const existingTime = itemTimeMs(existing);
+      const sameExcerpt = excerpt && excerpt === normalizedSource(existing.sourceExcerpt);
+      if (time !== null && existingTime !== null) {
+        return Math.abs(time - existingTime) <= 12000 && (sameExcerpt || Math.abs(time - existingTime) <= 1500);
+      }
+      return Boolean(sameExcerpt);
+    });
+    if (duplicateIndex < 0) deduplicated.push(item);
+    else if (isBetterDuplicate(item, deduplicated[duplicateIndex])) deduplicated[duplicateIndex] = item;
+  }
+  combined.missing = deduplicated;
+  // Sort by the first inserted segment, not by the order returned from parallel chunk passes.
   for (const item of combined.missing) {
     if (Array.isArray(item.segments)) {
       item.segments.sort((a, b) => Number(a.insertAtMs || 0) - Number(b.insertAtMs || 0));
