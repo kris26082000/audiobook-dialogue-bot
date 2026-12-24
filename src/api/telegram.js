@@ -488,7 +488,7 @@ function resolveSegmentAnchor(segment, transcriptWords) {
     for (const match of afterMatches) {
       const at = Number(words[match.start].startMs);
       const distance = Math.abs(at - proposed);
-      if (Number.isFinite(at) && distance <= 15000 && match.coverage >= 5) oneSided.push({
+      if (Number.isFinite(at) && distance <= 15000 && match.coverage >= 3) oneSided.push({
         at, replaceUntilMs: at, errors: match.errors, coverage: match.coverage,
         distance, adjacent: false
       });
@@ -496,7 +496,7 @@ function resolveSegmentAnchor(segment, transcriptWords) {
     for (const match of beforeMatches) {
       const at = Number(words[match.end].endMs);
       const distance = Math.abs(at - proposed);
-      if (Number.isFinite(at) && distance <= 15000 && match.coverage >= 5) oneSided.push({
+      if (Number.isFinite(at) && distance <= 15000 && match.coverage >= 3) oneSided.push({
         at, replaceUntilMs: at, errors: match.errors, coverage: match.coverage,
         distance, adjacent: false
       });
@@ -518,7 +518,7 @@ function resolveSegmentAnchor(segment, transcriptWords) {
     const nearestBoundary = boundaries.reduce((best, value) =>
       best === null || Math.abs(value - proposed) < Math.abs(best - proposed) ? value : best, null);
     const overlapsSpeech = words.some(word =>
-      Number(word.startMs) <= proposed && Number(word.endMs) >= proposed);
+      Number(word.startMs) < proposed && Number(word.endMs) > proposed);
     if (nearestBoundary !== null && Math.abs(nearestBoundary - proposed) <= 2500 && !overlapsSpeech) {
       candidates.push({ at: proposed, replaceUntilMs: proposed, errors: 0,
         coverage: 1, distance: Math.abs(nearestBoundary - proposed), adjacent: false });
@@ -546,7 +546,7 @@ function validateAndResolveAlignmentAnchors(alignment, transcript) {
     let failure = null;
     for (let index = 0; index < segments.length; index++) {
       const segment = segments[index];
-      const result = resolveSegmentAnchor(segment, words);
+      const result = resolveSegmentAnchor({ ...segment, confidence: segment.confidence ?? item.confidence }, words);
       if (!result.ok) {
         failure = "Часть " + (index + 1) + " («" + String(segment.spokenText || "").slice(0, 100) + "»): " + result.reason;
         break;
