@@ -123,7 +123,7 @@ async function readJson(key) {
 
 function normalizeCharacterName(value) {
   return String(value || "").normalize("NFKC").toLocaleLowerCase("ru-RU")
-    .replace(/ё/g, "е").replace(/[^\\p{L}\\p{N}]+/gu, " ").trim();
+    .replace(/ё/g, "е").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 async function fishRequest(path) {
   const key = process.env.FISH_API_KEY;
@@ -324,9 +324,9 @@ module.exports = async (req, res) => {
         "/test — проверить YandexGPT\n/storage_test — проверить хранилище");
       return res.status(200).send("ok");
     }
-    if (/^\\/voices(?:@\\w+)?(?:\\s|$)/i.test(text)) {
-      const query = text.replace(/^\\/voices(?:@\\w+)?\\s*/i, "").trim();
-      const pageMatch = query.match(/\\s+page:(\\d+)$/i);
+    if (/^\/voices(?:@\w+)?(?:\s|$)/i.test(text)) {
+      const query = text.replace(/^\/voices(?:@\w+)?\s*/i, "").trim();
+      const pageMatch = query.match(/\s+page:(\d+)$/i);
       const page = pageMatch ? Math.max(1, Math.min(100, Number(pageMatch[1]))) : 1;
       const search = pageMatch ? query.slice(0, pageMatch.index).trim() : query;
       const result = await listFishVoices(search, page);
@@ -334,14 +334,14 @@ module.exports = async (req, res) => {
       if (!items.length) {
         await send(chatId, "В каталоге Fish Audio ничего не найдено. Попробуй /voices без запроса или другой поисковый запрос.");
       } else {
-        let report = "Голоса Fish Audio" + (search ? " — поиск: " + search : "") + " (страница " + page + ")\\n";
-        report += "Чтобы назначить голос: /setvoice Персонаж | ID | алиасы через запятую\\n\\n";
+        let report = "Голоса Fish Audio" + (search ? " — поиск: " + search : "") + " (страница " + page + ")\n";
+        report += "Чтобы назначить голос: /setvoice Персонаж | ID | алиасы через запятую\n\n";
         for (const voice of items) {
           const id = voice._id || voice.id || voice.reference_id;
-          report += "• " + String(voice.title || voice.name || "Без названия").slice(0, 90) + "\\n";
-          report += "  ID: " + String(id || "не указан") + "\\n";
-          if (voice.description) report += "  " + String(voice.description).replace(/\\s+/g, " ").slice(0, 130) + "\\n";
-          report += "\\n";
+          report += "• " + String(voice.title || voice.name || "Без названия").slice(0, 90) + "\n";
+          report += "  ID: " + String(id || "не указан") + "\n";
+          if (voice.description) report += "  " + String(voice.description).replace(/\s+/g, " ").slice(0, 130) + "\n";
+          report += "\n";
         }
         report += "Следующая страница: /voices " + (search ? search + " " : "") + "page:" + (page + 1);
         await send(chatId, report.slice(0, 3900));
@@ -349,9 +349,9 @@ module.exports = async (req, res) => {
       return res.status(200).send("ok");
     }
     if (text.startsWith("/setvoice")) {
-      const parts = text.replace(/^\\/setvoice(?:@\\w+)?\\s*/i, "").split("|").map(x => x.trim());
+      const parts = text.replace(/^\/setvoice(?:@\w+)?\s*/i, "").split("|").map(x => x.trim());
       if (parts.length < 2 || !parts[0] || !parts[1]) {
-        await send(chatId, "Формат: /setvoice Персонаж | ID_голоса | алиас1, алиас2\\nСначала найди голос командой /voices.");
+        await send(chatId, "Формат: /setvoice Персонаж | ID_голоса | алиас1, алиас2\nСначала найди голос командой /voices.");
         return res.status(200).send("ok");
       }
       const character = parts[0];
@@ -369,8 +369,8 @@ module.exports = async (req, res) => {
         updatedAt: new Date().toISOString()
       };
       await saveJson("voices/" + chatId + "/assignments.json", assignments);
-      await send(chatId, "Голос назначен.\\nПерсонаж: " + character + "\\nГолос: " + String(assignments[key].voiceTitle) + "\\nID: " + referenceId +
-        (aliases.length ? "\\nАлиасы: " + aliases.join(", ") : ""));
+      await send(chatId, "Голос назначен.\nПерсонаж: " + character + "\nГолос: " + String(assignments[key].voiceTitle) + "\nID: " + referenceId +
+        (aliases.length ? "\nАлиасы: " + aliases.join(", ") : ""));
       return res.status(200).send("ok");
     }
     if (text === "/characters") {
@@ -379,13 +379,13 @@ module.exports = async (req, res) => {
       if (!entries.length) await send(chatId, "Пока нет назначенных голосов. Найди голос через /voices, затем назначь его командой /setvoice.");
       else {
         const report = entries.map(x => "• " + x.character + " — " + (x.voiceTitle || x.referenceId) +
-          "\\n  ID: " + x.referenceId + (x.aliases?.length ? "\\n  Алиасы: " + x.aliases.join(", ") : "")).join("\\n");
-        await send(chatId, "Назначения голосов:\\n\\n" + report.slice(0, 3500));
+          "\n  ID: " + x.referenceId + (x.aliases?.length ? "\n  Алиасы: " + x.aliases.join(", ") : "")).join("\n");
+        await send(chatId, "Назначения голосов:\n\n" + report.slice(0, 3500));
       }
       return res.status(200).send("ok");
     }
     if (text.startsWith("/unsetvoice")) {
-      const name = text.replace(/^\\/unsetvoice(?:@\\w+)?\\s*/i, "").trim();
+      const name = text.replace(/^\/unsetvoice(?:@\w+)?\s*/i, "").trim();
       const assignments = await getVoiceAssignments(chatId);
       const key = normalizeCharacterName(name);
       if (!key || !assignments[key]) await send(chatId, "Не нашла назначение для этого персонажа. Посмотри список: /characters.");
