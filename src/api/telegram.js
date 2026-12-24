@@ -207,7 +207,7 @@ async function getSpeechResults(operationId) {
     }
     return parsed && typeof parsed === "object" ? [parsed] : [];
   } catch (_) {
-    return raw.split(/\\r?\\n/).filter(Boolean).map(line => {
+    return raw.split(/\r?\n/).filter(Boolean).map(line => {
       try { return JSON.parse(line); } catch (_) { return null; }
     }).filter(Boolean);
   }
