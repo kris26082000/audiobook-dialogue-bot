@@ -213,37 +213,54 @@ async function getSpeechResults(operationId) {
   }
 }
 function buildTranscript(events) {
-  // REST/proxy responses may wrap each SpeechKit event in a top-level "result".
-  // Normalize wrapped/direct event shapes and both camelCase/snake_case fields.
+  // Select the best available alternative per event. Do not discard ordinary
+  // final events just because another event has a normalized refinement.
   const normalized = events.map(e => e && e.result && typeof e.result === "object"
     ? { ...e, ...e.result } : (e || {}));
-  const refinements = normalized.filter(e =>
-    (e.finalRefinement?.normalizedText?.alternatives || e.final_refinement?.normalized_text?.alternatives || []).length);
-  const finals = normalized.filter(e => (e.final?.alternatives || []).length);
-  const direct = normalized.filter(e => (e.alternatives || []).length);
-  const source = refinements.length ? refinements : finals.length ? finals : direct;
   const getAlternative = event => {
-    if (event.finalRefinement?.normalizedText?.alternatives?.length) return event.finalRefinement.normalizedText.alternatives[0];
-    if (event.final_refinement?.normalized_text?.alternatives?.length) return event.final_refinement.normalized_text.alternatives[0];
+    const refined = event.finalRefinement?.normalizedText?.alternatives ||
+      event.final_refinement?.normalized_text?.alternatives || [];
+    if (refined.length) return refined[0];
     if (event.final?.alternatives?.length) return event.final.alternatives[0];
     return event.alternatives?.[0] || {};
   };
+  const selected = normalized.map(event => ({ event, alternative: getAlternative(event) }))
+    .filter(item => item.alternative && (
+      item.alternative.text ||
+      (Array.isArray(item.alternative.words) && item.alternative.words.length)
+    ));
   const words = [];
   const seen = new Set();
-  for (const event of source) {
-    const alt = getAlternative(event);
-    for (const w of (alt.words || [])) {
-      const item = { text: w.text || "", startMs: Number(w.startTimeMs ?? w.start_time_ms ?? 0),
-        endMs: Number(w.endTimeMs ?? w.end_time_ms ?? 0) };
-      const key = item.startMs + ":" + item.endMs + ":" + item.text;
-      if (item.text && !seen.has(key)) { seen.add(key); words.push(item); }
+  for (const item of selected) {
+    for (const w of (item.alternative.words || [])) {
+      const word = {
+        text: w.text || "",
+        startMs: Number(w.startTimeMs ?? w.start_time_ms ?? 0),
+        endMs: Number(w.endTimeMs ?? w.end_time_ms ?? 0)
+      };
+      const key = word.startMs + ":" + word.endMs + ":" + word.text;
+      if (word.text && !seen.has(key)) {
+        seen.add(key);
+        words.push(word);
+      }
     }
   }
-  words.sort((a,b) => a.startMs - b.startMs);
-  const text = source.map(e => getAlternative(e).text || "")
-    .filter(Boolean).join(" ").replace(/\\s+/g, " ").trim() || words.map(w => w.text).join(" ");
-  const timedText = words.map(w => "[" + (w.startMs / 1000).toFixed(3) + "s] " + w.text).join("\\n");
-  return { text, words, timedText, eventsCount: events.length };
+  words.sort((a, b) => a.startMs - b.startMs);
+  const text = selected.map(item => item.alternative.text || "")
+    .filter(Boolean).join(" ").replace(/\s+/g, " ").trim() ||
+    words.map(word => word.text).join(" ");
+  const timedText = words.map(word =>
+    "[" + (word.startMs / 1000).toFixed(3) + "s] " + word.text
+  ).join("\n");
+  return {
+    text,
+    words,
+    timedText,
+    eventsCount: events.length,
+    selectedEventsCount: selected.length,
+    firstWordMs: words.length ? words[0].startMs : null,
+    lastWordMs: words.length ? words[words.length - 1].endMs : null
+  };
 }
 async function downloadTelegramFile(fileId) {
   const file = await telegramCall("getFile", { file_id: fileId });
