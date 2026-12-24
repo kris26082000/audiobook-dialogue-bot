@@ -125,26 +125,6 @@ function normalizeCharacterName(value) {
   return String(value || "").normalize("NFKC").toLocaleLowerCase("ru-RU")
     .replace(/ё/g, "е").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
-async function fishRequest(path) {
-  const key = process.env.FISH_API_KEY;
-  if (!key) throw new Error("Не задан FISH_API_KEY в Vercel Production.");
-  const response = await fetch("https://api.fish.audio" + path, {
-    headers: { "Authorization": "Bearer " + key, "Accept": "application/json" }
-  });
-  const raw = await response.text();
-  let data = {};
-  try { data = raw ? JSON.parse(raw) : {}; } catch (_) {}
-  if (!response.ok) {
-    const message = data.message || data.detail || data.error || raw.slice(0, 250);
-    throw new Error("Fish Audio API (" + response.status + "): " + String(message).slice(0, 350));
-  }
-  return data;
-}
-async function listFishVoices(query, page) {
-  const params = new URLSearchParams({ page_size: "8", page_number: String(page || 1), sort_by: "score" });
-  if (query) params.set("title", query);
-  return fishRequest("/model?" + params.toString());
-}
 async function synthesizeFish(text, referenceId) {
   const key = process.env.FISH_API_KEY;
   if (!key) throw new Error("Не задан FISH_API_KEY в Vercel Production.");
@@ -355,52 +335,21 @@ module.exports = async (req, res) => {
         "/test — проверить YandexGPT\n/storage_test — проверить хранилище");
       return res.status(200).send("ok");
     }
-    if (/^\/voices(?:@\w+)?(?:\s|$)/i.test(text)) {
-      const query = text.replace(/^\/voices(?:@\w+)?\s*/i, "").trim();
-      const pageMatch = query.match(/\s+page:(\d+)$/i);
-      const page = pageMatch ? Math.max(1, Math.min(100, Number(pageMatch[1]))) : 1;
-      const search = pageMatch ? query.slice(0, pageMatch.index).trim() : query;
-      const result = await listFishVoices(search, page);
-      const items = Array.isArray(result.items) ? result.items : [];
-      if (!items.length) {
-        await send(chatId, "В каталоге Fish Audio ничего не найдено. Попробуй /voices без запроса или другой поисковый запрос.");
-      } else {
-        let report = "Голоса Fish Audio" + (search ? " — поиск: " + search : "") + " (страница " + page + ")\n";
-        report += "Чтобы назначить голос: /setvoice Персонаж | ID | алиасы через запятую\n\n";
-        for (const voice of items) {
-          const id = voice._id || voice.id || voice.reference_id;
-          report += "• " + String(voice.title || voice.name || "Без названия").slice(0, 90) + "\n";
-          report += "  ID: " + String(id || "не указан") + "\n";
-          if (voice.description) report += "  " + String(voice.description).replace(/\s+/g, " ").slice(0, 130) + "\n";
-          report += "\n";
-        }
-        report += "Следующая страница: /voices " + (search ? search + " " : "") + "page:" + (page + 1);
-        await send(chatId, report.slice(0, 3900));
-      }
-      return res.status(200).send("ok");
-    }
     if (text.startsWith("/setvoice")) {
       const parts = text.replace(/^\/setvoice(?:@\w+)?\s*/i, "").split("|").map(x => x.trim());
       if (parts.length < 2 || !parts[0] || !parts[1]) {
-        await send(chatId, "Формат: /setvoice Персонаж | ID_голоса | алиас1, алиас2\nСначала найди голос командой /voices.");
+        await send(chatId, "Формат: /setvoice Персонаж | FishAudio_ID | алиас1, алиас2\nНапример: /setvoice Драко Малфой | 123abc | Драко, Малфой");
         return res.status(200).send("ok");
       }
       const character = parts[0];
       const referenceId = parts[1];
       const aliases = (parts[2] || "").split(",").map(x => x.trim()).filter(Boolean).slice(0, 20);
-      const model = await fishRequest("/model/" + encodeURIComponent(referenceId));
       const assignments = await getVoiceAssignments(chatId);
       const key = normalizeCharacterName(character);
       if (!key) throw new Error("Укажи имя персонажа.");
-      assignments[key] = {
-        character,
-        aliases,
-        referenceId,
-        voiceTitle: model.title || model.name || referenceId,
-        updatedAt: new Date().toISOString()
-      };
+      assignments[key] = { character, aliases, referenceId, voiceTitle: referenceId, updatedAt: new Date().toISOString() };
       await saveJson("voices/" + chatId + "/assignments.json", assignments);
-      await send(chatId, "Голос назначен.\nПерсонаж: " + character + "\nГолос: " + String(assignments[key].voiceTitle) + "\nID: " + referenceId +
+      await send(chatId, "ID голоса сохранён.\nПерсонаж: " + character + "\nFish Audio ID: " + referenceId +
         (aliases.length ? "\nАлиасы: " + aliases.join(", ") : ""));
       return res.status(200).send("ok");
     }
