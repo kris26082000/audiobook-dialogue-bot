@@ -1,0 +1,31 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { createUploadToken, verifyUploadToken } = require("../src/upload-auth");
+
+test("signed upload token returns the originating Telegram chat", () => {
+  const now = 1_800_000_000_000;
+  const token = createUploadToken(603287477, "test-secret", now, 60_000);
+  const verified = verifyUploadToken(token, "test-secret", now + 1_000);
+  assert.equal(verified.chatId, "603287477");
+  assert.equal(verified.expiresAt, now + 60_000);
+});
+
+test("expired upload tokens are rejected", () => {
+  const now = 1_800_000_000_000;
+  const token = createUploadToken(603287477, "test-secret", now, 1_000);
+  assert.equal(verifyUploadToken(token, "test-secret", now + 1_001), null);
+});
+
+test("tampered upload tokens and wrong secrets are rejected", () => {
+  const token = createUploadToken(-1001234567890, "test-secret", 1_800_000_000_000);
+  const [payload, signature] = token.split(".");
+  const tampered = payload.slice(0, -1) + (payload.endsWith("a") ? "b" : "a") + "." + signature;
+  assert.equal(verifyUploadToken(tampered, "test-secret", 1_800_000_000_001), null);
+  assert.equal(verifyUploadToken(token, "wrong-secret", 1_800_000_000_001), null);
+});
+
+test("malformed upload tokens are rejected without throwing", () => {
+  assert.equal(verifyUploadToken("not-a-token", "test-secret"), null);
+  assert.equal(verifyUploadToken("", "test-secret"), null);
+  assert.equal(verifyUploadToken("a.".padEnd(66, "0"), "test-secret"), null);
+});
