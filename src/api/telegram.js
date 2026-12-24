@@ -389,7 +389,9 @@ async function runAlignment(chatId) {
     "Найди только отсутствующие в начитке реплики, которые персонажи действительно произносят вслух. Не считай различия пунктуации, регистра, сокращений и близкие ASR-ошибки пропусками.",
     "КРИТИЧЕСКИ ВАЖНО: разделяй прямую речь персонажа и авторскую речь. В text/spokenText включай ТОЛЬКО слова, которые персонаж произносит вслух. Никогда не включай слова автора: 'сказал он', 'протянул Мальсибер', 'подходя ближе', 'усмехнулась Гермиона', 'прошептал', описания жестов, действий, взгляда, эмоций и т.п.",
     "Пример: '— Грейнджер, — протянул Мальсибер, подходя ближе, — неужели ты без своего надзирателя?' Поле spokenText должно быть ровно 'Грейнджер, неужели ты без своего надзирателя?' Поле sourceExcerpt может содержать весь исходный фрагмент с авторской вставкой, но sourceExcerpt НИКОГДА не синтезируется.",
-    "Если прямая речь разорвана авторской ремаркой, объедини только произнесённые части в spokenText в исходном порядке, без ремарки. Если между ними меняется говорящий, создай отдельные элементы.",
+    "КРИТИЧЕСКОЕ ПРАВИЛО РАСПОЛОЖЕНИЯ: не объединяй в один аудиофайл части прямой речи, если между ними стоит авторская ремарка, которую чтец произносит в исходной начитке. Для каждой непрерывной отсутствующей части прямой речи создай отдельный объект в segments, со своим точным insertAtMs, before/after и deliveryDirection. Например: «— Грейнджер, — протянул Мальсибер, подходя ближе, — неужели ты без своего надзирателя?» Если транскрипт содержит авторскую фразу «протянул Мальсибер, подходя ближе», а обе части прямой речи отсутствуют, верни ДВА сегмента: «Грейнджер,» с таймкодом ДО слов авторской ремарки и «неужели ты без своего надзирателя?» с таймкодом ПОСЛЕ ремарки. Не ставь обе части в один таймкод и не синтезируй их одним файлом. Если одна часть уже присутствует в транскрипте, не синтезируй её повторно. Слова автора должны остаться в исходной дорожке между вставками.",
+    "Для каждого сегмента найди своё место по локальному сопоставлению слов полного текста с последовательностью timedText. Смотри не только на общий контекст реплики, но и на конкретные соседние слова транскрипта до и после каждого пропущенного сегмента. insertAtMs — время начала ближайшего следующего произнесённого слова из транскрипта; если сегмент должен идти после последнего слова транскрипта, используй endMs последнего слова. Если точную позицию между соседними словами установить нельзя, отправь на review, а не ставь всю реплику в начало.",
+    "Если прямая речь разорвана авторской ремаркой, НЕ объединяй эти части для генерации. Верхнее spokenText может содержать объединённый текст только для контекста, но генерация и монтаж используют исключительно отдельные segments. Если между частями меняется говорящий, создай разные missing-элементы.",
     "Не включай в spokenText мысли персонажа, внутренний монолог, авторское повествование или косвенную речь. Репликой считается только явно произнесённая прямая речь, обозначенная кавычками/тире или однозначно подтверждённая контекстом.",
     "Для каждой реплики дополнительно создай поле deliveryDirection — короткую, но конкретную режиссёрскую инструкцию для актёра на русском языке (1–2 предложения). Не ограничивайся названием эмоции: определи характер персонажа в этой сцене, его отношение к собеседнику, скрытое намерение, эмоциональную причину и изменение чувства внутри фразы. Опиши слышимую подачу: темп, высоту и окраску голоса, степень громкости, артикуляцию, паузы и слова для смыслового акцента. Не выдумывай черты характера, которых не подтверждает контекст главы; если данных мало, выбери сдержанную естественную подачу.",
     "Пример для Мальсибера в реплике 'Грейнджер, неужели ты без своего надзирателя?': 'Он неожиданно замечает Гермиону; первое мгновение — узнавание и живое удивление, затем оно переходит в самоуверенную насмешку и лёгкий провокационный вызов. Имя «Грейнджер» произнеси протяжно, с приподнятой интонацией узнавания; вторую часть — чуть быстрее, с язвительной усмешкой, подчёркивая «надзирателя», но без крика.' Это инструкция, НЕ добавляй её слова в spokenText.",
@@ -399,7 +401,7 @@ async function runAlignment(chatId) {
     "Если нельзя уверенно отделить слова персонажа от авторского текста, не угадывай: отправь фрагмент в review и не включай его в missing.",
     "Каждый missing обязан иметь непустое поле spokenText, состоящее только из произносимых слов. Поле text должно быть точной копией spokenText для совместимости. sourceExcerpt — полный исходный фрагмент только для контекста, не для озвучивания.",
     "Если место, сам пропуск или говорящий неуверенные, добавь в review, не выдавай это за подтверждённый пропуск.",
-    "Верни только JSON: {\"missing\":[{\"text\":\"только прямая речь\",\"spokenText\":\"только прямая речь\",\"sourceExcerpt\":\"исходный фрагмент с ремарками\",\"speaker\":\"...\",\"after\":\"...\",\"before\":\"...\",\"insertAtMs\":12345,\"confidence\":0.95,\"reason\":\"...\",\"deliveryDirection\":\"режиссёрская инструкция для интонации и эмоции\"}],\"review\":[{\"text\":\"...\",\"reason\":\"...\"}]}",
+    "Верни только JSON: {\"missing\":[{\"text\":\"контекст прямой речи\",\"spokenText\":\"текст только для контекста\",\"sourceExcerpt\":\"исходный фрагмент с ремарками\",\"speaker\":\"...\",\"insertAtMs\":12345,\"confidence\":0.95,\"reason\":\"...\",\"deliveryDirection\":\"...\",\"segments\":[{\"spokenText\":\"один непрерывный пропущенный фрагмент\",\"before\":\"дословные слова транскрипта перед вставкой\",\"after\":\"дословные слова транскрипта после вставки\",\"insertAtMs\":12345,\"confidence\":0.95,\"deliveryDirection\":\"...\"}]}],\"review\":[{\"text\":\"...\",\"reason\":\"...\"}]}. Для непрерывной обычной реплики тоже создай один segments элемент.",
     "\nИСХОДНАЯ ГЛАВА:\n" + chapter,
     "\nТРАНСКРИПТ С ТАЙМКОДАМИ:\n" + (transcript.timedText || transcript.text)
   ].join("\n");
@@ -532,20 +534,29 @@ async function runAssembly(chatId) {
   }
   const issues = [];
   const clips = [];
+  let clipNumber = 0;
   for (let i = 0; i < alignment.missing.length; i++) {
     const item = alignment.missing[i] || {};
-    const label = "Реплика " + (i + 1) + (item.speaker ? " (" + item.speaker + ")" : "");
-    const timestamp = Number(item.insertAtMs);
-    if (!item.audioKey) issues.push(label + ": нет аудиофайла");
-    if (!Number.isFinite(timestamp) || timestamp < 0) issues.push(label + ": нет корректного таймкода");
-    if (typeof item.spokenText !== "string" || !item.spokenText.trim()) issues.push(label + ": нет текста произносимой реплики");
-    if (item.audioKey && Number.isFinite(timestamp) && timestamp >= 0) {
-      try {
-        const bytes = await storageRequest("GET", item.audioKey);
-        if (!bytes || !bytes.length) issues.push(label + ": аудиофайл не найден в хранилище");
-        else clips.push({ index: i + 1, insertAtMs: timestamp, bytes });
-      } catch (error) {
-        issues.push(label + ": не удалось проверить аудио (" + String(error.message || error).slice(0, 120) + ")");
+    const segments = Array.isArray(item.segments) && item.segments.length
+      ? item.segments
+      : [{ spokenText: item.spokenText, insertAtMs: item.insertAtMs, audioKey: item.audioKey }];
+    for (let j = 0; j < segments.length; j++) {
+      const segment = segments[j] || {};
+      const label = "Реплика " + (i + 1) + (segments.length > 1 ? ", часть " + (j + 1) : "") +
+        (item.speaker ? " (" + item.speaker + ")" : "");
+      const timestamp = Number(segment.insertAtMs ?? item.insertAtMs);
+      clipNumber++;
+      if (!segment.audioKey) issues.push(label + ": нет аудиофайла");
+      if (!Number.isFinite(timestamp) || timestamp < 0) issues.push(label + ": нет корректного таймкода");
+      if (typeof segment.spokenText !== "string" || !segment.spokenText.trim()) issues.push(label + ": нет текста произносимого фрагмента");
+      if (segment.audioKey && Number.isFinite(timestamp) && timestamp >= 0) {
+        try {
+          const bytes = await storageRequest("GET", segment.audioKey);
+          if (!bytes || !bytes.length) issues.push(label + ": аудиофайл не найден в хранилище");
+          else clips.push({ index: clipNumber, insertAtMs: timestamp, bytes });
+        } catch (error) {
+          issues.push(label + ": не удалось проверить аудио (" + String(error.message || error).slice(0, 120) + ")");
+        }
       }
     }
   }
@@ -660,18 +671,25 @@ module.exports = async (req, res) => {
       const alignmentKey = "jobs/" + chatId + "/" + job.id + "-alignment.json";
       const alignment = await readJson(alignmentKey);
       if (!alignment) throw new Error("Сначала выполни /align.");
-      const generated = (alignment.missing || []).filter(item => item.audioKey);
+      const generated = [];
+      for (let i = 0; i < (alignment.missing || []).length; i++) {
+        const item = alignment.missing[i];
+        const segments = Array.isArray(item.segments) && item.segments.length
+          ? item.segments : [{ audioKey: item.audioKey }];
+        for (let j = 0; j < segments.length; j++) {
+          if (segments[j].audioKey) generated.push({ item, segment: segments[j], label: "Реплика " + (i + 1) + (segments.length > 1 ? ", часть " + (j + 1) : "") });
+        }
+      }
       if (!generated.length) {
         await send(chatId, "Пока нет созданных аудиофрагментов. Сначала запусти /generate.");
         return res.status(200).send("ok");
       }
       await send(chatId, "Отправляю " + generated.length + " готовых фрагментов для прослушивания…");
       let sent = 0;
-      for (const item of generated) {
-        const index = alignment.missing.indexOf(item) + 1;
-        await sendAudio(chatId, item.audioKey,
-          "Реплика " + index,
-          item.speaker || "Неизвестный персонаж");
+      for (const entry of generated) {
+        await sendAudio(chatId, entry.segment.audioKey,
+          entry.label,
+          entry.item.speaker || "Неизвестный персонаж");
         sent++;
       }
       await send(chatId, "Готово: отправлено аудиофрагментов — " + sent + ". Прослушай их и отметь, где нужно поправить голос или подачу.");
@@ -688,36 +706,48 @@ module.exports = async (req, res) => {
       const alignment = await readJson(alignmentKey);
       if (!alignment) throw new Error("Сначала выполни /align.");
       const assignments = await getVoiceAssignments(chatId);
-      const highConfidence = (alignment.missing || []).filter(item =>
-        !item.audioKey && Number(item.confidence || 0) >= 0.85);
-      // Safety gate: never synthesize legacy/full source text. Only explicit spokenText is allowed.
-      const dialogueOnly = highConfidence.filter(item =>
-        typeof item.spokenText === "string" && item.spokenText.trim().length > 0);
-      const excludedWithoutDialogue = highConfidence.length - dialogueOnly.length;
-      const ready = dialogueOnly.map(item => ({ item, voice: findCharacterVoice(assignments, item.speaker) }))
-        .filter(entry => entry.voice);
-      const unresolved = dialogueOnly.filter(item => !findCharacterVoice(assignments, item.speaker))
-        .map(item => item.speaker || "говорящий не определён");
+      const candidates = [];
+      let excludedWithoutDialogue = 0;
+      const unresolved = [];
+      for (let itemIndex = 0; itemIndex < (alignment.missing || []).length; itemIndex++) {
+        const item = alignment.missing[itemIndex];
+        const segments = Array.isArray(item.segments) && item.segments.length
+          ? item.segments
+          : [{ spokenText: item.spokenText, insertAtMs: item.insertAtMs, confidence: item.confidence, deliveryDirection: item.deliveryDirection, audioKey: item.audioKey }];
+        const voice = findCharacterVoice(assignments, item.speaker);
+        for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex++) {
+          const segment = segments[segmentIndex];
+          if (segment.audioKey) continue;
+          if (Number(segment.confidence ?? item.confidence ?? 0) < 0.85) continue;
+          if (typeof segment.spokenText !== "string" || !segment.spokenText.trim()) { excludedWithoutDialogue++; continue; }
+          if (!voice) { unresolved.push(item.speaker || "говорящий не определён"); continue; }
+          candidates.push({ item, segment, itemIndex, segmentIndex, voice });
+        }
+      }
       const prepared = [];
-      for (const entry of ready.slice(0, 5)) {
-        const item = entry.item;
-        const voice = entry.voice;
-        const audio = await synthesizeFish(String(item.spokenText).trim(), voice.referenceId, item.deliveryDirection);
-        const index = alignment.missing.indexOf(item) + 1;
-        const audioKey = "jobs/" + chatId + "/" + job.id + "-dialogue-" + String(index).padStart(3, "0") + ".mp3";
+      for (const entry of candidates.slice(0, 5)) {
+        const { item, segment, itemIndex, segmentIndex, voice } = entry;
+        const audio = await synthesizeFish(String(segment.spokenText).trim(), voice.referenceId,
+          segment.deliveryDirection || item.deliveryDirection);
+        const suffix = String(itemIndex + 1).padStart(3, "0") + "-" + String(segmentIndex + 1).padStart(2, "0");
+        const audioKey = "jobs/" + chatId + "/" + job.id + "-dialogue-" + suffix + ".mp3";
         await uploadToYandex(audioKey, audio, "audio/mpeg");
-        item.audioKey = audioKey;
-        item.voiceTitle = voice.voiceTitle;
-        prepared.push({ speaker: item.speaker, audioKey });
+        segment.audioKey = audioKey;
+        segment.voiceTitle = voice.voiceTitle;
+        if (segmentIndex === 0 && !Array.isArray(item.segments)) {
+          item.audioKey = audioKey;
+          item.voiceTitle = voice.voiceTitle;
+        }
+        prepared.push({ speaker: item.speaker, text: segment.spokenText, audioKey });
       }
       await saveJson(alignmentKey, alignment);
-      let report = "Создано аудиофрагментов: " + prepared.length + ".\n";
-      if (prepared.length) report += prepared.map(x => "• " + x.speaker + " — " + x.audioKey.split("/").pop()).join("\n") + "\n";
-      if (unresolved.length) report += "\nНе назначен голос или не определён говорящий: " + [...new Set(unresolved)].slice(0, 8).join(", ");
-      if (excludedWithoutDialogue) report += "\nБез отдельного поля spokenText исключено из синтеза: " + excludedWithoutDialogue + " (повтори /align для новой разметки).";
-      if (ready.length > 5) report += "\nОсталось ещё " + (ready.length - 5) + " фрагм. Запусти /generate повторно.";
+      let report = "Создано аудиофрагментов: " + prepared.length + ".\\n";
+      if (prepared.length) report += prepared.map(x => "• " + x.speaker + " — «" + String(x.text).slice(0, 90) + "»").join("\\n") + "\\n";
+      if (unresolved.length) report += "\\nНе назначен голос или не определён говорящий: " + [...new Set(unresolved)].slice(0, 8).join(", ");
+      if (excludedWithoutDialogue) report += "\\nБез отдельного текста произносимого фрагмента исключено из синтеза: " + excludedWithoutDialogue + ".";
+      if (candidates.length > 5) report += "\\nОсталось ещё " + (candidates.length - 5) + " фрагм. Запусти /generate повторно.";
       if (!prepared.length && !unresolved.length) report += "Нет уверенных пропусков с определённым говорящим для синтеза.";
-      report += "\n\nФайлы сохранены отдельно; автоматическая вставка в исходную дорожку — следующий этап.";
+      report += "\\n\\nКаждая часть, разделённая авторской ремаркой, сохраняется отдельным файлом и получает собственный таймкод.";
       await send(chatId, report.slice(0, 3900));
       return res.status(200).send("ok");
     }
