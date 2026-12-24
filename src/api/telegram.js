@@ -388,7 +388,7 @@ async function runAlignment(chatId) {
   while (cursor < chapter.length) {
     let end = Math.min(chapter.length, cursor + chunkSize);
     if (end < chapter.length) {
-      const boundary = chapter.lastIndexOf("\\n", end);
+      const boundary = chapter.lastIndexOf("\n", end);
       if (boundary > cursor + Math.floor(chunkSize * 0.65)) end = boundary;
     }
     const chunk = chapter.slice(cursor, end).trim();
