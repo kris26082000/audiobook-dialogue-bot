@@ -497,6 +497,7 @@ function splitDialogueFromSourceExcerpt(item, transcript) {
   const proposed = Number(item.insertAtMs ?? item.segments?.[0]?.insertAtMs);
   const spans = [];
   let minimumStart = 0;
+
   for (const asideText of asideTexts) {
     const target = normalizeAnchorTokens(asideText);
     if (target.length < 2) {
@@ -996,7 +997,8 @@ async function runAlignment(chatId) {
   // Sort by the first inserted segment, not by the order returned from parallel chunk passes.
   for (const item of combined.missing) {
     if (Array.isArray(item.segments)) {
-      item.segments.sort((a, b) => Number(a.insertAtMs || 0) - Number(b.insertAtMs || 0));      if (item.segments.length) item.insertAtMs = itemTimeMs(item);
+      item.segments.sort((a, b) => Number(a.insertAtMs || 0) - Number(b.insertAtMs || 0));
+      if (item.segments.length) item.insertAtMs = itemTimeMs(item);
     }
   }
   combined.missing.sort((a, b) => {
@@ -1504,7 +1506,8 @@ module.exports = async (req, res) => {
       }
       const assignments = await getVoiceAssignments(chatId);
       const voice = findCharacterVoice(assignments, character);
-      if (!voice) throw new Error("Для «" + character + "» не назначен голос. Сначала назначь его через /setvoice.");      const item = alignment.missing[itemNumber - 1];
+      if (!voice) throw new Error("Для «" + character + "» не назначен голос. Сначала назначь его через /setvoice.");
+      const item = alignment.missing[itemNumber - 1];
       const previousSpeaker = item.speaker || "не определён";
       item.speaker = voice.character || character;
       await saveJson(alignmentKey, alignment);
