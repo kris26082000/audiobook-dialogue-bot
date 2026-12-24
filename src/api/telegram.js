@@ -415,9 +415,11 @@ function resolveSegmentAnchor(segment, transcriptWords) {
   const findMatches = (target, side) => {
     if (target.length < 1) return [];
     const matches = [];
-    for (let coverage = Math.min(8, target.length); coverage >= 2; coverage--) {
+    // One-word anchors are valid (especially around very short dialogue turns).
+    // The previous lower bound of 2 silently discarded every such anchor.
+    for (let coverage = Math.min(8, target.length); coverage >= 1; coverage--) {
       const phrase = side === "before" ? target.slice(-coverage) : target.slice(0, coverage);
-      const minLength = Math.max(2, phrase.length - 1);
+      const minLength = Math.max(1, phrase.length - 1);
       const maxLength = phrase.length + 1;
       const maxErrors = phrase.length < 3 ? 0 : phrase.length < 5 ? 1 : Math.max(1, Math.floor(phrase.length * 0.2));
       for (let start = 0; start < tokens.length; start++) {
