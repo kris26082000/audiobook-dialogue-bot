@@ -479,6 +479,35 @@ function resolveSegmentAnchor(segment, transcriptWords) {
         errors: match.errors, coverage: match.coverage, distance: Math.abs(at - proposed), adjacent: false });
     }
   }
+  // If the model supplied both anchors but ASR can confirm only one side,
+  // retain the independently matched side when it agrees with the model's
+  // estimated timestamp. This avoids rejecting a valid location solely
+  // because one neighboring phrase was paraphrased or misrecognized.
+  if (!candidates.length && Number.isFinite(proposed)) {
+    const oneSided = [];
+    for (const match of afterMatches) {
+      const at = Number(words[match.start].startMs);
+      const distance = Math.abs(at - proposed);
+      if (Number.isFinite(at) && distance <= 8000) oneSided.push({
+        at, replaceUntilMs: at, errors: match.errors, coverage: match.coverage,
+        distance, adjacent: false
+      });
+    }
+    for (const match of beforeMatches) {
+      const at = Number(words[match.end].endMs);
+      const distance = Math.abs(at - proposed);
+      if (Number.isFinite(at) && distance <= 8000) oneSided.push({
+        at, replaceUntilMs: at, errors: match.errors, coverage: match.coverage,
+        distance, adjacent: false
+      });
+    }
+    oneSided.sort((a, b) => a.distance - b.distance ||
+      b.coverage - a.coverage || a.errors - b.errors);
+    if (oneSided.length && (oneSided.length === 1 ||
+        oneSided[1].distance - oneSided[0].distance >= 250)) {
+      candidates.push(oneSided[0]);
+    }
+  }
   if (!candidates.length) return { ok: false, reason: "Не удалось сопоставить якоря before/after в допустимом временном интервале." };
   candidates.sort((a, b) => (b.coverage || 0) - (a.coverage || 0) || a.errors - b.errors ||
     (a.adjacent === b.adjacent ? 0 : a.adjacent ? -1 : 1) || a.distance - b.distance);
