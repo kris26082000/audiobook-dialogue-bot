@@ -1158,6 +1158,7 @@ module.exports = async (req, res) => {
             blockedAuthorText++;
           }
         }
+      }
       const prepared = [];
       for (const entry of candidatesToGenerate) {
         const { item, segment, itemIndex, segmentIndex, voice } = entry;
