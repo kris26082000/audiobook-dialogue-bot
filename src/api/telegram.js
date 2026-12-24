@@ -806,7 +806,7 @@ module.exports = async (req, res) => {
         const validationData = await validationResponse.json().catch(() => ({}));
         const validationText = validationData.choices && validationData.choices[0] && validationData.choices[0].message
           ? validationData.choices[0].message.content || "" : "";
-        const approvedMatch = String(validationText).match(/"approved"\\s*:\\s*\\[([^\\]]*)\\]/);
+        const approvedMatch = String(validationText).match(/"approved"\s*:\s*\[([^\]]*)\]/);
         if (!validationResponse.ok || !approvedMatch) {
           throw new Error("Не удалось проверить, что фрагменты содержат только прямую речь. Синтез остановлен, чтобы не озвучить авторскую ремарку.");
         }
