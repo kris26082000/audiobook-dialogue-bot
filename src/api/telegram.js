@@ -1135,25 +1135,28 @@ module.exports = async (req, res) => {
         const normalizeSpeechCheck = value => String(value || "").normalize("NFKC")
           .toLocaleLowerCase("ru-RU").replace(/ё/g, "е")
           .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-        const extractQuotedSpeech = value => {
+        const extractDirectSpeech = value => {
+          const source = String(value || "");
           const spans = [];
-          const patterns = [/«([^»]+)»/g, /“([^”]+)”/g, /„([^“]+)“/g, /"([^"]+)"/g, /「([^」]+)」/g];
-          for (const pattern of patterns) {
+          const quotePatterns = [/«([^»]+)»/g, /“([^”]+)”/g, /„([^“]+)“/g, /"([^"]+)"/g, /「([^」]+)」/g];
+          for (const pattern of quotePatterns) {
             let match;
-            while ((match = pattern.exec(String(value || ""))) !== null) {
-              const normalized = normalizeSpeechCheck(match[1]);
-              if (normalized) spans.push(normalized);
-            }
+            while ((match = pattern.exec(source)) !== null) spans.push(match[1]);
           }
-          return spans;
+          // Russian prose commonly marks dialogue with an em dash rather than quotes.
+          // Accept only text on a dash-led dialogue clause, not arbitrary narration.
+          const dashPattern = /(?:^|[\\n\\r]|[:.!?…]\\s*)[—–]\\s*([^—–\\n\\r]+)/g;
+          let dashMatch;
+          while ((dashMatch = dashPattern.exec(source)) !== null) spans.push(dashMatch[1]);
+          return spans.map(normalizeSpeechCheck).filter(Boolean);
         };
         for (let i = candidatesToGenerate.length - 1; i >= 0; i--) {
           const entry = candidatesToGenerate[i];
           const spoken = normalizeSpeechCheck(entry.segment.spokenText);
-          const quotedSpans = extractQuotedSpeech(entry.item.sourceExcerpt);
-          const isVerbatimQuotedSpeech = !!spoken && quotedSpans.some(span =>
+          const directSpeechSpans = extractDirectSpeech(entry.item.sourceExcerpt);
+          const isVerbatimDirectSpeech = !!spoken && directSpeechSpans.some(span =>
             (" " + span + " ").includes(" " + spoken + " "));
-          if (!isVerbatimQuotedSpeech) {
+          if (!isVerbatimDirectSpeech) {
             candidatesToGenerate.splice(i, 1);
             blockedAuthorText++;
           }
