@@ -413,12 +413,19 @@ function resolveSegmentAnchor(segment, transcriptWords) {
         if (beforeEnd > afterStart) continue;
       }
       if (beforeEnd !== null && afterStart - beforeEnd > 45000) continue;
-      candidates.push({ at: afterStart, distance: Number.isFinite(proposed) ? Math.abs(afterStart - proposed) : 0 });
+      // Text anchors define the slot: insert immediately after the preceding
+      // spoken word and replace only the interval up to the following spoken word.
+      // Silence elsewhere in the recording is never used to choose a location.
+      candidates.push({
+        at: beforeEnd !== null ? beforeEnd : afterStart,
+        replaceUntilMs: beforeEnd !== null ? afterStart : afterStart,
+        distance: Number.isFinite(proposed) ? Math.abs(afterStart - proposed) : 0
+      });
     }
   } else if (!afterTokens.length && beforeTokens.length) {
     for (const index of beforeMatches) {
       const end = Number(words[index + beforeTokens.length - 1]?.endMs);
-      if (Number.isFinite(end)) candidates.push({ at: end, distance: Number.isFinite(proposed) ? Math.abs(end - proposed) : 0 });
+      if (Number.isFinite(end)) candidates.push({ at: end, replaceUntilMs: end, distance: Number.isFinite(proposed) ? Math.abs(end - proposed) : 0 });
     }
   }
   if (!candidates.length) return { ok: false, reason: "Не удалось подтвердить место вставки по соседним словам транскрипта (before/after)." };
@@ -427,7 +434,11 @@ function resolveSegmentAnchor(segment, transcriptWords) {
       Math.abs(candidates[1].at - candidates[0].at) > 250) {
     return { ok: false, reason: "Соседние слова before/after встречаются в нескольких местах; точка вставки неоднозначна." };
   }
-  return { ok: true, insertAtMs: Math.round(candidates[0].at) };
+  return {
+    ok: true,
+    insertAtMs: Math.round(candidates[0].at),
+    replaceUntilMs: Math.round(candidates[0].replaceUntilMs ?? candidates[0].at)
+  };
 }
 function validateAndResolveAlignmentAnchors(alignment, transcript) {
   const words = transcript && Array.isArray(transcript.words) ? transcript.words : [];
@@ -444,7 +455,7 @@ function validateAndResolveAlignmentAnchors(alignment, transcript) {
         failure = "Часть " + (index + 1) + " («" + String(segment.spokenText || "").slice(0, 100) + "»): " + result.reason;
         break;
       }
-      resolved.push({ ...segment, insertAtMs: result.insertAtMs });
+      resolved.push({ ...segment, insertAtMs: result.insertAtMs, replaceUntilMs: result.replaceUntilMs });
     }
     if (failure) {
       rejected.push({ text: item.spokenText || item.text || segments.map(x => x.spokenText).join(" … "), reason: failure });
@@ -714,8 +725,20 @@ async function assembleAudioTrack(originalBytes, mimeType, clips) {
     const parts = [];
     let cursorMs = 0;
     let partCount = 0;
+    let replacedMs = 0;
+    let pauseMs = 0;
     for (let i = 0; i < ordered.length; i++) {
-      const atMs = Math.max(cursorMs, ordered[i].insertAtMs);
+      const clip = ordered[i];
+      const atMs = Number(clip.insertAtMs);
+      const replaceUntilMs = Number.isFinite(Number(clip.replaceUntilMs))
+        ? Number(clip.replaceUntilMs) : atMs;
+      if (!Number.isFinite(atMs) || atMs < 0 || atMs > originalDurationMs ||
+          replaceUntilMs < atMs || replaceUntilMs > originalDurationMs) {
+        throw new Error("Некорректные текстовые границы для вставки реплики " + clip.index + ". Сборка остановлена.");
+      }
+      if (atMs < cursorMs - 5) {
+        throw new Error("Текстовые интервалы реплик пересекаются около реплики " + clip.index + ". Сборка остановлена, чтобы не потерять слова.");
+      }
       if (atMs - cursorMs > 5) {
         const label = "part" + partCount++;
         filters.push(sourceLabels[i] + "atrim=start=" + (cursorMs / 1000).toFixed(3) +
@@ -726,9 +749,12 @@ async function assembleAudioTrack(originalBytes, mimeType, clips) {
         filters.push(sourceLabels[i] + "anullsink");
       }
       const clipLabel = "clip" + i;
-      filters.push("[" + (i + 1) + ":a]asetpts=PTS-STARTPTS,aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[" + clipLabel + "]");
+      const pad = Number(clip.pauseAfterMs) > 0 ? ",apad=pad_dur=" + (Number(clip.pauseAfterMs) / 1000).toFixed(3) : "";
+      filters.push("[" + (i + 1) + ":a]asetpts=PTS-STARTPTS,aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo" + pad + "[" + clipLabel + "]");
       parts.push("[" + clipLabel + "]");
-      cursorMs = atMs;
+      replacedMs += replaceUntilMs - atMs;
+      pauseMs += Math.max(0, Number(clip.pauseAfterMs) || 0);
+      cursorMs = replaceUntilMs;
     }
     if (originalDurationMs - cursorMs > 5) {
       const label = "part" + partCount++;
@@ -747,7 +773,11 @@ async function assembleAudioTrack(originalBytes, mimeType, clips) {
     }
     const output = await fs.readFile(outputPath);
     if (!output.length) throw new Error("FFmpeg создал пустой итоговый файл.");
-    return { bytes: output, durationMs: originalDurationMs + ordered.reduce((sum, clip) => sum + clip.durationMs, 0) };
+    return {
+      bytes: output,
+      durationMs: originalDurationMs - replacedMs +
+        ordered.reduce((sum, clip) => sum + clip.durationMs, 0) + pauseMs
+    };
   } finally {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
@@ -783,7 +813,14 @@ async function runAssembly(chatId) {
         try {
           const bytes = await storageRequest("GET", segment.audioKey);
           if (!bytes || !bytes.length) issues.push(label + ": аудиофайл не найден в хранилище");
-          else clips.push({ index: clipNumber, insertAtMs: timestamp, bytes });
+          else clips.push({
+            index: clipNumber,
+            insertAtMs: timestamp,
+            replaceUntilMs: Number(segment.replaceUntilMs ?? timestamp),
+            // Add one second only after the final segment of a complete dialogue item.
+            pauseAfterMs: j === segments.length - 1 ? 1000 : 0,
+            bytes
+          });
         } catch (error) {
           issues.push(label + ": не удалось проверить аудио (" + String(error.message || error).slice(0, 120) + ")");
         }
