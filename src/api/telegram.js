@@ -223,6 +223,53 @@ async function testYandexGPT(chatId) {
   await send(chatId, "YandexGPT подключён. Ответ: " + answer);
 }
 
+
+async function runAlignment(chatId) {
+  const chapterBytes = await storageRequest("GET", "projects/" + chatId + "/chapter.txt");
+  if (!chapterBytes) throw new Error("Сначала отправь полный текст главы файлом .txt или сообщением.");
+  const job = await readJson("jobs/" + chatId + "/active.json");
+  if (!job || job.status !== "done" || !job.transcriptKey) throw new Error("Сначала дождись распознавания аудио: команда /status.");
+  const transcriptBytes = await storageRequest("GET", job.transcriptKey);
+  if (!transcriptBytes) throw new Error("Файл расшифровки не найден.");
+  const chapter = chapterBytes.toString("utf8");
+  const transcript = JSON.parse(transcriptBytes.toString("utf8"));
+  if (chapter.length > 24000 || transcript.text.length > 24000) {
+    throw new Error("Для первого сравнения текст должен быть не длиннее 24 000 символов. Разбей главу на части.");
+  }
+  const prompt = [
+    "Ты редактор аудиокниг. Сопоставь полный текст главы с транскриптом начитки, в которой некоторые реплики персонажей пропущены.",
+    "Найди только фрагменты исходной главы, которые отсутствуют в начитке. Не считай различия пунктуации, регистра, сокращений и близкие ASR-ошибки пропусками.",
+    "Не добавляй авторский текст, который невозможно уверенно классифицировать как произносимую реплику. Сохраняй точный текст пропущенного фрагмента.",
+    "Для каждого пропуска укажи короткую дословную цитату предыдущих и следующих произнесённых слов из транскрипта, ближайший startMs следующего слова и confidence от 0 до 1.",
+    "Если место или сам пропуск неуверенные, добавь в review, не выдавай это за подтверждённый пропуск.",
+    "Верни только JSON: {\"missing\":[{\"text\":\"...\",\"after\":\"...\",\"before\":\"...\",\"insertAtMs\":12345,\"confidence\":0.95,\"reason\":\"...\"}],\"review\":[{\"text\":\"...\",\"reason\":\"...\"}]}",
+    "\nИСХОДНАЯ ГЛАВА:\n" + chapter,
+    "\nТРАНСКРИПТ:\n" + transcript.text
+  ].join("\n");
+  const response = await fetch(YANDEX_GPT, {
+    method: "POST",
+    headers: { "content-type": "application/json", "Authorization": "Api-Key " + process.env.YANDEX_API_KEY },
+    body: JSON.stringify({
+      modelUri: "gpt://" + process.env.YANDEX_FOLDER_ID + "/yandexgpt-5.1",
+      completionOptions: { stream: false, temperature: 0.1, maxTokens: "4000" },
+      messages: [{ role: "user", text: prompt }]
+    })
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error("YandexGPT alignment failed (" + response.status + "): " + JSON.stringify(data).slice(0, 300));
+  const answer = data.choices?.[0]?.message?.text || "";
+  const first = answer.indexOf("{");
+  const last = answer.lastIndexOf("}");
+  if (first < 0 || last <= first) throw new Error("YandexGPT вернул ответ без JSON. Повтори /align.");
+  let alignment;
+  try { alignment = JSON.parse(answer.slice(first, last + 1)); }
+  catch (_) { throw new Error("YandexGPT вернул невалидный JSON. Повтори /align."); }
+  alignment.createdAt = new Date().toISOString();
+  alignment.jobId = job.id;
+  await saveJson("jobs/" + chatId + "/" + job.id + "-alignment.json", alignment);
+  return alignment;
+}
+
 module.exports = async (req, res) => {
   console.log("Telegram webhook request", { method: req.method, hasBody: Boolean(req.body), hasSecretHeader: Boolean(req.headers["x-telegram-bot-api-secret-token"]) });
   if (req.method !== "POST") return res.status(405).send("Method Not Allowed");
@@ -249,6 +296,23 @@ module.exports = async (req, res) => {
         "Отправь аудиофайл до 20 МБ — я сохраню его и запущу распознавание через Yandex SpeechKit.\n" +
         "Затем отправь полный текст главы файлом .txt или сообщением. Команды: /status, /transcript, /help.\n\n" +
         "/test — проверить YandexGPT\n/storage_test — проверить хранилище");
+      return res.status(200).send("ok");
+    }
+    if (text === "/align") {
+      await send(chatId, "Сопоставляю текст главы с распознанной начиткой…");
+      const alignment = await runAlignment(chatId);
+      const missing = alignment.missing || [];
+      const review = alignment.review || [];
+      let report = "Возможных пропусков: " + missing.length + ". На проверку: " + review.length + ".\n\n";
+      for (let i = 0; i < Math.min(missing.length, 10); i++) {
+        const item = missing[i];
+        const stamp = Number.isFinite(Number(item.insertAtMs)) ? " около " + (Number(item.insertAtMs) / 1000).toFixed(1) + " сек." : "";
+        report += (i + 1) + ". Уверенность " + Math.round((Number(item.confidence) || 0) * 100) + "%" + stamp + "\n" +
+          String(item.text || "").slice(0, 500) + "\n\n";
+      }
+      if (review.length) report += "Требуют проверки:\n" + review.slice(0, 5).map(x => "• " + String(x.text || "") + " — " + String(x.reason || "")).join("\n");
+      if (!missing.length && !review.length) report += "Пропусков не найдено.";
+      await send(chatId, report.slice(0, 3900));
       return res.status(200).send("ok");
     }
     if (text === "/help") {
@@ -296,6 +360,20 @@ module.exports = async (req, res) => {
     }
     if (text === "/test") {
       await testYandexGPT(chatId);
+      return res.status(200).send("ok");
+    }
+
+    if (message.document && (message.document.mime_type === "text/plain" || /\.txt$/i.test(message.document.file_name || ""))) {
+      const chapterBytes = await downloadTelegramFile(message.document.file_id);
+      if (chapterBytes.length > 500000) throw new Error("Текст главы слишком большой (максимум 500 КБ).");
+      await uploadToYandex("projects/" + chatId + "/chapter.txt", chapterBytes, "text/plain; charset=utf-8");
+      await send(chatId, "Текст главы сохранён (" + chapterBytes.length + " байт). После распознавания аудио выполни /align.");
+      return res.status(200).send("ok");
+    }
+    if (text.length > 300) {
+      if (Buffer.byteLength(text, "utf8") > 500000) throw new Error("Текст главы слишком большой (максимум 500 КБ).");
+      await uploadToYandex("projects/" + chatId + "/chapter.txt", Buffer.from(text, "utf8"), "text/plain; charset=utf-8");
+      await send(chatId, "Текст главы сохранён (" + text.length + " символов). После распознавания аудио выполни /align.");
       return res.status(200).send("ok");
     }
 
