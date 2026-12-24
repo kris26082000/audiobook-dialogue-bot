@@ -381,8 +381,6 @@ function resolveSegmentAnchor(segment, transcriptWords) {
   const sourceWords = Array.isArray(transcriptWords) ? transcriptWords : [];
   if (!sourceWords.length) return { ok: false, reason: "В расшифровке нет пословных таймкодов." };
   const normalizeWord = value => normalizeAnchorTokens(value).join("");
-  // SpeechKit can emit the same token twice with the same (or virtually the same)
-  // timestamp. Collapse only timestamp-level duplicates; real repeated words remain.
   const words = [];
   for (const word of sourceWords) {
     const token = normalizeWord(word.text);
@@ -395,13 +393,11 @@ function resolveSegmentAnchor(segment, transcriptWords) {
       if (Number.isFinite(endMs)) previous.endMs = Math.max(Number(previous.endMs) || Number(previous.startMs) || 0, endMs);
       continue;
     }
-    words.push({ ...word, token, sourceIndex: words.length });
+    words.push({ ...word, token });
   }
   const tokens = words.map(word => word.token);
   const beforeAll = normalizeAnchorTokens(segment.before).map(normalizeWord);
   const afterAll = normalizeAnchorTokens(segment.after).map(normalizeWord);
-  // Only the words nearest the insertion boundary are needed. Long model-generated
-  // contexts are brittle when ASR drops or duplicates a word elsewhere in the phrase.
   const beforeTokens = beforeAll.slice(-8);
   const afterTokens = afterAll.slice(0, 8);
   const editDistance = (a, b) => {
@@ -409,101 +405,96 @@ function resolveSegmentAnchor(segment, transcriptWords) {
     for (let i = 1; i <= a.length; i++) {
       const current = [i];
       for (let j = 1; j <= b.length; j++) {
-        current[j] = Math.min(
-          current[j - 1] + 1,
-          previous[j] + 1,
-          previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)
-        );
+        current[j] = Math.min(current[j - 1] + 1, previous[j] + 1,
+          previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
       }
       previous = current;
     }
     return previous[b.length];
   };
-  const findAnchorMatches = (target, side) => {
+  const findMatches = (target, side) => {
     if (!target.length) return [];
     const matches = [];
     const minLength = Math.max(1, target.length - 1);
     const maxLength = target.length + 1;
-    const maxErrors = target.length < 5 ? 0 : Math.max(1, Math.floor(target.length * 0.18));
+    const maxErrors = target.length < 3 ? 0 :
+      target.length < 5 ? 1 : Math.max(1, Math.floor(target.length * 0.2));
     for (let start = 0; start < tokens.length; start++) {
       for (let length = minLength; length <= maxLength && start + length <= tokens.length; length++) {
         const window = tokens.slice(start, start + length);
         const errors = editDistance(target, window);
         if (errors > maxErrors) continue;
-        const match = {
-          start,
-          end: start + length - 1,
-          errors,
-          ratio: errors / Math.max(target.length, length)
-        };
-        matches.push(match);
+        matches.push({ start, end: start + length - 1, errors,
+          boundary: side === "before" ? start + length - 1 : start });
       }
     }
-    // Keep only the best local match for each boundary; equal-scoring alternatives
-    // are retained so genuinely ambiguous placements are rejected below.
-    const byBoundary = new Map();
+    const best = new Map();
     for (const match of matches) {
-      const boundary = side === "before" ? match.end : match.start;
-      const key = String(boundary);
-      const old = byBoundary.get(key);
+      const key = String(match.boundary);
+      const old = best.get(key);
       if (!old || match.errors < old.errors ||
-          (match.errors === old.errors && Math.abs((match.end - match.start + 1) - target.length) <
-            Math.abs((old.end - old.start + 1) - target.length))) byBoundary.set(key, match);
+          (match.errors === old.errors &&
+            Math.abs((match.end - match.start + 1) - target.length) <
+            Math.abs((old.end - old.start + 1) - target.length))) best.set(key, match);
     }
-    return [...byBoundary.values()];
+    return [...best.values()];
   };
-  const beforeMatches = findAnchorMatches(beforeTokens, "before");
-  const afterMatches = findAnchorMatches(afterTokens, "after");
+  const beforeMatches = findMatches(beforeTokens, "before");
+  const afterMatches = findMatches(afterTokens, "after");
   const proposed = Number(segment.insertAtMs);
   const candidates = [];
-  if (afterTokens.length && afterMatches.length) {
-    for (const afterMatch of afterMatches) {
-      const afterStart = Number(words[afterMatch.start].startMs);
-      if (!Number.isFinite(afterStart)) continue;
-      let beforeEnd = null;
-      let anchorErrors = afterMatch.errors;
-      if (beforeTokens.length) {
-        const adjacent = beforeMatches.filter(match => match.end + 1 === afterMatch.start);
-        if (!adjacent.length) continue;
-        adjacent.sort((a, b) => a.errors - b.errors);
-        const bestBefore = adjacent[0];
-        const priorEnds = Number(words[bestBefore.end].endMs);
-        if (!Number.isFinite(priorEnds)) continue;
-        beforeEnd = priorEnds;
-        anchorErrors += bestBefore.errors;
-        if (beforeEnd > afterStart) continue;
+  if (beforeTokens.length && afterTokens.length) {
+    for (const beforeMatch of beforeMatches) {
+      const beforeEnd = Number(words[beforeMatch.end].endMs);
+      if (!Number.isFinite(beforeEnd)) continue;
+      for (const afterMatch of afterMatches) {
+        const afterStart = Number(words[afterMatch.start].startMs);
+        if (!Number.isFinite(afterStart) || afterStart < beforeEnd) continue;
+        const gapMs = afterStart - beforeEnd;
+        if (gapMs > 45000) continue;
+        const adjacent = beforeMatch.end + 1 === afterMatch.start;
+        // If recognized narration lies between the anchors, never cut it out.
+        // Use the model's rough timestamp only inside the confirmed bracket.
+        let at;
+        let replaceUntilMs;
+        if (adjacent) {
+          at = beforeEnd;
+          replaceUntilMs = afterStart;
+        } else {
+          if (!Number.isFinite(proposed) || proposed < beforeEnd || proposed > afterStart) continue;
+          at = proposed;
+          replaceUntilMs = proposed;
+        }
+        const distance = Number.isFinite(proposed) ? Math.abs(at - proposed) : gapMs;
+        candidates.push({ at, replaceUntilMs,
+          errors: beforeMatch.errors + afterMatch.errors,
+          distance, adjacent });
       }
-      if (beforeEnd !== null && afterStart - beforeEnd > 45000) continue;
-      candidates.push({
-        at: beforeEnd !== null ? beforeEnd : afterStart,
-        replaceUntilMs: afterStart,
-        distance: Number.isFinite(proposed) ? Math.abs(afterStart - proposed) : 0,
-        errors: anchorErrors
-      });
     }
-  } else if (!afterTokens.length && beforeTokens.length) {
+  } else if (afterTokens.length) {
+    for (const match of afterMatches) {
+      const at = Number(words[match.start].startMs);
+      if (Number.isFinite(at)) candidates.push({ at, replaceUntilMs: at,
+        errors: match.errors, distance: Number.isFinite(proposed) ? Math.abs(at - proposed) : 0, adjacent: false });
+    }
+  } else if (beforeTokens.length) {
     for (const match of beforeMatches) {
-      const end = Number(words[match.end].endMs);
-      if (Number.isFinite(end)) candidates.push({
-        at: end, replaceUntilMs: end,
-        distance: Number.isFinite(proposed) ? Math.abs(end - proposed) : 0,
-        errors: match.errors
-      });
+      const at = Number(words[match.end].endMs);
+      if (Number.isFinite(at)) candidates.push({ at, replaceUntilMs: at,
+        errors: match.errors, distance: Number.isFinite(proposed) ? Math.abs(at - proposed) : 0, adjacent: false });
     }
   }
-  if (!candidates.length) return { ok: false, reason: "Не удалось сопоставить соседние слова с транскриптом даже после устранения повторов ASR." };
-  candidates.sort((a, b) => a.errors - b.errors || a.distance - b.distance);
-  if (candidates.length > 1 &&
-      candidates[1].errors === candidates[0].errors &&
+  if (!candidates.length) return { ok: false, reason: "Не удалось сопоставить якоря before/after в допустимом временном интервале." };
+  candidates.sort((a, b) => a.errors - b.errors ||
+    (a.adjacent === b.adjacent ? 0 : a.adjacent ? -1 : 1) || a.distance - b.distance);
+  if (candidates.length > 1 && candidates[1].errors === candidates[0].errors &&
+      candidates[1].adjacent === candidates[0].adjacent &&
       Math.abs(candidates[1].distance - candidates[0].distance) < 80 &&
       Math.abs(candidates[1].at - candidates[0].at) > 250) {
-    return { ok: false, reason: "Соседние слова before/after встречаются в нескольких местах; точка вставки неоднозначна." };
+    return { ok: false, reason: "Якоря подходят к нескольким позициям; точка вставки неоднозначна." };
   }
-  return {
-    ok: true,
-    insertAtMs: Math.round(candidates[0].at),
-    replaceUntilMs: Math.round(candidates[0].replaceUntilMs ?? candidates[0].at)
-  };
+  return { ok: true, insertAtMs: Math.round(candidates[0].at),
+    replaceUntilMs: Math.round(candidates[0].replaceUntilMs ?? candidates[0].at) };
 }
 function validateAndResolveAlignmentAnchors(alignment, transcript) {
   const words = transcript && Array.isArray(transcript.words) ? transcript.words : [];
