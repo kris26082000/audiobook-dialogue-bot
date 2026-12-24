@@ -1517,18 +1517,18 @@ module.exports = async (req, res) => {
     const jobId = Date.now() + "-" + crypto.randomBytes(4).toString("hex");
     const objectKey = "telegram/" + chatId + "/" + jobId + "-" + safeName;
     await uploadToYandex(objectKey, bytes, audio.type);
-    const job = { id: jobId, chatId, audioKey: objectKey, size: bytes.length, mimeType: audio.type,
+    const uploadedJob = { id: jobId, chatId, audioKey: objectKey, size: bytes.length, mimeType: audio.type,
       status: "starting", createdAt: new Date().toISOString() };
     try {
       const operation = await startSpeechRecognition(objectKey, audio.type);
-      job.operationId = operation.id;
-      job.status = "processing";
-      await saveJson("jobs/" + chatId + "/active.json", job);
+      uploadedJob.operationId = operation.id;
+      uploadedJob.status = "processing";
+      await saveJson("jobs/" + chatId + "/active.json", uploadedJob);
       await send(chatId, "Аудио сохранено. SpeechKit начал распознавание. Когда закончится, отправь /status.");
     } catch (sttError) {
-      job.status = "failed"; job.error = sttError.message || "неизвестная ошибка";
-      await saveJson("jobs/" + chatId + "/active.json", job);
-      await send(chatId, "Аудио сохранено, но распознавание не запустилось: " + job.error.slice(0, 700));
+      uploadedJob.status = "failed"; uploadedJob.error = sttError.message || "неизвестная ошибка";
+      await saveJson("jobs/" + chatId + "/active.json", uploadedJob);
+      await send(chatId, "Аудио сохранено, но распознавание не запустилось: " + uploadedJob.error.slice(0, 700));
     }
     return res.status(200).send("ok");
   } catch (error) {
