@@ -75,6 +75,114 @@ async function uploadToYandex(key, body, contentType) {
   }
 }
 
+
+async function storageRequest(method, key, body, contentType) {
+  const bucket = process.env.YANDEX_STORAGE_BUCKET;
+  const endpoint = (process.env.YANDEX_STORAGE_ENDPOINT || "https://storage.yandexcloud.net").replace(/\/$/, "");
+  const region = process.env.YANDEX_STORAGE_REGION || "ru-central1";
+  const accessKey = process.env.YANDEX_STORAGE_ACCESS_KEY_ID;
+  const secretKey = process.env.YANDEX_STORAGE_SECRET_ACCESS_KEY;
+  if (!bucket || !accessKey || !secretKey) throw new Error("Yandex Object Storage credentials are missing");
+  const host = new URL(endpoint).host;
+  const canonicalUri = "/" + awsEncode(bucket) + "/" + key.split("/").map(awsEncode).join("/");
+  const now = new Date();
+  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
+  const dateStamp = amzDate.slice(0, 8);
+  const payloadHash = sha256(body || Buffer.alloc(0));
+  const canonicalHeaders = (contentType ? "content-type:" + contentType + "\n" : "") +
+    "host:" + host + "\n" + "x-amz-content-sha256:" + payloadHash + "\n" + "x-amz-date:" + amzDate + "\n";
+  const signedHeaders = (contentType ? "content-type;" : "") + "host;x-amz-content-sha256;x-amz-date";
+  const canonicalRequest = [method, canonicalUri, "", canonicalHeaders, signedHeaders, payloadHash].join("\n");
+  const scope = dateStamp + "/" + region + "/s3/aws4_request";
+  const stringToSign = ["AWS4-HMAC-SHA256", amzDate, scope, sha256(canonicalRequest)].join("\n");
+  const kDate = hmac("AWS4" + secretKey, dateStamp);
+  const kRegion = hmac(kDate, region);
+  const kService = hmac(kRegion, "s3");
+  const kSigning = hmac(kService, "aws4_request");
+  const signature = hmac(kSigning, stringToSign, "hex");
+  const authorization = "AWS4-HMAC-SHA256 Credential=" + accessKey + "/" + scope +
+    ", SignedHeaders=" + signedHeaders + ", Signature=" + signature;
+  const headers = { "x-amz-content-sha256": payloadHash, "x-amz-date": amzDate, authorization };
+  if (contentType) headers["content-type"] = contentType;
+  const response = await fetch(endpoint + canonicalUri, { method, headers, body: method === "PUT" ? body : undefined });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    if (method === "GET" && response.status === 404) return null;
+    throw new Error("Yandex Object Storage " + method + " failed: " + response.status + " " + detail.slice(0, 250));
+  }
+  return method === "GET" ? Buffer.from(await response.arrayBuffer()) : null;
+}
+
+async function saveJson(key, value) {
+  return storageRequest("PUT", key, Buffer.from(JSON.stringify(value)), "application/json");
+}
+async function readJson(key) {
+  const bytes = await storageRequest("GET", key);
+  return bytes ? JSON.parse(bytes.toString("utf8")) : null;
+}
+async function startSpeechRecognition(objectKey, mimeType) {
+  const apiKey = process.env.YANDEX_API_KEY;
+  const folderId = process.env.YANDEX_FOLDER_ID;
+  if (!apiKey || !folderId) throw new Error("Не заданы YANDEX_API_KEY или YANDEX_FOLDER_ID");
+  const uri = "https://storage.yandexcloud.net/" + process.env.YANDEX_STORAGE_BUCKET + "/" +
+    objectKey.split("/").map(awsEncode).join("/");
+  const types = { "audio/ogg": "OGG_OPUS", "audio/opus": "OGG_OPUS", "audio/mpeg": "MP3",
+    "audio/mp3": "MP3", "audio/mp4": "MP4", "audio/x-m4a": "MP4", "audio/wav": "WAV",
+    "audio/x-wav": "WAV", "audio/flac": "FLAC" };
+  const recognitionModel = { model: "general" };
+  if (types[mimeType]) recognitionModel.audio_format = { container_audio: { container_audio_type: types[mimeType] } };
+  const response = await fetch("https://stt.api.cloud.yandex.net/stt/v3/recognizeFileAsync", {
+    method: "POST",
+    headers: { "content-type": "application/json", "Authorization": "Api-Key " + apiKey, "x-folder-id": folderId },
+    body: JSON.stringify({ uri, recognition_model: recognitionModel })
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.id) throw new Error("SpeechKit не запустил распознавание (" + response.status + "): " +
+    String(data.message || data.error?.message || JSON.stringify(data)).slice(0, 300));
+  return data;
+}
+async function getSpeechOperation(operationId) {
+  const response = await fetch("https://operation.api.cloud.yandex.net/operations/" + encodeURIComponent(operationId), {
+    headers: { "Authorization": "Api-Key " + process.env.YANDEX_API_KEY, "x-folder-id": process.env.YANDEX_FOLDER_ID }
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error("SpeechKit status failed (" + response.status + "): " + String(data.message || "").slice(0, 200));
+  return data;
+}
+async function getSpeechResults(operationId) {
+  const response = await fetch("https://stt.api.cloud.yandex.net/stt/v3/getRecognition?operationId=" + encodeURIComponent(operationId), {
+    headers: { "Authorization": "Api-Key " + process.env.YANDEX_API_KEY, "x-folder-id": process.env.YANDEX_FOLDER_ID }
+  });
+  const raw = await response.text();
+  if (!response.ok) throw new Error("SpeechKit results failed (" + response.status + "): " + raw.slice(0, 250));
+  return raw.split(/\r?\n/).filter(Boolean).map(line => { try { return JSON.parse(line); } catch (_) { return null; } }).filter(Boolean);
+}
+function buildTranscript(events) {
+  const refinements = events.filter(e => e.finalRefinement?.normalizedText?.alternatives?.length);
+  const finals = events.filter(e => e.final?.alternatives?.length);
+  const source = refinements.length ? refinements : finals;
+  const words = [];
+  const seen = new Set();
+  for (const event of source) {
+    const alt = refinements.length ? event.finalRefinement.normalizedText.alternatives[0] : event.final.alternatives[0];
+    for (const w of (alt.words || [])) {
+      const item = { text: w.text, startMs: Number(w.startTimeMs || 0), endMs: Number(w.endTimeMs || 0) };
+      const key = item.startMs + ":" + item.endMs + ":" + item.text;
+      if (!seen.has(key)) { seen.add(key); words.push(item); }
+    }
+  }
+  words.sort((a,b) => a.startMs - b.startMs);
+  const text = source.map(e => {
+    const a = refinements.length ? e.finalRefinement.normalizedText.alternatives[0] : e.final.alternatives[0];
+    return a.text || "";
+  }).filter(Boolean).join(" ").replace(/\s+/g, " ").trim() || words.map(w => w.text).join(" ");
+  const timedText = words.map(w => {
+    const s = Math.floor(w.startMs / 1000);
+    return "[" + String(Math.floor(s / 60)).padStart(2,"0") + ":" + String(s % 60).padStart(2,"0") + "] " + w.text;
+  }).join("\n");
+  return { text, words, timedText, eventsCount: events.length };
+}
+
 async function downloadTelegramFile(fileId) {
   const file = await telegramCall("getFile", { file_id: fileId });
   if (!file.file_path) throw new Error("Telegram did not return a file path");
@@ -137,12 +245,46 @@ module.exports = async (req, res) => {
     const text = (message.text || message.caption || "").trim();
     if (text === "/start" || text.startsWith("/start ")) {
       await send(chatId,
-        "Привет! Я помощник для монтажа аудиокниг.\\n\\n" +
-        "Пока я сохраняю аудиофайлы в приватное хранилище Yandex Object Storage. " +
-        "Распознавание, поиск пропущенных реплик и сборка аудиокниги будут добавляться следующими этапами.\\n\\n" +
-        "Принимаю голосовые, аудио и аудиодокументы до 20 МБ через Telegram Bot API.\\n" +
-        "/test — проверить YandexGPT\\n/storage_test — проверить хранилище");
-      console.log("Telegram /start reply sent", { chatId });
+        "Привет! Я помощник для монтажа аудиокниг.\n\n" +
+        "Отправь аудиофайл до 20 МБ — я сохраню его и запущу распознавание через Yandex SpeechKit.\n" +
+        "Затем отправь полный текст главы файлом .txt или сообщением. Команды: /status, /transcript, /help.\n\n" +
+        "/test — проверить YandexGPT\n/storage_test — проверить хранилище");
+      return res.status(200).send("ok");
+    }
+    if (text === "/help") {
+      await send(chatId, "Команды:\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
+      return res.status(200).send("ok");
+    }
+    if (text === "/status") {
+      const job = await readJson("jobs/" + chatId + "/active.json");
+      if (!job) { await send(chatId, "Сначала отправь аудиофайл."); return res.status(200).send("ok"); }
+      if (job.status === "done") { await send(chatId, "Распознавание завершено. Слов: " + job.wordCount + ". Выполни /transcript."); return res.status(200).send("ok"); }
+      if (job.status === "failed") { await send(chatId, "Ошибка распознавания: " + job.error); return res.status(200).send("ok"); }
+      const operation = await getSpeechOperation(job.operationId);
+      if (!operation.done) { await send(chatId, "SpeechKit ещё распознаёт аудио. Проверь позже командой /status."); return res.status(200).send("ok"); }
+      if (operation.error) {
+        job.status = "failed"; job.error = operation.error.message || JSON.stringify(operation.error);
+        await saveJson("jobs/" + chatId + "/active.json", job);
+        await send(chatId, "SpeechKit вернул ошибку: " + job.error.slice(0, 600));
+        return res.status(200).send("ok");
+      }
+      const transcript = buildTranscript(await getSpeechResults(job.operationId));
+      if (!transcript.text && !transcript.words.length) { await send(chatId, "Распознавание завершилось, но текст не получен."); return res.status(200).send("ok"); }
+      job.status = "done"; job.wordCount = transcript.words.length;
+      job.transcriptKey = "jobs/" + chatId + "/" + job.id + "-transcript.json";
+      await saveJson(job.transcriptKey, transcript);
+      await saveJson("jobs/" + chatId + "/active.json", job);
+      await send(chatId, "Распознавание завершено! Слов: " + job.wordCount + ". Используй /transcript.");
+      return res.status(200).send("ok");
+    }
+    if (text === "/transcript") {
+      const job = await readJson("jobs/" + chatId + "/active.json");
+      if (!job || job.status !== "done") { await send(chatId, "Расшифровка ещё не готова. Проверь /status."); return res.status(200).send("ok"); }
+      const data = await storageRequest("GET", job.transcriptKey);
+      if (!data) throw new Error("Файл расшифровки не найден.");
+      const transcript = JSON.parse(data.toString("utf8"));
+      const output = transcript.timedText || transcript.text;
+      for (let i = 0; i < output.length; i += 3500) await send(chatId, (i === 0 ? "Расшифровка с таймкодами:\n\n" : "") + output.slice(i, i + 3500));
       return res.status(200).send("ok");
     }
     if (text === "/storage_test") {
@@ -163,15 +305,25 @@ module.exports = async (req, res) => {
       return res.status(200).send("ok");
     }
 
-    await send(chatId, "Получила аудио. Сохраняю в приватное хранилище…");
+    await send(chatId, "Получила аудио. Сохраняю файл и запускаю распознавание речи…");
     const bytes = await downloadTelegramFile(audio.fileId);
-    const safeName = audio.name.replace(/[^\\p{L}\\p{N}._-]/gu, "_").slice(0, 100) || "audio";
-    const objectKey = "telegram/" + chatId + "/" + Date.now() + "-" + safeName;
+    const safeName = audio.name.replace(/[^\p{L}\p{N}._-]/gu, "_").slice(0, 100) || "audio";
+    const jobId = Date.now() + "-" + crypto.randomBytes(4).toString("hex");
+    const objectKey = "telegram/" + chatId + "/" + jobId + "-" + safeName;
     await uploadToYandex(objectKey, bytes, audio.type);
-    await send(chatId,
-      "Аудио сохранено в приватном хранилище.\\n\\n" +
-      "s3://" + process.env.YANDEX_STORAGE_BUCKET + "/" + objectKey + "\\n\\n" +
-      "Размер: " + bytes.length + " байт.");
+    const job = { id: jobId, chatId, audioKey: objectKey, size: bytes.length, mimeType: audio.type,
+      status: "starting", createdAt: new Date().toISOString() };
+    try {
+      const operation = await startSpeechRecognition(objectKey, audio.type);
+      job.operationId = operation.id;
+      job.status = "processing";
+      await saveJson("jobs/" + chatId + "/active.json", job);
+      await send(chatId, "Аудио сохранено. SpeechKit начал распознавание. Когда закончится, отправь /status.");
+    } catch (sttError) {
+      job.status = "failed"; job.error = sttError.message || "неизвестная ошибка";
+      await saveJson("jobs/" + chatId + "/active.json", job);
+      await send(chatId, "Аудио сохранено, но распознавание не запустилось: " + job.error.slice(0, 700));
+    }
     return res.status(200).send("ok");
   } catch (error) {
     console.error("Telegram webhook processing failed:", error);
