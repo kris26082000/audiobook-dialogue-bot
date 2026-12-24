@@ -425,19 +425,31 @@ async function runAlignment(chatId) {
         if (!dialogueKey) continue;
         const speakerKey = normalizeDialogue(item.speaker);
         const time = itemTimeMs(item);
+        const genericSpeakers = new Set(["мужчина", "женщина", "мужской голос", "женский голос", "неизвестный", "неизвестный говорящий", "голос"]);
         const duplicateIndex = combined.missing.findIndex(existing => {
-          if (itemDialogueKey(existing) !== dialogueKey ||
-              normalizeDialogue(existing.speaker) !== speakerKey) return false;
+          if (itemDialogueKey(existing) !== dialogueKey) return false;
+          const existingSpeaker = normalizeDialogue(existing.speaker);
           const existingTime = itemTimeMs(existing);
-          // Chunk overlap can yield the same line with slightly different estimated timestamps.
-          // Keep genuinely repeated dialogue when it occurs farther apart in the recording.
-          return time === null || existingTime === null || Math.abs(time - existingTime) <= 12000;
+          if (time === null || existingTime === null) return existingSpeaker === speakerKey;
+          const distance = Math.abs(time - existingTime);
+          // Same speaker may be repeated across overlapping chapter chunks.
+          if (existingSpeaker === speakerKey) return distance <= 12000;
+          // Different speaker labels for the exact same utterance/time are usually
+          // competing diarization guesses, not two separate utterances.
+          return distance <= 2000;
         });
         if (duplicateIndex < 0) {
           combined.missing.push(item);
         } else {
           const existing = combined.missing[duplicateIndex];
-          if (Number(item.confidence || 0) > Number(existing.confidence || 0)) {
+          const existingSpeaker = normalizeDialogue(existing.speaker);
+          const existingIsGeneric = genericSpeakers.has(existingSpeaker);
+          const itemIsGeneric = genericSpeakers.has(speakerKey);
+          // Prefer an identified character over a generic "man/woman" label;
+          // otherwise retain the higher-confidence candidate.
+          if ((existingIsGeneric && !itemIsGeneric) ||
+              (existingIsGeneric === itemIsGeneric &&
+               Number(item.confidence || 0) > Number(existing.confidence || 0))) {
             combined.missing[duplicateIndex] = item;
           }
         }
