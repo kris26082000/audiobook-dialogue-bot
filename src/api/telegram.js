@@ -401,11 +401,14 @@ function resolveSegmentAnchor(segment, transcriptWords) {
       if (!Number.isFinite(afterStart)) continue;
       let beforeEnd = null;
       if (beforeTokens.length) {
-        const prior = beforeMatches.filter(index => index + beforeTokens.length <= afterIndex)
-          .map(index => Number(words[index + beforeTokens.length - 1]?.endMs))
+        // Anchors must be adjacent in the recognized word sequence. A loose
+        // before/after pair could skip the end of a narrator aside and split it.
+        const adjacent = beforeMatches.filter(index => index + beforeTokens.length === afterIndex);
+        if (!adjacent.length) continue;
+        const priorEnds = adjacent.map(index => Number(words[index + beforeTokens.length - 1]?.endMs))
           .filter(Number.isFinite);
-        if (!prior.length) continue;
-        beforeEnd = Math.max(...prior);
+        if (!priorEnds.length) continue;
+        beforeEnd = Math.max(...priorEnds);
         if (beforeEnd > afterStart) continue;
       }
       if (beforeEnd !== null && afterStart - beforeEnd > 45000) continue;
