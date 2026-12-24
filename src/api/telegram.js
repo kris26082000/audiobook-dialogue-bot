@@ -378,59 +378,124 @@ function normalizeAnchorTokens(value) {
     .replace(/ё/g, "е").match(/[\p{L}\p{N}]+/gu) || [];
 }
 function resolveSegmentAnchor(segment, transcriptWords) {
-  const words = Array.isArray(transcriptWords) ? transcriptWords : [];
-  if (!words.length) return { ok: false, reason: "В расшифровке нет пословных таймкодов." };
+  const sourceWords = Array.isArray(transcriptWords) ? transcriptWords : [];
+  if (!sourceWords.length) return { ok: false, reason: "В расшифровке нет пословных таймкодов." };
   const normalizeWord = value => normalizeAnchorTokens(value).join("");
-  const tokens = words.map(word => normalizeWord(word.text));
-  const beforeTokens = normalizeAnchorTokens(segment.before).map(normalizeWord);
-  const afterTokens = normalizeAnchorTokens(segment.after).map(normalizeWord);
-  const findSequences = target => {
+  // SpeechKit can emit the same token twice with the same (or virtually the same)
+  // timestamp. Collapse only timestamp-level duplicates; real repeated words remain.
+  const words = [];
+  for (const word of sourceWords) {
+    const token = normalizeWord(word.text);
+    if (!token) continue;
+    const startMs = Number(word.startMs);
+    const previous = words[words.length - 1];
+    if (previous && previous.token === token && Number.isFinite(startMs) &&
+        Number.isFinite(previous.startMs) && Math.abs(startMs - previous.startMs) <= 120) {
+      const endMs = Number(word.endMs);
+      if (Number.isFinite(endMs)) previous.endMs = Math.max(previous.endMs, endMs);
+      continue;
+    }
+    words.push({ ...word, token, sourceIndex: words.length });
+  }
+  const tokens = words.map(word => word.token);
+  const beforeAll = normalizeAnchorTokens(segment.before).map(normalizeWord);
+  const afterAll = normalizeAnchorTokens(segment.after).map(normalizeWord);
+  // Only the words nearest the insertion boundary are needed. Long model-generated
+  // contexts are brittle when ASR drops or duplicates a word elsewhere in the phrase.
+  const beforeTokens = beforeAll.slice(-8);
+  const afterTokens = afterAll.slice(0, 8);
+  const editDistance = (a, b) => {
+    let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      const current = [i];
+      for (let j = 1; j <= b.length; j++) {
+        current[j] = Math.min(
+          current[j - 1] + 1,
+          previous[j] + 1,
+          previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)
+        );
+      }
+      previous = current;
+    }
+    return previous[b.length];
+  };
+  const findAnchorMatches = (target, side) => {
     if (!target.length) return [];
     const matches = [];
-    for (let i = 0; i <= tokens.length - target.length; i++) {
-      if (target.every((token, offset) => tokens[i + offset] === token)) matches.push(i);
+    const minLength = Math.max(1, target.length - 1);
+    const maxLength = target.length + 1;
+    const maxErrors = target.length < 5 ? 0 : Math.max(1, Math.floor(target.length * 0.18));
+    for (let start = 0; start < tokens.length; start++) {
+      for (let length = minLength; length <= maxLength && start + length <= tokens.length; length++) {
+        const window = tokens.slice(start, start + length);
+        const errors = editDistance(target, window);
+        if (errors > maxErrors) continue;
+        const match = {
+          start,
+          end: start + length - 1,
+          errors,
+          ratio: errors / Math.max(target.length, length)
+        };
+        matches.push(match);
+      }
     }
-    return matches;
+    // Keep only the best local match for each boundary; equal-scoring alternatives
+    // are retained so genuinely ambiguous placements are rejected below.
+    const byBoundary = new Map();
+    for (const match of matches) {
+      const boundary = side === "before" ? match.end : match.start;
+      const key = String(boundary);
+      const old = byBoundary.get(key);
+      if (!old || match.errors < old.errors ||
+          (match.errors === old.errors && Math.abs((match.end - match.start + 1) - target.length) <
+            Math.abs((old.end - old.start + 1) - target.length))) byBoundary.set(key, match);
+    }
+    return [...byBoundary.values()];
   };
-  const afterMatches = findSequences(afterTokens);
-  const beforeMatches = findSequences(beforeTokens);
+  const beforeMatches = findAnchorMatches(beforeTokens, "before");
+  const afterMatches = findAnchorMatches(afterTokens, "after");
   const proposed = Number(segment.insertAtMs);
   const candidates = [];
   if (afterTokens.length && afterMatches.length) {
-    for (const afterIndex of afterMatches) {
-      const afterStart = Number(words[afterIndex].startMs);
+    for (const afterMatch of afterMatches) {
+      const afterStart = Number(words[afterMatch.start].startMs);
       if (!Number.isFinite(afterStart)) continue;
       let beforeEnd = null;
+      let anchorErrors = afterMatch.errors;
       if (beforeTokens.length) {
-        // Anchors must be adjacent in the recognized word sequence. A loose
-        // before/after pair could skip the end of a narrator aside and split it.
-        const adjacent = beforeMatches.filter(index => index + beforeTokens.length === afterIndex);
+        const adjacent = beforeMatches.filter(match => match.end + 1 === afterMatch.start);
         if (!adjacent.length) continue;
-        const priorEnds = adjacent.map(index => Number(words[index + beforeTokens.length - 1]?.endMs))
-          .filter(Number.isFinite);
-        if (!priorEnds.length) continue;
-        beforeEnd = Math.max(...priorEnds);
+        adjacent.sort((a, b) => a.errors - b.errors);
+        const bestBefore = adjacent[0];
+        const priorEnds = Number(words[bestBefore.end].endMs);
+        if (!Number.isFinite(priorEnds)) continue;
+        beforeEnd = priorEnds;
+        anchorErrors += bestBefore.errors;
         if (beforeEnd > afterStart) continue;
       }
       if (beforeEnd !== null && afterStart - beforeEnd > 45000) continue;
-      // Text anchors define the slot: insert immediately after the preceding
-      // spoken word and replace only the interval up to the following spoken word.
-      // Silence elsewhere in the recording is never used to choose a location.
       candidates.push({
         at: beforeEnd !== null ? beforeEnd : afterStart,
-        replaceUntilMs: beforeEnd !== null ? afterStart : afterStart,
-        distance: Number.isFinite(proposed) ? Math.abs(afterStart - proposed) : 0
+        replaceUntilMs: afterStart,
+        distance: Number.isFinite(proposed) ? Math.abs(afterStart - proposed) : 0,
+        errors: anchorErrors
       });
     }
   } else if (!afterTokens.length && beforeTokens.length) {
-    for (const index of beforeMatches) {
-      const end = Number(words[index + beforeTokens.length - 1]?.endMs);
-      if (Number.isFinite(end)) candidates.push({ at: end, replaceUntilMs: end, distance: Number.isFinite(proposed) ? Math.abs(end - proposed) : 0 });
+    for (const match of beforeMatches) {
+      const end = Number(words[match.end].endMs);
+      if (Number.isFinite(end)) candidates.push({
+        at: end, replaceUntilMs: end,
+        distance: Number.isFinite(proposed) ? Math.abs(end - proposed) : 0,
+        errors: match.errors
+      });
     }
   }
-  if (!candidates.length) return { ok: false, reason: "Не удалось подтвердить место вставки по соседним словам транскрипта (before/after)." };
-  candidates.sort((a, b) => a.distance - b.distance);
-  if (candidates.length > 1 && Math.abs(candidates[1].distance - candidates[0].distance) < 80 &&
+  if (!candidates.length) return { ok: false, reason: "Не удалось сопоставить соседние слова с транскриптом даже после устранения повторов ASR." };
+  candidates.sort((a, b) => a.errors - b.errors || a.distance - b.distance);
+  if (candidates.length > 1 &&
+      candidates[1].errors === candidates[0].errors &&
+      Math.abs(candidates[1].distance - candidates[0].distance) < 80 &&
       Math.abs(candidates[1].at - candidates[0].at) > 250) {
     return { ok: false, reason: "Соседние слова before/after встречаются в нескольких местах; точка вставки неоднозначна." };
   }
