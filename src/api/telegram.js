@@ -1348,7 +1348,7 @@ module.exports = async (req, res) => {
           candidates.push({ item, segment, itemIndex, segmentIndex, voice });
         }
       }
-      const candidatesToGenerate = candidates.slice(0, 5);
+      const candidatesToGenerate = candidates.slice();
       let blockedAuthorText = 0;
       if (candidatesToGenerate.length) {
         for (let i = candidatesToGenerate.length - 1; i >= 0; i--) {
@@ -1390,6 +1390,10 @@ module.exports = async (req, res) => {
           }
         }
       }
+      // Apply the strict speech check to the full queue before taking a batch.
+      // Otherwise the first five rejected items can starve valid items later in the queue.
+      const eligibleRemaining = candidatesToGenerate.length;
+      candidatesToGenerate.splice(5);
       const prepared = [];
       for (const entry of candidatesToGenerate) {
         const { item, segment, itemIndex, segmentIndex, voice } = entry;
@@ -1412,7 +1416,7 @@ module.exports = async (req, res) => {
       if (unresolved.length) report += "\\nНе назначен голос или не определён говорящий: " + [...new Set(unresolved)].slice(0, 8).join(", ");
       if (excludedWithoutDialogue) report += "\\nБез отдельного текста произносимого фрагмента исключено из синтеза: " + excludedWithoutDialogue + ".";
       if (blockedAuthorText) report += "\\nФрагментов, не прошедших строгую локальную проверку прямой речи (включая реплики без кавычек), оставлено без синтеза: " + blockedAuthorText + ".";
-      if (candidates.length > 5) report += "\\nОсталось ещё " + (candidates.length - 5) + " фрагм. Запусти /generate повторно.";
+      if (eligibleRemaining > prepared.length) report += "\\nОсталось ещё " + (eligibleRemaining - prepared.length) + " подходящих фрагм. Запусти /generate повторно.";
       if (!prepared.length && !unresolved.length) report += "Нет уверенных пропусков с определённым говорящим для синтеза.";
       report += "\\n\\nКаждая часть, разделённая авторской ремаркой, сохраняется отдельным файлом и получает собственный таймкод.";
       await send(chatId, report.slice(0, 3900));
