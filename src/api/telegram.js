@@ -378,6 +378,93 @@ function normalizeAnchorTokens(value) {
     .replace(/ё/g, "е").match(/[\p{L}\p{N}]+/gu) || [];
 }
 
+
+function selectTranscriptWindow(chapterText, words, options = {}) {
+  const tokens = normalizeAnchorTokens(chapterText).filter(token => token.length >= 2);
+  if (!Array.isArray(words) || !words.length) return { start: 0, end: 0, coverage: 0, matched: 0 };
+  const windowSize = Math.min(words.length, Math.max(220, Math.min(520, Math.ceil(tokens.length * 1.65 + 70))));
+  const minStart = Math.max(0, Number(options.minStart) || 0);
+  const transcriptTokens = words.map(word => normalizeAnchorTokens(word.text)[0] || "");
+  const positions = new Map();
+  const frequency = new Map();
+  for (let i = 0; i < transcriptTokens.length; i++) {
+    const token = transcriptTokens[i];
+    if (!token) continue;
+    if (!positions.has(token)) positions.set(token, []);
+    positions.get(token).push(i);
+    frequency.set(token, (frequency.get(token) || 0) + 1);
+  }
+  const lowerBound = (array, value) => {
+    let lo = 0, hi = array.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (array[mid] < value) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const tokenWeight = token => {
+    const count = frequency.get(token) || 0;
+    return count ? Math.log(1 + words.length / (count + 1)) : 0;
+  };
+  const totalWeight = tokens.reduce((sum, token) => sum + tokenWeight(token), 0) || 1;
+  let best = { start: minStart, end: Math.min(words.length, minStart + windowSize), score: -1, matched: 0, coverage: 0 };
+  const lastStart = Math.max(minStart, words.length - windowSize);
+  for (let start = minStart; start <= lastStart; start += 4) {
+    const end = Math.min(words.length, start + windowSize);
+    let cursor = start - 1, score = 0, matched = 0, consecutive = 0, previousToken = "";
+    for (const token of tokens) {
+      const list = positions.get(token);
+      if (!list) { previousToken = ""; continue; }
+      const at = lowerBound(list, cursor + 1);
+      const found = at < list.length ? list[at] : -1;
+      if (found < 0 || found >= end) { previousToken = ""; continue; }
+      score += tokenWeight(token);
+      matched++;
+      if (found === cursor + 1 && previousToken) consecutive++;
+      cursor = found;
+      previousToken = token;
+    }
+    const coverage = matched / Math.max(1, tokens.length);
+    const normalized = score / totalWeight + consecutive / Math.max(1, tokens.length) * 0.35;
+    if (normalized > best.score) best = { start, end, score: normalized, matched, coverage };
+  }
+  return best;
+}
+
+function rejectCollidingAlignmentItems(alignment, minimumGapMs = 80) {
+  const entries = [];
+  (alignment.missing || []).forEach((item, itemIndex) => {
+    const parts = Array.isArray(item.segments) && item.segments.length ? item.segments : [item];
+    parts.forEach((part, partIndex) => {
+      const at = Number(part.insertAtMs);
+      if (Number.isFinite(at)) entries.push({ itemIndex, partIndex, at });
+    });
+  });
+  entries.sort((a, b) => a.at - b.at);
+  const rejected = new Set();
+  for (let i = 1; i < entries.length; i++) {
+    if (entries[i].at - entries[i - 1].at < minimumGapMs) {
+      rejected.add(entries[i - 1].itemIndex);
+      rejected.add(entries[i].itemIndex);
+    }
+  }
+  if (!rejected.size) return alignment;
+  const kept = [];
+  const review = [...(alignment.review || [])];
+  (alignment.missing || []).forEach((item, index) => {
+    if (!rejected.has(index)) { kept.push(item); return; }
+    review.push({
+      text: item.spokenText || item.text || (item.segments || []).map(part => part.spokenText).join(" … "),
+      reason: "Конфликт таймкодов: эта реплика совпадает по времени с другой вставкой или находится ближе допустимого интервала. Автоматически менять порядок нельзя."
+    });
+  });
+  alignment.missing = kept;
+  alignment.review = review;
+  alignment.timingConflicts = rejected.size;
+  return alignment;
+}
+
 function tokenizeWithOffsets(value) {
   const text = String(value || "");
   const regex = /[\p{L}\p{N}]+/gu;
@@ -792,8 +879,8 @@ async function runAlignment(chatId) {
   if (!transcriptBytes) throw new Error("Файл расшифровки не найден.");
   const chapter = chapterBytes.toString("utf8");
   const transcript = JSON.parse(transcriptBytes.toString("utf8"));
-  const chunkSize = 3000;
-  const overlap = 350;
+  const chunkSize = 1800;
+  const overlap = 240;
   const chunks = [];
   let cursor = 0;
   while (cursor < chapter.length) {
@@ -827,62 +914,33 @@ async function runAlignment(chatId) {
     const parentTime = Number(item.insertAtMs);
     return Number.isFinite(parentTime) ? parentTime : null;
   };
-  // Send only the timed transcript window corresponding to this chapter fragment.
-  // The previous implementation sent the ENTIRE chapter transcript with every fragment;
-  // this exceeded YandexGPT's effective context budget and caused truncated JSON even
-  // after recursively shrinking the chapter text.
+  // Select transcript windows in chapter order using ordered lexical alignment,
+  // not a bag-of-words score that can jump to a later repeated scene.
+  let previousTranscriptStart = -1;
+  let previousWindowSize = 0;
   const makeLocalTranscript = chunk => {
     const words = Array.isArray(transcript.words) ? transcript.words : [];
     if (!words.length) {
       const raw = String(transcript.timedText || transcript.text || "");
-      const lines = raw.split(/\r?\n/);
+      const lines = raw.split(/\\r?\\n/);
       const center = Math.floor(((chunk.start + chunk.end) / 2 / Math.max(1, chapter.length)) * lines.length);
-      const radius = 450;
+      const radius = 350;
       const local = lines.slice(Math.max(0, center - radius), Math.min(lines.length, center + radius));
-      return { ...transcript, timedText: local.join("\n"), text: local.join(" ") };
+      return { ...transcript, timedText: local.join("\\n"), text: local.join(" ") };
     }
-    // Locate the transcript window by lexical overlap with this chapter chunk.
-    // Character-position ratios are unreliable when narration omits dialogue,
-    // when ASR expands/contracts phrases, or when chapter text contains asides.
-    const chapterTokens = normalizeAnchorTokens(chunk.text).filter(token => token.length >= 3);
-    const chapterFrequency = new Map();
-    for (const token of chapterTokens) chapterFrequency.set(token, (chapterFrequency.get(token) || 0) + 1);
-    const transcriptTokens = words.map(word => normalizeAnchorTokens(word.text)[0] || "");
-    const transcriptFrequency = new Map();
-    for (const token of transcriptTokens) {
-      if (token) transcriptFrequency.set(token, (transcriptFrequency.get(token) || 0) + 1);
-    }
-    const windowSize = Math.min(words.length, Math.max(360, Math.min(900, Math.ceil(chapterTokens.length * 1.45 + 120))));
-    const weights = transcriptTokens.map(token => {
-      const chapterCount = chapterFrequency.get(token) || 0;
-      if (!chapterCount) return 0;
-      const transcriptCount = transcriptFrequency.get(token) || 1;
-      const rarity = Math.log(1 + words.length / (transcriptCount + 1));
-      return rarity / Math.sqrt(chapterCount);
-    });
-    const prefix = new Array(weights.length + 1).fill(0);
-    for (let i = 0; i < weights.length; i++) prefix[i + 1] = prefix[i] + weights[i];
-    const expectedStart = Math.floor(((chunk.start + chunk.end) / 2 / Math.max(1, chapter.length)) * words.length - windowSize / 2);
-    let bestStart = 0;
-    let bestScore = -1;
-    let bestDistance = Infinity;
-    const lastStart = Math.max(0, words.length - windowSize);
-    for (let start = 0; start <= lastStart; start++) {
-      const score = prefix[start + windowSize] - prefix[start];
-      const distance = Math.abs(start - expectedStart);
-      if (score > bestScore + 0.0001 || (Math.abs(score - bestScore) <= 0.0001 && distance < bestDistance)) {
-        bestScore = score;
-        bestStart = start;
-        bestDistance = distance;
-      }
-    }
-    const localWords = words.slice(bestStart, bestStart + windowSize);
-    console.info("Selected transcript window for chapter chunk", {
+    const minStart = previousTranscriptStart < 0 ? 0 :
+      Math.min(words.length - 1, previousTranscriptStart + Math.max(1, Math.floor(previousWindowSize * 0.48)));
+    const selected = selectTranscriptWindow(chunk.text, words, { minStart });
+    const localWords = words.slice(selected.start, selected.end);
+    previousTranscriptStart = selected.start;
+    previousWindowSize = localWords.length;
+    console.info("Selected monotonic transcript window", {
       chatId, chapterStart: chunk.start, chapterEnd: chunk.end,
-      transcriptStartWord: bestStart, transcriptEndWord: bestStart + localWords.length,
-      overlapScore: Number(bestScore.toFixed(2)), windowWords: localWords.length
+      transcriptStartWord: selected.start, transcriptEndWord: selected.end,
+      orderedCoverage: Number(selected.coverage.toFixed(3)),
+      matchedWords: selected.matched, windowWords: localWords.length
     });
-    const timedText = localWords.map(word => "[" + (Number(word.startMs || 0) / 1000).toFixed(3) + "s] " + word.text).join("\n");
+    const timedText = localWords.map(word => "[" + (Number(word.startMs || 0) / 1000).toFixed(3) + "s] " + word.text).join("\\n");
     return { ...transcript, words: localWords, timedText, text: localWords.map(word => word.text).join(" ") };
   };
   for (let batchStart = 0; batchStart < chunks.length; batchStart += 1) {
@@ -963,6 +1021,7 @@ async function runAlignment(chatId) {
   }
   // Recalculate insertion points against exact neighboring SpeechKit word timestamps.
   validateAndResolveAlignmentAnchors(combined, transcript);
+  rejectCollidingAlignmentItems(combined, 80);
   // Do not synthesize lines whose speaker is still generic/unknown.
   const genericSpeakerLabels = new Set([
     "", "мужчина", "женщина", "парень", "девушка", "неизвестный",
@@ -1906,5 +1965,5 @@ module.exports = async (req, res) => {
   }
 };
 
-module.exports.__test = { normalizeAnchorTokens, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath };
+module.exports.__test = { normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath };
 module.exports.config = { maxDuration: 300 };
