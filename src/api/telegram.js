@@ -544,9 +544,23 @@ async function runAlignment(chatId) {
           combined.missing.push(item);
         } else {
           const existing = combined.missing[duplicateIndex];
-          if (Number(item.confidence || 0) > Number(existing.confidence || 0)) {
-            combined.missing[duplicateIndex] = item;
-          }
+          // Overlapping chapter chunks can return the same dialogue with different
+          // segmentation. Never let a one-segment duplicate overwrite a correctly
+          // split multi-part line: that would synthesize both sides of a narrated
+          // author aside into one MP3 and place them at the first timestamp.
+          const segmentCount = value => Array.isArray(value.segments) && value.segments.length
+            ? value.segments.length : 1;
+          const existingCount = segmentCount(existing);
+          const incomingCount = segmentCount(item);
+          const existingAnchorCount = (Array.isArray(existing.segments) ? existing.segments : [existing])
+            .filter(part => String(part.before || "").trim() && String(part.after || "").trim()).length;
+          const incomingAnchorCount = (Array.isArray(item.segments) ? item.segments : [item])
+            .filter(part => String(part.before || "").trim() && String(part.after || "").trim()).length;
+          const preferIncoming = incomingCount > existingCount ||
+            (incomingCount === existingCount && incomingAnchorCount > existingAnchorCount) ||
+            (incomingCount === existingCount && incomingAnchorCount === existingAnchorCount &&
+              Number(item.confidence || 0) > Number(existing.confidence || 0));
+          if (preferIncoming) combined.missing[duplicateIndex] = item;
         }
       }
       for (const item of (part.review || [])) {
