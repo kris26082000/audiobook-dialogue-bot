@@ -508,6 +508,22 @@ function resolveSegmentAnchor(segment, transcriptWords) {
       candidates.push(oneSided[0]);
     }
   }
+  // Very short interjections may have no reliable lexical anchors. Accept a
+  // timestamp-only fallback only for a high-confidence single-token utterance,
+  // outside recognized speech and close to a real SpeechKit word boundary.
+  const shortTextTokens = normalizeAnchorTokens(segment.spokenText || segment.text);
+  if (!candidates.length && shortTextTokens.length === 1 && Number.isFinite(proposed) &&
+      Number(segment.confidence ?? 0) >= 0.9) {
+    const boundaries = words.flatMap(word => [Number(word.startMs), Number(word.endMs)]).filter(Number.isFinite);
+    const nearestBoundary = boundaries.reduce((best, value) =>
+      best === null || Math.abs(value - proposed) < Math.abs(best - proposed) ? value : best, null);
+    const overlapsSpeech = words.some(word =>
+      Number(word.startMs) <= proposed && Number(word.endMs) >= proposed);
+    if (nearestBoundary !== null && Math.abs(nearestBoundary - proposed) <= 2500 && !overlapsSpeech) {
+      candidates.push({ at: proposed, replaceUntilMs: proposed, errors: 0,
+        coverage: 1, distance: Math.abs(nearestBoundary - proposed), adjacent: false });
+    }
+  }
   if (!candidates.length) return { ok: false, reason: "Не удалось сопоставить якоря before/after в допустимом временном интервале." };
   candidates.sort((a, b) => (b.coverage || 0) - (a.coverage || 0) || a.errors - b.errors ||
     (a.adjacent === b.adjacent ? 0 : a.adjacent ? -1 : 1) || a.distance - b.distance);
@@ -651,6 +667,22 @@ async function runAlignment(chatId) {
   }
   // Recalculate insertion points against exact neighboring SpeechKit word timestamps.
   validateAndResolveAlignmentAnchors(combined, transcript);
+  // Do not synthesize lines whose speaker is still generic/unknown.
+  const genericSpeakerLabels = new Set([
+    "", "мужчина", "женщина", "парень", "девушка", "неизвестный",
+    "неизвестная", "неизвестный мужчина", "неизвестная женщина",
+    "unknown", "male", "female"
+  ]);
+  const speakerUnresolved = combined.missing.filter(item =>
+    genericSpeakerLabels.has(normalizeDialogue(item.speaker)));
+  if (speakerUnresolved.length) {
+    combined.review.push(...speakerUnresolved.map(item => ({
+      text: item.spokenText || item.text || (item.segments || []).map(x => x.spokenText).join(" … "),
+      reason: "Говорящий не определён достаточно уверенно; реплика оставлена на проверку, чтобы не назначить чужой голос."
+    })));
+    const unresolvedKeys = new Set(speakerUnresolved.map(itemDialogueKey));
+    combined.missing = combined.missing.filter(item => !unresolvedKeys.has(itemDialogueKey(item)));
+  }
   // A second pass catches exact duplicate dialogue that chunk-level merging can miss:
   // the same line may be assigned to different speakers, or survive as adjacent copies.
   const normalizedSource = value => normalizeDialogue(value || "");
