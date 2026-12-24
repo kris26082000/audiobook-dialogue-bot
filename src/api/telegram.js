@@ -402,7 +402,7 @@ async function runAlignment(chatId) {
 
 
 function parseMediaDuration(stderr) {
-  const match = String(stderr || "").match(/Duration:\\s*(\\d+):(\\d+):(\\d+(?:\\.\\d+)?)/);
+  const match = String(stderr || "").match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
   if (!match) throw new Error("Не удалось определить длительность одного из аудиофайлов.");
   return (Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3])) * 1000;
 }
