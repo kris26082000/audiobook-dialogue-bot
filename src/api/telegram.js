@@ -452,19 +452,14 @@ function resolveSegmentAnchor(segment, transcriptWords) {
         const gapMs = afterStart - beforeEnd;
         if (gapMs > 45000) continue;
         const adjacent = beforeMatch.end + 1 === afterMatch.start;
-        // If recognized narration lies between the anchors, never cut it out.
-        // Use the model's rough timestamp only inside the confirmed bracket.
-        let at;
-        let replaceUntilMs;
-        if (adjacent) {
-          at = beforeEnd;
-          replaceUntilMs = afterStart;
-        } else {
-          if (!Number.isFinite(proposed) || proposed < beforeEnd || proposed > afterStart) continue;
-          at = proposed;
-          replaceUntilMs = proposed;
-        }
+        // The ASR word immediately AFTER the missing phrase is the safest
+        // insertion anchor. This also handles narrator asides between dialogue
+        // fragments: preserve every recognized word and insert before "after".
+        // Never replace an ASR interval; the source narration remains untouched.
+        const at = afterStart;
+        const replaceUntilMs = afterStart;
         const distance = Number.isFinite(proposed) ? Math.abs(at - proposed) : gapMs;
+        if (Number.isFinite(proposed) && distance > 45000) continue;
         candidates.push({ at, replaceUntilMs,
           errors: beforeMatch.errors + afterMatch.errors,
           coverage: beforeMatch.coverage + afterMatch.coverage,
