@@ -8,7 +8,7 @@ module.exports = async (req, res) => {
     yandexStorageEndpoint: "YANDEX_STORAGE_ENDPOINT",
     yandexStorageRegion: "YANDEX_STORAGE_REGION",
     yandexStorageAccessKeyId: "YANDEX_STORAGE_ACCESS_KEY_ID",
-    yandexStorageSecretAccessKey: "YANDEX_STORAGE_SECRET_ACCESS_KEY"
+    yandexStorageSecretAccessKey: "YANDEX_STORAGE_SECRET_ACCESS_KEY",\n    fishApiKey: "FISH_API_KEY"
   };
   const configured = {};
   for (const [label, key] of Object.entries(required)) configured[label] = Boolean(process.env[key]);
