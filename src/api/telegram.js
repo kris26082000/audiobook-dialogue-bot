@@ -188,7 +188,7 @@ async function getSpeechOperation(operationId) {
   return data;
 }
 async function getSpeechResults(operationId) {
-  const response = await fetch("https://stt.api.cloud.yandex.net/stt/v3/getRecognition?operationId=" + encodeURIComponent(operationId), {
+  const response = await fetch("https://stt.api.cloud.yandex.net/stt/v3/getRecognition?operation_id=" + encodeURIComponent(operationId), {
     headers: { "Authorization": "Api-Key " + process.env.YANDEX_API_KEY, "x-folder-id": process.env.YANDEX_FOLDER_ID }
   });
   const raw = await response.text();
