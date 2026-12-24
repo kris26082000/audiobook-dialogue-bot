@@ -7,7 +7,7 @@ const {
 
 function makeTranscript(text, startMs = 93000) {
   let cursor = startMs;
-  return text.split(/\\s+/).filter(Boolean).map(token => {
+  return text.split(/\s+/).filter(Boolean).map(token => {
     const word = { text: token, startMs: cursor, endMs: cursor + 300 };
     cursor += 350;
     return word;
