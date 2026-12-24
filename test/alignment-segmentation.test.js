@@ -1,8 +1,18 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+const { promisify } = require("node:util");
+const { execFile } = require("node:child_process");
+const execFileAsync = promisify(execFile);
 const {
   splitDialogueFromSourceExcerpt,
-  resolveSegmentAnchor
+  resolveSegmentAnchor,
+  orderClipsForAssembly,
+  assembleAudioTrack,
+  mediaDuration,
+  ffmpegPath
 } = require("../src/api/telegram").__test;
 
 function makeTranscript(text, startMs = 93000) {
@@ -73,4 +83,54 @@ test("does not split when the spoken words map contiguously in the excerpt", () 
   const words = makeTranscript("Мальсибер усмехнулся и замолчал.");
   const result = splitDialogueFromSourceExcerpt(item, { words });
   assert.equal(result.status, "none");
+});
+
+test("rejects two clips with effectively the same insertion point", () => {
+  assert.throws(() => orderClipsForAssembly([
+    { index: 4, insertAtMs: 1200 },
+    { index: 5, insertAtMs: 1250 }
+  ]), /практически одинаковую точку вставки/i);
+});
+
+test("keeps properly separated insertion points in chronological order", () => {
+  const ordered = orderClipsForAssembly([
+    { index: 2, insertAtMs: 2500 },
+    { index: 1, insertAtMs: 1000 }
+  ]);
+  assert.deepEqual(ordered.map(clip => clip.index), [1, 2]);
+});
+
+test("assembles clips sequentially, shifts later narration, and preserves all source intervals", {
+  timeout: 90000
+}, async t => {
+  if (!ffmpegPath) {
+    t.skip("ffmpeg-static is not available in this test environment");
+    return;
+  }
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "audiobook-assembly-test-"));
+  try {
+    const makeTone = async (name, duration) => {
+      const file = path.join(dir, name);
+      await execFileAsync(ffmpegPath, [
+        "-hide_banner", "-loglevel", "error", "-y",
+        "-f", "lavfi", "-i", "sine=frequency=440:duration=" + duration,
+        "-c:a", "libmp3lame", "-b:a", "128k", file
+      ], { timeout: 30000, maxBuffer: 2 * 1024 * 1024 });
+      return fs.readFile(file);
+    };
+    const original = await makeTone("original.mp3", 4);
+    const clip = await makeTone("dialogue.mp3", 0.4);
+    const result = await assembleAudioTrack(original, "audio/mpeg", [
+      { index: 1, insertAtMs: 1000, replaceUntilMs: 1000, pauseAfterMs: 1000, bytes: clip },
+      { index: 2, insertAtMs: 2500, replaceUntilMs: 2500, pauseAfterMs: 1000, bytes: clip }
+    ]);
+    assert.equal(result.durationMs, 6800);
+    const outputPath = path.join(dir, "assembled.mp3");
+    await fs.writeFile(outputPath, result.bytes);
+    const actualDuration = await mediaDuration(outputPath);
+    assert.ok(Math.abs(actualDuration - 6800) < 150,
+      "expected approximately 6.8 seconds, got " + actualDuration + "ms");
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });
