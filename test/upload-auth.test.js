@@ -29,3 +29,14 @@ test("malformed upload tokens are rejected without throwing", () => {
   assert.equal(verifyUploadToken("", "test-secret"), null);
   assert.equal(verifyUploadToken("a.".padEnd(66, "0"), "test-secret"), null);
 });
+
+test("moderation-blocked alignment fragments are not retried", () => {
+  const { shouldRetryAlignment, makeModerationReview } = require("../src/api/telegram").__test;
+  assert.equal(shouldRetryAlignment("content_filter"), false);
+  assert.equal(shouldRetryAlignment("stop"), true);
+  const review = makeModerationReview("  — реплика из чувствительного фрагмента  ");
+  assert.equal(review.missing.length, 0);
+  assert.equal(review.review.length, 1);
+  assert.match(review.review[0].reason, /фильтром безопасности/);
+  assert.equal(review.review[0].text, "— реплика из чувствительного фрагмента");
+});
