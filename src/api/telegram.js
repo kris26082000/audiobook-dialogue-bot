@@ -1184,7 +1184,7 @@ module.exports = async (req, res) => {
             if (start >= 0 && last > start) validationJson = parseCandidate(cleanValidationText.slice(start, last + 1));
           }
           if (!validationJson) {
-            const arrayMatch = cleanValidationText.match(/\\[\\s*\\d+(?:\\s*,\\s*\\d+)*\\s*\\]/);
+            const arrayMatch = cleanValidationText.match(/\[\s*\d+(?:\s*,\s*\d+)*\s*\]/);
             if (arrayMatch) validationJson = parseCandidate(arrayMatch[0]);
           }
         }
