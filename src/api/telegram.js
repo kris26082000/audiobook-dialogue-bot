@@ -1034,7 +1034,7 @@ async function runAlignment(chatId) {
   return combined;
 }
 
-async function runAlignmentSingle(chatId, chapter, transcript, job) {
+async function runAlignmentSingle(chatId, chapter, transcript, job, retryDepth = 0) {
   if (!chapter || !transcript || !job) throw new Error("Не переданы данные для прохода сопоставления.");
   if ((transcript.timedText || transcript.text || "").length > 50000) {
     throw new Error("Расшифровка слишком длинная для одного прохода. Исходные данные сохранены.");
@@ -1137,7 +1137,39 @@ async function runAlignmentSingle(chatId, chapter, transcript, job) {
       alignment = parseAlignmentJson(answer);
     }
   }
-  if (!alignment) throw new Error("YandexGPT не смог вернуть полный JSON. Повтори «Поиск реплик»; исходные аудио и текст сохранены.");
+  const repairWasUnrecoverable = alignment && Array.isArray(alignment.review) &&
+    alignment.review.some(item => /поврежд|обрезан|неполный json/i.test(String(item.reason || item.text || "")));
+  if (repairWasUnrecoverable) alignment = null;
+  if (!alignment) {
+    // A long model response can be truncated even when the request itself succeeds.
+    // Split only the failing chapter fragment and retry each half independently.
+    const normalized = String(chapter || "").trim();
+    const maxRetryDepth = 4;
+    if (retryDepth < maxRetryDepth && normalized.length > 500) {
+      const midpoint = Math.floor(normalized.length / 2);
+      let splitAt = normalized.lastIndexOf("\n", midpoint);
+      if (splitAt < normalized.length * 0.3 || splitAt > normalized.length * 0.7) {
+        splitAt = normalized.lastIndexOf(" ", midpoint);
+      }
+      if (splitAt < normalized.length * 0.3 || splitAt > normalized.length * 0.7) splitAt = midpoint;
+      const overlap = Math.min(180, Math.floor(normalized.length * 0.12));
+      const left = normalized.slice(0, Math.min(normalized.length, splitAt + overlap)).trim();
+      const right = normalized.slice(Math.max(0, splitAt - overlap)).trim();
+      if (left && right && left.length < normalized.length && right.length < normalized.length) {
+        console.warn("YandexGPT alignment JSON incomplete; retrying smaller chapter fragments", {
+          chatId, retryDepth, originalChars: normalized.length,
+          leftChars: left.length, rightChars: right.length
+        });
+        const leftResult = await runAlignmentSingle(chatId, left, transcript, job, retryDepth + 1);
+        const rightResult = await runAlignmentSingle(chatId, right, transcript, job, retryDepth + 1);
+        return {
+          missing: [...(leftResult.missing || []), ...(rightResult.missing || [])],
+          review: [...(leftResult.review || []), ...(rightResult.review || [])]
+        };
+      }
+    }
+    throw new Error("YandexGPT не смог вернуть полный JSON даже после автоматического дробления фрагмента. Исходные аудио и текст сохранены.");
+  }
   return alignment;
 }
 
