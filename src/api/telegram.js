@@ -398,25 +398,69 @@ async function runAlignment(chatId) {
   }
   if (!chunks.length) throw new Error("Текст главы пуст.");
   const combined = { missing: [], review: [] };
-  const seen = new Set();
+  const normalizeDialogue = value => String(value || "").normalize("NFKC")
+    .toLocaleLowerCase("ru-RU").replace(/ё/g, "е")
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const itemDialogueKey = item => {
+    const segments = Array.isArray(item.segments) ? item.segments : [];
+    const text = segments.length
+      ? segments.map(segment => normalizeDialogue(segment.spokenText)).filter(Boolean).join(" ")
+      : normalizeDialogue(item.spokenText || item.text);
+    return text;
+  };
+  const itemTimeMs = item => {
+    const times = (Array.isArray(item.segments) ? item.segments : [])
+      .map(segment => Number(segment.insertAtMs))
+      .filter(Number.isFinite);
+    if (times.length) return Math.min(...times);
+    const parentTime = Number(item.insertAtMs);
+    return Number.isFinite(parentTime) ? parentTime : null;
+  };
   for (let batchStart = 0; batchStart < chunks.length; batchStart += 3) {
     const batch = chunks.slice(batchStart, batchStart + 3);
     const results = await Promise.all(batch.map(chunk => runAlignmentSingle(chatId, chunk, transcript, job)));
     for (const part of results) {
       for (const item of (part.missing || [])) {
-        const normalized = String(item.spokenText || item.text || "").normalize("NFKC").toLocaleLowerCase("ru-RU").replace(/ё/g,"е").replace(/[^\p{L}\p{N}]+/gu," ").trim();
-        const time = Number(item.insertAtMs || (item.segments && item.segments[0] && item.segments[0].insertAtMs) || 0);
-        const key = normalized + "|" + Math.round(time / 3000);
-        if (!normalized || seen.has(key)) continue;
-        seen.add(key);
-        combined.missing.push(item);
+        const dialogueKey = itemDialogueKey(item);
+        if (!dialogueKey) continue;
+        const speakerKey = normalizeDialogue(item.speaker);
+        const time = itemTimeMs(item);
+        const duplicateIndex = combined.missing.findIndex(existing => {
+          if (itemDialogueKey(existing) !== dialogueKey ||
+              normalizeDialogue(existing.speaker) !== speakerKey) return false;
+          const existingTime = itemTimeMs(existing);
+          // Chunk overlap can yield the same line with slightly different estimated timestamps.
+          // Keep genuinely repeated dialogue when it occurs farther apart in the recording.
+          return time === null || existingTime === null || Math.abs(time - existingTime) <= 12000;
+        });
+        if (duplicateIndex < 0) {
+          combined.missing.push(item);
+        } else {
+          const existing = combined.missing[duplicateIndex];
+          if (Number(item.confidence || 0) > Number(existing.confidence || 0)) {
+            combined.missing[duplicateIndex] = item;
+          }
+        }
       }
       for (const item of (part.review || [])) {
-        const key = String(item.text || "").normalize("NFKC").toLocaleLowerCase("ru-RU").replace(/ё/g,"е").replace(/[^\p{L}\p{N}]+/gu," ").trim();
-        if (!combined.review.some(existing => String(existing.text || "").normalize("NFKC").toLocaleLowerCase("ru-RU").replace(/ё/g,"е").replace(/[^\p{L}\p{N}]+/gu," ").trim() === key)) combined.review.push(item);
+        const key = normalizeDialogue(item.text);
+        if (!combined.review.some(existing => normalizeDialogue(existing.text) === key)) combined.review.push(item);
       }
     }
   }
+  // Sort by the first inserted segment, not by the order returned from parallel chunk passes.
+  for (const item of combined.missing) {
+    if (Array.isArray(item.segments)) {
+      item.segments.sort((a, b) => Number(a.insertAtMs || 0) - Number(b.insertAtMs || 0));
+      if (item.segments.length) item.insertAtMs = itemTimeMs(item);
+    }
+  }
+  combined.missing.sort((a, b) => {
+    const at = itemTimeMs(a);
+    const bt = itemTimeMs(b);
+    return (at === null ? Number.MAX_SAFE_INTEGER : at) -
+      (bt === null ? Number.MAX_SAFE_INTEGER : bt);
+  });
   combined.createdAt = new Date().toISOString();
   combined.jobId = job.id;
   combined.chunkCount = chunks.length;
