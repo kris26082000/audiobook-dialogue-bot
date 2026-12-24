@@ -120,16 +120,21 @@ test("assembles clips sequentially, shifts later narration, and preserves all so
     };
     const original = await makeTone("original.mp3", 4);
     const clip = await makeTone("dialogue.mp3", 0.4);
+    const originalPath = path.join(dir, "original.mp3");
+    const clipPath = path.join(dir, "dialogue.mp3");
+    const originalDuration = await mediaDuration(originalPath);
+    const clipDuration = await mediaDuration(clipPath);
+    const expectedDuration = originalDuration + clipDuration * 2 + 2000;
     const result = await assembleAudioTrack(original, "audio/mpeg", [
       { index: 1, insertAtMs: 1000, replaceUntilMs: 1000, pauseAfterMs: 1000, bytes: clip },
       { index: 2, insertAtMs: 2500, replaceUntilMs: 2500, pauseAfterMs: 1000, bytes: clip }
     ]);
-    assert.equal(result.durationMs, 6800);
+    assert.equal(result.durationMs, expectedDuration);
     const outputPath = path.join(dir, "assembled.mp3");
     await fs.writeFile(outputPath, result.bytes);
     const actualDuration = await mediaDuration(outputPath);
-    assert.ok(Math.abs(actualDuration - 6800) < 150,
-      "expected approximately 6.8 seconds, got " + actualDuration + "ms");
+    assert.ok(Math.abs(actualDuration - expectedDuration) < 150,
+      "expected approximately " + expectedDuration + "ms, got " + actualDuration + "ms");
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
