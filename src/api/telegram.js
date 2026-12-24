@@ -22,8 +22,37 @@ async function telegramCall(method, body) {
   return data.result;
 }
 
+const BOT_KEYBOARD = {
+  keyboard: [
+    [{ text: "/status" }, { text: "/transcript" }],
+    [{ text: "/align" }, { text: "/generate" }],
+    [{ text: "/listen" }, { text: "/assemble" }],
+    [{ text: "/characters" }, { text: "/help" }]
+  ],
+  resize_keyboard: true,
+  is_persistent: true,
+  input_field_placeholder: "Выбери следующий шаг…"
+};
+const BOT_COMMANDS = [
+  { command: "status", description: "Проверить распознавание аудио" },
+  { command: "transcript", description: "Показать текст и таймкоды" },
+  { command: "align", description: "Найти пропущенные реплики" },
+  { command: "generate", description: "Сгенерировать реплики" },
+  { command: "listen", description: "Прослушать готовые фрагменты" },
+  { command: "assemble", description: "Проверить и собрать главу" },
+  { command: "characters", description: "Посмотреть назначенные голоса" },
+  { command: "help", description: "Показать справку" }
+];
 async function send(chatId, text) {
-  return telegramCall("sendMessage", { chat_id: chatId, text: String(text).slice(0, 4000) });
+  return telegramCall("sendMessage", {
+    chat_id: chatId,
+    text: String(text).slice(0, 4000),
+    reply_markup: BOT_KEYBOARD
+  });
+}
+async function configureBotCommands() {
+  try { await telegramCall("setMyCommands", { commands: BOT_COMMANDS }); }
+  catch (error) { console.error("Could not configure Telegram command menu", error.message); }
 }
 
 async function sendAudio(chatId, audioKey, title, performer) {
@@ -560,10 +589,11 @@ module.exports = async (req, res) => {
   try {
     const text = (message.text || message.caption || "").trim();
     if (text === "/start" || text.startsWith("/start ")) {
+      await configureBotCommands();
       await send(chatId,
         "Привет! Я помощник для монтажа аудиокниг.\n\n" +
         "Отправь аудиофайл до 20 МБ — я сохраню его и запущу распознавание через Yandex SpeechKit.\n" +
-        "Затем отправь полный текст главы файлом .txt или сообщением. Команды: /status, /transcript, /align, /voices, /setvoice, /characters, /help.\n\n" +
+        "Затем отправь полный текст главы файлом .txt или сообщением. Основные шаги доступны кнопками внизу: проверка, расшифровка, поиск реплик, генерация, прослушивание и сборка.\n\n" +
         "/test — проверить YandexGPT\n/storage_test — проверить хранилище");
       return res.status(200).send("ok");
     }
