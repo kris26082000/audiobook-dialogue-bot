@@ -392,7 +392,7 @@ function resolveSegmentAnchor(segment, transcriptWords) {
     if (previous && previous.token === token && Number.isFinite(startMs) &&
         Number.isFinite(previous.startMs) && Math.abs(startMs - previous.startMs) <= 120) {
       const endMs = Number(word.endMs);
-      if (Number.isFinite(endMs)) previous.endMs = Math.max(previous.endMs, endMs);
+      if (Number.isFinite(endMs)) previous.endMs = Math.max(Number(previous.endMs) || Number(previous.startMs) || 0, endMs);
       continue;
     }
     words.push({ ...word, token, sourceIndex: words.length });
