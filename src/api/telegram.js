@@ -199,6 +199,7 @@ async function synthesizeFish(text, referenceId, deliveryDirection) {
     body: JSON.stringify({
       text: (deliveryDirection ? "[" + String(deliveryDirection).replaceAll("[", " ").replaceAll("]", " ").replaceAll("<", " ").replaceAll(">", " ").trim().slice(0, 420) + "] " : "") + text,
       reference_id: referenceId,
+      language: "ru",
       format: "mp3",
       mp3_bitrate: 128
     })
