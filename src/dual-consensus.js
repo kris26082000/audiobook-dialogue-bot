@@ -4,7 +4,7 @@ function normalizeDialogue(value) {
   return String(value || "").normalize("NFKC")
     .toLocaleLowerCase("ru-RU")
     .replace(/ё/g, "е")
-    .replace(/[^\\p{L}\\p{N}]+/gu, " ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 }
 
@@ -13,7 +13,7 @@ function spokenKey(item) {
   const parts = segments.length
     ? segments.map(part => normalizeDialogue(part && part.spokenText)).filter(Boolean)
     : [normalizeDialogue(item && (item.spokenText || item.text))].filter(Boolean);
-  return parts.join(" ").replace(/\\s+/gu, " ").trim();
+  return parts.join(" ").replace(/\s+/gu, " ").trim();
 }
 
 function mergeDualAlignmentResults(deterministic, model) {
