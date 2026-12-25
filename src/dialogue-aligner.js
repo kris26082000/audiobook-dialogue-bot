@@ -308,7 +308,9 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
     const matchedCount = indices.reduce((sum, index) => sum + (matched[index] >= 0 ? 1 : 0), 0);
     const ratio = matchedCount / indices.length;
 
-    if (ratio >= 0.72) continue;
+    // Treat only near-complete ASR coverage as already spoken. Partial
+    // recognition is reviewed rather than silently dropping the missing tail.
+    if (ratio >= 0.95) continue;
 
     if (!reliableTranscript) {
       review.push({
