@@ -1034,19 +1034,7 @@ async function runAlignment(chatId) {
   // to every chunk exceeded the 50k request guard and turned every chunk into review.
   const chunkSize = 2600;
   const overlap = 260;
-  const chunks = [];
-  let cursor = 0;
-  while (cursor < chapter.length) {
-    let end = Math.min(chapter.length, cursor + chunkSize);
-    if (end < chapter.length) {
-      const boundary = chapter.lastIndexOf("\n", end);
-      if (boundary > cursor + Math.floor(chunkSize * 0.55)) end = boundary;
-    }
-    const chunkText = chapter.slice(cursor, end).trim();
-    if (chunkText) chunks.push({ text: chunkText, start: cursor, end });
-    if (end >= chapter.length) break;
-    cursor = Math.max(cursor + 1, end - overlap);
-  }
+  const chunks = buildChapterChunks(chapter, { chunkSize, overlap });
   if (!chunks.length) throw new Error("Текст главы пуст.");
   const transcriptWords = Array.isArray(transcript.words) ? transcript.words : [];
   const transcriptAnchorIndex = buildTranscriptAnchorIndex(transcriptWords);
@@ -1084,6 +1072,22 @@ async function runAlignment(chatId) {
     const parentTime = Number(item.insertAtMs);
     return Number.isFinite(parentTime) ? parentTime : null;
   };
+
+  // Parse the full chapter once. Chunk-local parsing can lose an opening dash
+  // when a slice starts mid-paragraph, incorrectly rejecting genuine speech.
+  const parsedFullChapter = extractChapterDialogue(chapter);
+  const fullChapterDialogueSpans = parsedFullChapter.segments.map(segment => {
+    const tokenSpans = (segment.tokenIndices || [])
+      .map(index => parsedFullChapter.tokens[index])
+      .filter(token => token && Number.isFinite(token.sourceStart) && Number.isFinite(token.sourceEnd));
+    if (!tokenSpans.length) return null;
+    return {
+      text: normalizeDialogue(segment.spokenText),
+      start: Math.min(...tokenSpans.map(token => token.sourceStart)),
+      end: Math.max(...tokenSpans.map(token => token.sourceEnd))
+    };
+  }).filter(span => span && span.text);
+
   for (let batchStart = 0; batchStart < chunks.length; batchStart += 3) {
     const batch = chunks.slice(batchStart, batchStart + 3);
     const results = await Promise.all(batch.map(async chunk => {
@@ -1111,12 +1115,13 @@ async function runAlignment(chatId) {
     }));
     for (let resultIndex = 0; resultIndex < results.length; resultIndex++) {
       const part = results[resultIndex];
-      const sourceChunk = batch[resultIndex].text;
+      const sourceChunk = batch[resultIndex];
       // The model may mistake narration for dialogue even when its JSON is valid.
-      // Independently require every proposed spoken segment to occur inside a
-      // dialogue span parsed from the original chapter text, never just sourceExcerpt.
-      const parsedSource = extractChapterDialogue(sourceChunk);
-      const parsedDialogue = parsedSource.segments.map(segment => normalizeDialogue(segment.spokenText)).filter(Boolean);
+      // Match against full-chapter parsed dialogue spans that belong to this exact
+      // source slice. This preserves the direct-speech gate without chunk-edge loss.
+      const parsedDialogue = fullChapterDialogueSpans
+        .filter(span => span.start >= sourceChunk.start && span.end <= sourceChunk.end)
+        .map(span => span.text);
       for (const item of (part.missing || [])) {
         const proposedSegments = Array.isArray(item.segments) && item.segments.length ? item.segments : [item];
         const unverified = proposedSegments.filter(segment => {
@@ -2295,5 +2300,5 @@ module.exports = async (req, res) => {
 
 module.exports.processUploadedAudio = processUploadedAudio;
 module.exports.getAlignmentSnapshot = getAlignmentSnapshot;
-module.exports.__test = { normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, rejectRepeatedDialogueCandidates, deduplicateReviewItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, shouldRetryAlignment, makeModerationReview, splitTimedTextLines, formatTimedWords, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath, alignChapterToTranscript, calculateInsertionPauses, validateAssemblyClips };
+module.exports.__test = { buildChapterChunks, normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, rejectRepeatedDialogueCandidates, deduplicateReviewItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, shouldRetryAlignment, makeModerationReview, splitTimedTextLines, formatTimedWords, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath, alignChapterToTranscript, calculateInsertionPauses, validateAssemblyClips };
 module.exports.config = { maxDuration: 300 };
