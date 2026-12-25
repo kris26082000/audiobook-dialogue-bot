@@ -97,6 +97,12 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero) {
   }
 
   const contextSpeaker = lastCharacterName(context);
+  const addressed = context.match(/(?:повернулся|обратился|кивнул|посмотрел|обратил взгляд)[^.!?]{0,100}\\s+к\\s+([а-яё-]+)/iu);
+  if (addressed && new RegExp(WB + "(?:пожал|ответил|сказал|мужчина)" + WE, "iu").test(asideText)) {
+    const target = characterNames(addressed[1]);
+    if (target.length === 1) return { speaker: target[0], confidence: 0.9, source: "reply-to-addressed-character" };
+  }
+
   if ((new RegExp(WB + "(?:сказал|ответил|прошептал|крикнул|рявкнул|позвал|усмехнулся|хмыкнул)" + WE + "\\s+он" + WE, "iu").test(asideText) ||
        new RegExp(WB + "он" + WE + "\\s+(?:коснулся|провел|провёл|дотронулся|обнял|поднял|качнул)" + WE, "iu").test(asideText)) && contextSpeaker) {
     return { speaker: contextSpeaker, confidence: 0.88, source: "male-pronoun-context" };
@@ -112,8 +118,8 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero) {
     if (lastNonHero) return { speaker: lastNonHero, confidence: 0.8, source: "scene-continuity" };
   }
 
-  if (new RegExp(WB + "(?:услышала|услышал|послышался)" + WE, "iu").test(asideText) && (contextSpeaker || lastNonHero)) {
-    return { speaker: contextSpeaker || lastNonHero, confidence: 0.86, source: "heard-voice" };
+  if (new RegExp(WB + "(?:услышала|услышал|послышался)" + WE, "iu").test(asideText) && (lastNonHero || contextSpeaker)) {
+    return { speaker: lastNonHero || contextSpeaker, confidence: 0.86, source: "heard-voice" };
   }
 
   if (contextSpeaker && asideText) {
@@ -200,7 +206,14 @@ function extractChapterDialogue(chapterText) {
     const body = line.replace(/^\s*[—–]\s*/u, "");
     const parts = body.split(/\s*[—–]\s*/u);
     const asides = parts.filter((_, index) => index % 2 === 1);
-    const context = previousNarration.join(" ");
+    const followingNarration = [];
+    for (let nextIndex = lineIndex + 1; nextIndex < lines.length; nextIndex++) {
+      const nextLine = lines[nextIndex];
+      if (/^\\s*[—–]/u.test(nextLine)) break;
+      if (nextLine.trim()) followingNarration.push(nextLine);
+      if (followingNarration.length >= 3) break;
+    }
+    const context = previousNarration.concat(followingNarration).join(" ");
     const resolved = inferSpeaker(asides, context, lastSpeaker, lastNonHero);
     const deliveryDirection = inferDeliveryDirection(asides);
 
