@@ -8,6 +8,7 @@ const { createUploadToken } = require("../upload-auth");
 const { alignChapterToTranscript } = require("../dialogue-aligner");
 const { parseSelectionSpec, applySelection, setAllSelection, resetSelection } = require("../dialogue-selection");
 const { parseSpeakerCorrections, applySpeakerCorrections } = require("../speaker-corrections");
+const { calculateInsertionPauses, validateAssemblyClips } = require("../assembly-quality");
 const execFileAsync = promisify(execFile);
 let ffmpegPath = null;
 try {
@@ -837,7 +838,7 @@ function resolveSegmentAnchor(segment, transcriptWords) {
         const replaceUntilMs = afterStart;
         const distance = Number.isFinite(proposed) ? Math.abs(at - proposed) : gapMs;
         if (Number.isFinite(proposed) && distance > 45000) continue;
-        candidates.push({ at, replaceUntilMs,
+        candidates.push({ at, replaceUntilMs, naturalPauseBeforeMs: gapMs,
           errors: beforeMatch.errors + afterMatch.errors,
           coverage: beforeMatch.coverage + afterMatch.coverage,
           distance, adjacent });
@@ -911,7 +912,9 @@ function resolveSegmentAnchor(segment, transcriptWords) {
     return { ok: false, reason: "Якоря подходят к нескольким позициям; точка вставки неоднозначна." };
   }
   return { ok: true, insertAtMs: Math.round(candidates[0].at),
-    replaceUntilMs: Math.round(candidates[0].replaceUntilMs ?? candidates[0].at) };
+    replaceUntilMs: Math.round(candidates[0].replaceUntilMs ?? candidates[0].at),
+    naturalPauseBeforeMs: Number.isFinite(candidates[0].naturalPauseBeforeMs)
+      ? Math.max(0, Math.round(candidates[0].naturalPauseBeforeMs)) : null };
 }
 function validateAndResolveAlignmentAnchors(alignment, transcript) {
   const words = transcript && Array.isArray(transcript.words) ? transcript.words : [];
@@ -928,7 +931,8 @@ function validateAndResolveAlignmentAnchors(alignment, transcript) {
         failure = "Часть " + (index + 1) + " («" + String(segment.spokenText || "").slice(0, 100) + "»): " + result.reason;
         break;
       }
-      resolved.push({ ...segment, insertAtMs: result.insertAtMs, replaceUntilMs: result.replaceUntilMs });
+      resolved.push({ ...segment, insertAtMs: result.insertAtMs, replaceUntilMs: result.replaceUntilMs,
+        naturalPauseBeforeMs: result.naturalPauseBeforeMs });
     }
     if (failure) {
       rejected.push({ text: item.spokenText || item.text || segments.map(x => x.spokenText).join(" … "), reason: failure });
@@ -1260,7 +1264,7 @@ async function assembleAudioTrack(originalBytes, mimeType, clips) {
     const outputPath = path.join(dir, "assembled.mp3");
     await fs.writeFile(originalPath, originalBytes);
     const originalDurationMs = await mediaDuration(originalPath);
-    const ordered = orderClipsForAssembly(clips);
+    const ordered = validateAssemblyClips(orderClipsForAssembly(clips), originalDurationMs);
     const args = ["-hide_banner", "-y", "-i", originalPath];
     for (let i = 0; i < ordered.length; i++) {
       const clipPath = path.join(dir, "clip-" + i + ".mp3");
@@ -1299,12 +1303,19 @@ async function assembleAudioTrack(originalBytes, mimeType, clips) {
       } else {
         filters.push(sourceLabels[i] + "anullsink");
       }
+      const pauseBeforeMs = Math.max(0, Number(clip.pauseBeforeMs) || 0);
+      if (pauseBeforeMs > 0) {
+        const pauseLabel = "prepause" + i;
+        filters.push("anullsrc=r=44100:cl=stereo,atrim=duration=" + (pauseBeforeMs / 1000).toFixed(3) +
+          ",asetpts=PTS-STARTPTS[" + pauseLabel + "]");
+        parts.push("[" + pauseLabel + "]");
+      }
       const clipLabel = "clip" + i;
       const pad = Number(clip.pauseAfterMs) > 0 ? ",apad=pad_dur=" + (Number(clip.pauseAfterMs) / 1000).toFixed(3) : "";
       filters.push("[" + (i + 1) + ":a]asetpts=PTS-STARTPTS,aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo" + pad + "[" + clipLabel + "]");
       parts.push("[" + clipLabel + "]");
       replacedMs += replaceUntilMs - atMs;
-      pauseMs += Math.max(0, Number(clip.pauseAfterMs) || 0);
+      pauseMs += pauseBeforeMs + Math.max(0, Number(clip.pauseAfterMs) || 0);
       cursorMs = replaceUntilMs;
     }
     if (originalDurationMs - cursorMs > 5) {
@@ -1324,11 +1335,14 @@ async function assembleAudioTrack(originalBytes, mimeType, clips) {
     }
     const output = await fs.readFile(outputPath);
     if (!output.length) throw new Error("FFmpeg создал пустой итоговый файл.");
-    return {
-      bytes: output,
-      durationMs: originalDurationMs - replacedMs +
-        ordered.reduce((sum, clip) => sum + clip.durationMs, 0) + pauseMs
-    };
+    const expectedDurationMs = originalDurationMs - replacedMs +
+      ordered.reduce((sum, clip) => sum + clip.durationMs, 0) + pauseMs;
+    const actualDurationMs = await mediaDuration(outputPath);
+    if (Math.abs(actualDurationMs - expectedDurationMs) > 2500) {
+      throw new Error("Контроль сборки не пройден: длительность итогового файла отличается от расчётной на " +
+        Math.round(Math.abs(actualDurationMs - expectedDurationMs)) + " мс. Файл не отправлен.");
+    }
+    return { bytes: output, durationMs: expectedDurationMs, actualDurationMs, expectedDurationMs };
   } finally {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
@@ -1368,8 +1382,7 @@ async function runAssembly(chatId) {
             index: clipNumber,
             insertAtMs: timestamp,
             replaceUntilMs: Number(segment.replaceUntilMs ?? timestamp),
-            // Add one second only after the final segment of a complete dialogue item.
-            pauseAfterMs: j === segments.length - 1 ? 1000 : 0,
+            ...calculateInsertionPauses(segment.naturalPauseBeforeMs, 1000, j === segments.length - 1),
             insertionGroupId: segment.insertionGroupId || item.insertionGroupId || null,
             chapterOrder: Number(segment.chapterOrder ?? item.chapterOrder ?? clipNumber),
             bytes
@@ -1389,7 +1402,7 @@ async function runAssembly(chatId) {
     return;
   }
   await send(chatId, "Проверка пройдена: " + clips.length +
-    " аудиофрагментов имеют аудио и таймкоды. Начинаю сборку…");
+    " аудиофрагментов имеют аудио и таймкоды. Добавлю паузы около 1 секунды до и после реплик, учитывая естественные паузы в начитке. Проверяю итоговую длительность после сборки…");
   const original = await storageRequest("GET", job.audioKey);
   if (!original) throw new Error("Исходная аудиодорожка не найдена в хранилище.");
   const assembled = await assembleAudioTrack(original, job.mimeType, clips);
@@ -1951,5 +1964,5 @@ module.exports = async (req, res) => {
 };
 
 module.exports.processUploadedAudio = processUploadedAudio;
-module.exports.__test = { normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, shouldRetryAlignment, makeModerationReview, splitTimedTextLines, formatTimedWords, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath, alignChapterToTranscript };
+module.exports.__test = { normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, shouldRetryAlignment, makeModerationReview, splitTimedTextLines, formatTimedWords, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath, alignChapterToTranscript, calculateInsertionPauses, validateAssemblyClips };
 module.exports.config = { maxDuration: 300 };
