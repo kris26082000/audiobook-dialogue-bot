@@ -51,6 +51,35 @@ test("accepts an opening em dash on a separate line in exported text", () => {
   assert.equal(parsed.segments[0].speaker, "Гермиона");
 });
 
+test("uses the character addressed in the preceding narration for an unattributed reply", () => {
+  const parsed = extractChapterDialogue([
+    "Ургхарт спросил о Флинте.",
+    "— Жаль только, что Флинта нет с нами, — сказал Ургхарт.",
+    "Он повернулся к Мальсиберу.",
+    "— Никто не знает, — пожал плечами мужчина."
+  ].join("\n"));
+  assert.equal(parsed.segments[1].speaker, "Мальсибер");
+  assert.equal(parsed.segments[1].speakerSource, "reply-to-addressed-character");
+});
+
+test("attributes a voice heard by Hermione to the nearby male character", () => {
+  const parsed = extractChapterDialogue([
+    "Драко наклонился к ней.",
+    "— М? — услышала она у своей мочки."
+  ].join("\n"));
+  assert.equal(parsed.segments[0].speaker, "Драко");
+  assert.equal(parsed.segments[0].speakerSource, "heard-voice");
+});
+
+test("uses following narration to resolve a generic male attribution", () => {
+  const parsed = extractChapterDialogue([
+    "— Вряд ли Тёмный Лорд поощряет особое отношение, — сказал Ургхарт.",
+    "Гермиона знала, что Ургхарта душила месть, но Мальсиберу хватило бы её.",
+    "— Тёмный Лорд точно не поощряет пустые речи, — отмахнулся мужчина."
+  ].join("\n"));
+  assert.equal(parsed.segments[1].speaker, "Мальсибер");
+});
+
 test("global sequence alignment locates every omitted utterance in chapter order", () => {
   const chapter = [
     "Она вошла в комнату.",
