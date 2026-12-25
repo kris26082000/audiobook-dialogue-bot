@@ -49,12 +49,18 @@ function lastCharacterName(value) {
 }
 
 function explicitSpeakerFromAttribution(value) {
-  const text = normalizeToken(value);
+  const rawText = String(value || "");
+  const text = normalizeToken(rawText);
   const cue = new RegExp(WB + SPEECH_VERB + WE + "\\s+([^,.;!?—]{1,60})", "iu");
   const cueMatch = text.match(cue);
   if (cueMatch) {
     const subject = characterNames(cueMatch[1]);
     if (subject.length === 1) return subject[0];
+  }
+  // Keep explicitly named secondary characters as separate speakers.
+  const namedSpeaker = rawText.match(new RegExp(WB + SPEECH_VERB + WE + "\\s+([А-ЯЁ][а-яё-]{1,30})", "u"));
+  if (namedSpeaker && !/^(?:он|она|они|мужчина|парень|девушка)$/iu.test(namedSpeaker[1])) {
+    return namedSpeaker[1];
   }
 
   for (const entry of SPEAKER_ALIASES) {
@@ -211,13 +217,14 @@ function extractChapterDialogue(chapterText) {
   };
   const isNarrativeClause = value => {
     const text = normalizeToken(value).trim();
-    const hasNarrativeSubject = /^(?:он|она|они|его|ее|её|гермион|драко|малфой|мальсибер|ургхарт|девушка|мужчина|парень|та|тот|все еще|всё еще|внезапно|черт|трель|губы|взгляд|это|потому что)/iu.test(text);
-    const hasNarrativeAction = /(?:был[аи]?|знал[аи]?|видел[аи]?|получил[аи]?|могл[аи]?|коснул[асься]?|провел[аи]?|вернул[ась]?|заметил[аи]?|смотрел[аи]?|сжал[аи]?|сделал[аи]?|начал[аи]?|рассмеял[асься]?|подстегнул[аи]?|говорил[аи]?|перевел[аи]?|поднял[аи]?|отступил[аи]?|дёрнул[аи]?|дернул[аи]?|вернулась|вернулось)/iu.test(text);
-    return hasNarrativeSubject && hasNarrativeAction;
+    const hasNarrativeSubject = /^(?:(?:и|но|а)\s+)?(?:он|она|они|его|ее|её|гермион|драко|малфой|мальсибер|ургхарт|пожирател|девушка|мужчина|парень|та|тот|все еще|всё еще|внезапно|черт|трель|губы|взгляд|это|потому что|указательн(?:ый|ого) жест|поворот головы|две стороны|пока что)/iu.test(text);
+    const hasNarrativeAction = /(?:был[аио]?|знал[аи]?|видел[аи]?|получил[аи]?|могл[аи]?|мог\b|следовал[оа]?|должн[аоы]?\s+быть|контролировал[аи]?|чувствовал[аи]?|растворял[аи]?|вертелся|становилось|коснул[асься]?|провел[аи]?|вернул[ась]?|заметил[аи]?|смотрел[аи]?|сжал[аи]?|сделал[аи]?|начал[аи]?|рассмеял[асься]?|подстегнул[аи]?|говорил[аи]?|перевел[аи]?|поднял[аи]?|отступил[аи]?|дёрнул[аи]?|дернул[аи]?|вернулась|вернулось|дал[аи]?\s+ей\s+увидеть)/iu.test(text);
+    const narrativeNominal = /^(?:указательн(?:ый|ого) жест|поворот головы|две стороны)\b/iu.test(text);
+    return (hasNarrativeSubject && hasNarrativeAction) || narrativeNominal;
   };
   const splitTrailingNarration = value => {
     const text = String(value || "").trim();
-    const boundary = /([.!?…])\s+(?=(?:он|она|они|его|ее|её|гермиона|драко|малфой|мальсибер|ургхарт|черт|чёрт|трель|внезапно|губы|взгляд|это|потому)(?![\p{L}\p{N}]))/giu;
+    const boundary = /([.!?…])\s+(?=(?:он|она|они|его|ее|её|гермиона|драко|малфой|мальсибер|ургхарт|пожиратели|черт|чёрт|трель|внезапно|губы|взгляд|это|потому|и|но|а|пока|две|указательный|поворот)(?![\p{L}\p{N}]))/giu;
     let match;
     while ((match = boundary.exec(text)) !== null) {
       const speech = text.slice(0, match.index + match[1].length).trim();
@@ -259,8 +266,10 @@ function extractChapterDialogue(chapterText) {
         previousNarration.length > 0 &&
         /^[А-ЯЁ][а-яё-]+[.!?…]$/u.test(rawPart) &&
         /(?:голос|шепот|шёпот|услышал|услышала|послышал|знаком)/iu.test(previousNarration.slice(-2).join(" "));
+      const shortNarrativeContinuation = startsWithDash && partIndex === 0 &&
+        /^[а-яё]/u.test(rawPart) && rawPart.split(/\\s+/u).length <= 4 && /[.!…]$/u.test(rawPart);
       let isDialogue = startsWithDash ? partIndex % 2 === 0 : (partIndex % 2 === 1 || (partIndex === 0 && !narration));
-      if (attribution || narration || wrappedNarrationContinuation) isDialogue = false;
+      if (attribution || narration || wrappedNarrationContinuation || shortNarrativeContinuation) isDialogue = false;
       if (partIndex + 1 < rawParts.length &&
           isAttributionClause(rawParts[partIndex + 1]) && !narration) {
         isDialogue = true;
