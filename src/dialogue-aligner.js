@@ -247,8 +247,12 @@ function extractChapterDialogue(chapterText) {
       const rawPart = rawParts[partIndex].trim();
       const attribution = isAttributionClause(rawPart);
       const narration = isNarrativeClause(rawPart);
+      const wrappedNarrationContinuation = partIndex === 0 &&
+        previousNarration.length > 0 &&
+        /^[А-ЯЁ][а-яё-]+[.!?…]$/u.test(rawPart) &&
+        /(?:голос|шепот|шёпот|услышал|услышала|послышал|знаком)/iu.test(previousNarration.slice(-2).join(" "));
       let isDialogue = startsWithDash ? partIndex % 2 === 0 : (partIndex % 2 === 1 || (partIndex === 0 && !narration));
-      if (attribution || narration) isDialogue = false;
+      if (attribution || narration || wrappedNarrationContinuation) isDialogue = false;
       if (partIndex + 1 < rawParts.length &&
           isAttributionClause(rawParts[partIndex + 1]) && !narration) {
         isDialogue = true;
