@@ -2039,7 +2039,7 @@ module.exports = async (req, res) => {
       await send(chatId,
         "Привет! Я помощник для монтажа аудиокниг.\n\n" +
         "Отправь аудио до 20 МБ прямо в чат. Для больших файлов используй /upload — откроется защищённая страница загрузки без ручной нарезки.\n" +
-        "Затем отправь полный текст главы файлом .txt или сообщением. Основные шаги доступны кнопками внизу: проверка, расшифровка, поиск реплик, генерация, прослушивание и сборка.\n\n" +
+        "Затем отправь полный текст главы файлом .txt или сообщением. Для нового режима без аудиодорожки выполни /dialogue — бот выделит реплики и позволит назначить голоса. Основные шаги доступны кнопками внизу.\n\n" +
         "/upload — загрузить большое аудио\n/test — проверить YandexGPT\n/storage_test — проверить хранилище");
       return res.status(200).send("ok");
     }
@@ -2132,6 +2132,9 @@ module.exports = async (req, res) => {
       if (!dialogueReview || !Array.isArray(dialogueReview.missing)) throw new Error("Сначала отправь текст главы и выполни /dialogue.");
       const catalog = await readJson("voices/" + chatId + "/catalog.json") || [];
       const voiceIndex = Number(voiceSelector);
+      if (/^\\d+$/.test(voiceSelector) && (!Number.isInteger(voiceIndex) || voiceIndex < 1 || voiceIndex > catalog.length)) {
+        throw new Error("Такого номера нет в последнем каталоге /voices. Обнови каталог или укажи Fish Audio ID.");
+      }
       const voice = Number.isInteger(voiceIndex) && voiceIndex >= 1 && voiceIndex <= catalog.length
         ? catalog[voiceIndex - 1]
         : { referenceId: voiceSelector, voiceTitle: voiceSelector };
