@@ -7,6 +7,7 @@ const { promisify } = require("util");
 const { createUploadToken } = require("../upload-auth");
 const { alignChapterToTranscript } = require("../dialogue-aligner");
 const { parseSelectionSpec, applySelection, setAllSelection, resetSelection } = require("../dialogue-selection");
+const { parseSpeakerCorrections, applySpeakerCorrections } = require("../speaker-corrections");
 const execFileAsync = promisify(execFile);
 let ffmpegPath = null;
 try {
@@ -47,6 +48,7 @@ const BOT_COMMANDS = [
   { command: "transcript", description: "Показать текст и таймкоды" },
   { command: "align", description: "Найти пропущенные реплики" },
   { command: "select", description: "Выбрать реплики для генерации" },
+  { command: "fixspeakers", description: "Массово исправить говорящих" },
   { command: "deselect", description: "Снять выбор с реплик" },
   { command: "selectall", description: "Выбрать все реплики" },
   { command: "deselectall", description: "Снять выбор со всех" },
@@ -1552,6 +1554,32 @@ module.exports = async (req, res) => {
           (alignment.selectionMode ? " (выборочный режим)." : " (по умолчанию доступны все найденные).") +
           (chosen.length ? "\nНомера: " + chosen.join(", ") : "\nНи одна реплика не выбрана."));
       }
+      return res.status(200).send("ok");
+    }
+    if (/^\/fixspeakers(?:@\w+)?(?:\s|$)/i.test(text)) {
+      const raw = text.replace(/^\/fixspeakers(?:@\w+)?\s*/i, "");
+      const job = await readJson("jobs/" + chatId + "/active.json");
+      if (!job) throw new Error("Сначала загрузи аудио и выполни /align.");
+      const alignmentKey = "jobs/" + chatId + "/" + job.id + "-alignment.json";
+      const alignment = await readJson(alignmentKey);
+      if (!alignment || !Array.isArray(alignment.missing)) throw new Error("Сначала выполни /align.");
+      const corrections = parseSpeakerCorrections(raw, alignment.missing.length);
+      const assignments = await getVoiceAssignments(chatId);
+      const changes = applySpeakerCorrections(alignment, corrections, character => findCharacterVoice(assignments, character));
+      await saveJson(alignmentKey, alignment);
+      const report = changes.map(change => {
+        const transition = change.previousSpeaker === change.speaker
+          ? change.speaker
+          : change.previousSpeaker + " → " + change.speaker;
+        return change.number + ". " + transition +
+          (change.invalidatedAudio ? " (старое аудио сброшено)" : "") +
+          (!change.hasVoice ? " — голос не назначен" : "");
+      });
+      const missingVoices = changes.filter(change => !change.hasVoice).map(change => change.speaker);
+      await send(chatId, "Готово! Исправлено говорящих: " + changes.length + ".\n" +
+        report.join("\n") +
+        (missingVoices.length ? "\n\nДля новых персонажей назначь голоса через /setvoice, иначе генерация этих реплик будет пропущена." : "") +
+        (changes.some(change => change.invalidatedAudio) ? "\n\nТекст, таймкоды и выбор реплик сохранены. Для изменённых говорящих старые аудиофрагменты сброшены — их нужно сгенерировать заново." : ""));
       return res.status(200).send("ok");
     }
     if (/^\/setspeaker(?:@\w+)?(?:\s|$)/i.test(text)) {
