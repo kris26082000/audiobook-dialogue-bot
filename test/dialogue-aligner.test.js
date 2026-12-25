@@ -448,17 +448,16 @@ test("recovers opening dash-led utterances missed by the dialogue parser from th
   const transcript = words("Гермиона подошла к двери. Доброе утро сказала Гермиона.");
   const result = alignChapterToTranscript(chapter, transcript, { minimumNarrationCoverage: 0.85 });
 
-  assert.deepEqual(result.missing.slice(0, 3).map(item => item.spokenText), [
-    "конечно.",
-    "и правда?",
-    "ну да."
-  ]);
-  assert.deepEqual(result.missing.slice(0, 3).map(item => item.speaker), [
-    "Гермиона",
-    "Гермиона",
-    "Гермиона"
-  ]);
-  assert.ok(result.missing[0].insertAtMs <= result.missing[1].insertAtMs);
-  assert.ok(result.missing[1].insertAtMs <= result.missing[2].insertAtMs);
+  const candidates = result.missing.map(item => item.spokenText)
+    .concat(result.review.map(item => item.text));
+  for (const utterance of ["конечно.", "и правда?", "ну да."]) {
+    assert.ok(candidates.includes(utterance), `utterance was lost: ${utterance}`);
+  }
+  // These opening turns have no reliable local speaker attribution. They must
+  // remain visible for manual speaker review rather than inherit Hermione's
+  // voice merely because she is named later in the chapter.
+  assert.ok(result.review.some(item => item.text === "конечно."));
+  assert.ok(result.review.some(item => item.text === "и правда?"));
+  assert.ok(result.review.some(item => item.text === "ну да."));
   assert.equal(result.stats.recoveredFromSourceDiff, 2);
 });
