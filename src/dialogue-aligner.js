@@ -86,26 +86,36 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero) {
     }
   }
 
-  const contextSpeaker = lastCharacterName(context);
-  if (contextSpeaker) {
-    return { speaker: contextSpeaker, confidence: 0.87, source: "adjacent-narration" };
-  }
-
   if (/\b(?:сказала|ответила|прошептала|крикнула|рявкнула|позвала|усмехнулась)\s+она\b/iu.test(asideText)) {
     return { speaker: "Гермиона", confidence: 0.9, source: "female-pronoun-attribution" };
   }
 
+  const contextSpeaker = lastCharacterName(context);
   if ((/\b(?:сказал|ответил|прошептал|крикнул|рявкнул|позвал|усмехнулся|хмыкнул)\s+он\b/iu.test(asideText) ||
-       /\bон\s+(?:коснулся|провел|провёл|дотронулся|обнял|поднял|качнул)\b/iu.test(asideText)) && lastNonHero) {
-    return { speaker: lastNonHero, confidence: 0.86, source: "male-pronoun-attribution" };
+       /\bон\s+(?:коснулся|провел|провёл|дотронулся|обнял|поднял|качнул)\b/iu.test(asideText)) && contextSpeaker) {
+    return { speaker: contextSpeaker, confidence: 0.88, source: "male-pronoun-context" };
   }
 
-  if (/\b(?:мужчина|парень)\b/iu.test(asideText) && lastNonHero) {
-    return { speaker: lastNonHero, confidence: 0.85, source: "scene-continuity" };
+  if (/\b(?:мужчина|парень)\b/iu.test(asideText)) {
+    if (lastSpeaker === "Гермиона" && lastNonHero) {
+      return { speaker: lastNonHero, confidence: 0.86, source: "dialogue-continuity" };
+    }
+    if (contextSpeaker && contextSpeaker !== lastSpeaker) {
+      return { speaker: contextSpeaker, confidence: 0.87, source: "adjacent-narration" };
+    }
+    if (lastNonHero) return { speaker: lastNonHero, confidence: 0.8, source: "scene-continuity" };
   }
 
-  if (/\b(?:услышала|услышал|послышался)\b/iu.test(asideText) && lastNonHero) {
-    return { speaker: lastNonHero, confidence: 0.86, source: "heard-voice" };
+  if (/\b(?:услышала|услышал|послышался)\b/iu.test(asideText) && (contextSpeaker || lastNonHero)) {
+    return { speaker: contextSpeaker || lastNonHero, confidence: 0.86, source: "heard-voice" };
+  }
+
+  if (contextSpeaker) {
+    return { speaker: contextSpeaker, confidence: 0.87, source: "adjacent-narration" };
+  }
+
+  if ((/\b(?:сказал|ответил|прошептал|крикнул|рявкнул|позвал|усмехнулся|хмыкнул)\s+он\b/iu.test(asideText)) && lastNonHero) {
+    return { speaker: lastNonHero, confidence: 0.8, source: "male-pronoun-attribution" };
   }
 
   if (!asideText && lastSpeaker === "Гермиона" && lastNonHero) {
