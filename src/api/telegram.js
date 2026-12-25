@@ -2450,7 +2450,39 @@ module.exports = async (req, res) => {
       return;
     }
     if (text === "/help") {
-      await send(chatId, "Команды:\n/upload — загрузить большое аудио без нарезки\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты\n/select 1,3-5 — выбрать реплики для генерации\n/deselect 2,4 — снять выбор\n/fixspeakers — массово исправить говорящих (номер — персонаж, по одной строке)\n/selectall — выбрать все\n/deselectall — снять выбор со всех\n/selection — показать выбранные\n/resetselection — вернуть генерацию всех найденных\n/generate — озвучить выбранные реплики\n/redo номер[.часть] | инструкция — перегенерировать одну фразу с новой подачей\n/acceptreview номер | Персонаж — принять реплику из проверки с известным говорящим\n/listen — прослушать уже созданные фрагменты\n/assemble — проверить и собрать аудиокнигу\n/voices [поиск] — каталог голосов Fish Audio\n/setvoice Персонаж | ID | алиасы — назначить голос\n/characters — список назначений\n/unsetvoice Персонаж — сбросить назначение\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
+      await send(chatId, "Команды:\n/upload — загрузить большое аудио без нарезки\n/rerecognize — заново распознать сохранённое аудио с таймкодами\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты\n/select 1,3-5 — выбрать реплики для генерации\n/deselect 2,4 — снять выбор\n/fixspeakers — массово исправить говорящих (номер — персонаж, по одной строке)\n/selectall — выбрать все\n/deselectall — снять выбор со всех\n/selection — показать выбранные\n/resetselection — вернуть генерацию всех найденных\n/generate — озвучить выбранные реплики\n/redo номер[.часть] | инструкция — перегенерировать одну фразу с новой подачей\n/acceptreview номер | Персонаж — принять реплику из проверки с известным говорящим\n/listen — прослушать уже созданные фрагменты\n/assemble — проверить и собрать аудиокнигу\n/voices [поиск] — каталог голосов Fish Audio\n/setvoice Персонаж | ID | алиасы — назначить голос\n/characters — список назначений\n/unsetvoice Персонаж — сбросить назначение\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
+      return res.status(200).send("ok");
+    }
+    if (text === "/rerecognize") {
+      const currentJob = await readJson("jobs/" + chatId + "/active.json");
+      if (!currentJob || !currentJob.audioKey) {
+        await send(chatId, "Не нашла сохранённый аудиофайл для повторного распознавания. Сначала загрузи аудио.");
+        return res.status(200).send("ok");
+      }
+      if (currentJob.status === "processing" || currentJob.status === "starting") {
+        await send(chatId, "Текущее распознавание ещё выполняется. Дождись его завершения через /status.");
+        return res.status(200).send("ok");
+      }
+      const newJob = {
+        ...currentJob,
+        id: Date.now() + "-" + crypto.randomBytes(4).toString("hex"),
+        status: "starting",
+        operationId: null,
+        transcriptKey: null,
+        wordCount: null,
+        error: null,
+        createdAt: new Date().toISOString(),
+        rerunOfJobId: currentJob.id
+      };
+      try {
+        const operation = await startSpeechRecognition(currentJob.audioKey, currentJob.mimeType || "audio/mpeg");
+        newJob.operationId = operation.id;
+        newJob.status = "processing";
+        await saveJson("jobs/" + chatId + "/active.json", newJob);
+        await send(chatId, "Запустила новое распознавание из исходного аудиофайла. Книгу пока не сравниваю. Когда SpeechKit закончит, отправь /status, затем /transcript для проверки расшифровки.");
+      } catch (error) {
+        await send(chatId, "Не удалось перезапустить распознавание: " + String(error.message || error).slice(0, 700) + ". Предыдущая задача и её расшифровка сохранены.");
+      }
       return res.status(200).send("ok");
     }
     if (text === "/status") {
