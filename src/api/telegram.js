@@ -975,22 +975,44 @@ async function runAlignment(chatId) {
       ". Поиск остановлен, чтобы не потерять вторую часть реплик. Аудио повторно загружать не нужно."
     );
   }
-  const chunkSize = 6500;
-  const overlap = 650;
+  // Keep each model request small and send only the transcript window that
+  // corresponds to this chapter slice. Sending the entire 58-minute transcript
+  // to every chunk exceeded the 50k request guard and turned every chunk into review.
+  const chunkSize = 2600;
+  const overlap = 260;
   const chunks = [];
   let cursor = 0;
   while (cursor < chapter.length) {
     let end = Math.min(chapter.length, cursor + chunkSize);
     if (end < chapter.length) {
       const boundary = chapter.lastIndexOf("\n", end);
-      if (boundary > cursor + Math.floor(chunkSize * 0.65)) end = boundary;
+      if (boundary > cursor + Math.floor(chunkSize * 0.55)) end = boundary;
     }
-    const chunk = chapter.slice(cursor, end).trim();
-    if (chunk) chunks.push(chunk);
+    const chunkText = chapter.slice(cursor, end).trim();
+    if (chunkText) chunks.push({ text: chunkText, start: cursor, end });
     if (end >= chapter.length) break;
     cursor = Math.max(cursor + 1, end - overlap);
   }
   if (!chunks.length) throw new Error("Текст главы пуст.");
+  const transcriptWords = Array.isArray(transcript.words) ? transcript.words : [];
+  const transcriptForChunk = chunk => {
+    if (!transcriptWords.length) return transcript;
+    // Chapter text and ASR words follow the same narrative order. A small
+    // word overlap preserves context at chunk boundaries without resending
+    // the complete chapter transcript on every YandexGPT request.
+    const start = Math.max(0, Math.floor(chunk.start / Math.max(1, chapter.length) * transcriptWords.length) - 100);
+    const end = Math.min(transcriptWords.length,
+      Math.ceil(chunk.end / Math.max(1, chapter.length) * transcriptWords.length) + 100);
+    const words = transcriptWords.slice(start, end);
+    return {
+      ...transcript,
+      words,
+      text: words.map(word => word.text).join(" "),
+      timedText: words.map(word =>
+        "[" + (Number(word.startMs) / 1000).toFixed(3) + "s] " + word.text
+      ).join("\\n")
+    };
+  };
   const combined = { missing: [], review: [] };
   const normalizeDialogue = value => String(value || "").normalize("NFKC")
     .toLocaleLowerCase("ru-RU").replace(/ё/g, "е")
@@ -1014,12 +1036,12 @@ async function runAlignment(chatId) {
     const batch = chunks.slice(batchStart, batchStart + 3);
     const results = await Promise.all(batch.map(async chunk => {
       try {
-        return await runAlignmentSingle(chatId, chunk, transcript, job);
+        return await runAlignmentSingle(chatId, chunk.text, transcriptForChunk(chunk), job);
       } catch (error) {
         return {
           missing: [],
           review: [{
-            text: chunk.slice(0, 500),
+            text: chunk.text.slice(0, 500),
             reason: "Не удалось проверить этот фрагмент автоматически: " + String(error.message || error).slice(0, 240)
           }]
         };
