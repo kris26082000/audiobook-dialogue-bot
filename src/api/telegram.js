@@ -1944,34 +1944,44 @@ module.exports = async (req, res) => {
       return res.status(200).send("ok");
     }
     if (text === "/align") {
-      await send(chatId, "Сопоставляю текст главы с распознанной начиткой…");
-      const alignment = await runAlignment(chatId);
-      const missing = alignment.missing || [];
-      const review = alignment.review || [];
-      const header = "Найдено возможных реплик: " + missing.length + ". На проверку: " + review.length + ".\n\n";
-      const reportLines = [];
-      for (let i = 0; i < missing.length; i++) {
-        const item = missing[i];
-        const stampValue = Number(item.insertAtMs || (item.segments && item.segments[0] && item.segments[0].insertAtMs));
-        const stamp = Number.isFinite(stampValue) ? " около " + (stampValue / 1000).toFixed(1) + " сек." : "";
-        const fragments = Array.isArray(item.segments) ? item.segments.map(x => String(x.spokenText || "")).filter(Boolean).join(" … ") : String(item.spokenText || item.text || "");
-        reportLines.push((i + 1) + ". " + Math.round((Number(item.confidence) || 0) * 100) + "%" + stamp + "\n" +
-          String(item.speaker || "Говорящий не определён") + ": " + fragments.slice(0, 420));
-      }
-      for (let i = 0; i < review.length; i++) {
-        reportLines.push("Проверка " + (i + 1) + ": " + String(review[i].text || "").slice(0, 220) + " — " + String(review[i].reason || "").slice(0, 180));
-      }
-      if (!reportLines.length) reportLines.push("Пропусков не найдено.");
-      let report = header;
-      for (const line of reportLines) {
-        if ((report + line + "\n\n").length > 3400) {
-          await send(chatId, report);
-          report = "";
+      // A full chapter alignment can exceed Telegram's 60-second webhook deadline.
+      // Acknowledge the update first, then continue independently and report via sendMessage.
+      res.status(200).send("ok");
+      void (async () => {
+        try {
+          await send(chatId, "Сопоставляю текст главы с распознанной начиткой…");
+          const alignment = await runAlignment(chatId);
+          const missing = alignment.missing || [];
+          const review = alignment.review || [];
+          const header = "Найдено возможных реплик: " + missing.length + ". На проверку: " + review.length + ".\n\n";
+          const reportLines = [];
+          for (let i = 0; i < missing.length; i++) {
+            const item = missing[i];
+            const stampValue = Number(item.insertAtMs || (item.segments && item.segments[0] && item.segments[0].insertAtMs));
+            const stamp = Number.isFinite(stampValue) ? " около " + (stampValue / 1000).toFixed(1) + " сек." : "";
+            const fragments = Array.isArray(item.segments) ? item.segments.map(x => String(x.spokenText || "")).filter(Boolean).join(" … ") : String(item.spokenText || item.text || "");
+            reportLines.push((i + 1) + ". " + Math.round((Number(item.confidence) || 0) * 100) + "%" + stamp + "\n" +
+              String(item.speaker || "Говорящий не определён") + ": " + fragments.slice(0, 420));
+          }
+          for (let i = 0; i < review.length; i++) {
+            reportLines.push("Проверка " + (i + 1) + ": " + String(review[i].text || "").slice(0, 220) + " — " + String(review[i].reason || "").slice(0, 180));
+          }
+          if (!reportLines.length) reportLines.push("Пропусков не найдено.");
+          let report = header;
+          for (const line of reportLines) {
+            if ((report + line + "\n\n").length > 3400) {
+              await send(chatId, report);
+              report = "";
+            }
+            report += line + "\n\n";
+          }
+          if (report.trim()) await send(chatId, report);
+        } catch (error) {
+          console.error("Background /align failed:", error);
+          await send(chatId, "Не удалось завершить поиск реплик: " + String(error.message || error).slice(0, 700)).catch(() => {});
         }
-        report += line + "\n\n";
-      }
-      if (report.trim()) await send(chatId, report);
-      return res.status(200).send("ok");
+      })();
+      return;
     }
     if (text === "/help") {
       await send(chatId, "Команды:\n/upload — загрузить большое аудио без нарезки\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты\n/select 1,3-5 — выбрать реплики для генерации\n/deselect 2,4 — снять выбор\n/fixspeakers — массово исправить говорящих (номер — персонаж, по одной строке)\n/selectall — выбрать все\n/deselectall — снять выбор со всех\n/selection — показать выбранные\n/resetselection — вернуть генерацию всех найденных\n/generate — озвучить выбранные реплики\n/redo номер[.часть] | инструкция — перегенерировать одну фразу с новой подачей\n/acceptreview номер | Персонаж — принять реплику из проверки с известным говорящим\n/listen — прослушать уже созданные фрагменты\n/assemble — проверить и собрать аудиокнигу\n/voices [поиск] — каталог голосов Fish Audio\n/setvoice Персонаж | ID | алиасы — назначить голос\n/characters — список назначений\n/unsetvoice Персонаж — сбросить назначение\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
