@@ -41,7 +41,7 @@ button.addEventListener("click",async()=>{
  if(!token){status.textContent="Ссылка недействительна. Вернись в Telegram и запроси /upload.";return}
  if(!file){status.textContent="Сначала выбери аудиофайл.";return}
  if(file.size>250*1024*1024){status.textContent="Файл больше лимита 250 МБ.";return}
- if(!file.type.startsWith("audio/")&&!/\.(mp3|m4a|wav|flac|ogg)$/i.test(file.name)){status.textContent="Выбери аудиофайл MP3, M4A, WAV, FLAC или OGG.";return}
+ if(!file.type.startsWith("audio/")&&!["mp3","m4a","wav","flac","ogg"].includes(file.name.toLowerCase().split(".").pop())){status.textContent="Выбери аудиофайл MP3, M4A, WAV, FLAC или OGG.";return}
  button.disabled=true;status.textContent="Подготавливаю защищённую загрузку…";
  try{
   const preparedResponse=await fetch("/api/upload",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({token,filename:file.name,mimeType:file.type||"audio/mpeg",size:file.size})});
