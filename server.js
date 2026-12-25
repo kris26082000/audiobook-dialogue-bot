@@ -45,7 +45,7 @@ button.addEventListener("click",()=>{
 const server = http.createServer(async (req, res) => {
 
   if (req.method === "GET" && req.url.startsWith("/internal/alignment-check")) {
-    const expected = String(process.env.AUDIOBOOK_INTERNAL_TEST_TOKEN || "");
+    const expected = String(process.env.TELEGRAM_WEBHOOK_SECRET || "");
     const authorization = String(req.headers.authorization || "");
     const supplied = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
     const expectedBytes = Buffer.from(expected);
