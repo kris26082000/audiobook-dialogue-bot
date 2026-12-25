@@ -276,7 +276,15 @@ function extractChapterDialogue(chapterText) {
       const shortNarrativeContinuation = startsWithDash && partIndex === 0 &&
         /^[а-яё]/u.test(rawPart) && rawPart.split(/\\s+/u).length <= 4 && /[.!…]$/u.test(rawPart);
       let isDialogue = startsWithDash ? partIndex % 2 === 0 : (partIndex % 2 === 1 || (partIndex === 0 && !narration));
+      const previousIsAttribution = partIndex > 0 &&
+        isAttributionClause(rawParts[partIndex - 1]);
       if (attribution || narration || wrappedNarrationContinuation || shortNarrativeContinuation) isDialogue = false;
+      // A dialogue turn can follow its attribution clause when an exported
+      // paragraph omitted the opening em dash. Do not rely on even/odd dash
+      // positions alone: each utterance after an attribution is its own turn.
+      if (previousIsAttribution && !narration && !wrappedNarrationContinuation) {
+        isDialogue = true;
+      }
       if (partIndex + 1 < rawParts.length &&
           isAttributionClause(rawParts[partIndex + 1]) && !narration) {
         isDialogue = true;
