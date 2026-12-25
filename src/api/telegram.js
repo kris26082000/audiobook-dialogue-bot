@@ -1558,6 +1558,21 @@ async function runAssembly(chatId) {
   await sendAudio(chatId, outputKey, "Аудиокнига — собранная глава", "Audiobook Dialogue Bot");
 }
 
+async function getStoredDiagnostics(chatId) {
+  const job = await readJson("jobs/" + chatId + "/active.json");
+  if (!job) throw new Error("Для этого чата не найдено активное задание.");
+  const chapterBytes = await storageRequest("GET", "projects/" + chatId + "/chapter.txt");
+  const transcriptBytes = job.transcriptKey ? await storageRequest("GET", job.transcriptKey) : null;
+  const alignmentKey = "jobs/" + chatId + "/" + job.id + "-alignment.json";
+  const alignmentBytes = await storageRequest("GET", alignmentKey);
+  return {
+    job,
+    chapterText: chapterBytes ? chapterBytes.toString("utf8") : null,
+    transcript: transcriptBytes ? JSON.parse(transcriptBytes.toString("utf8")) : null,
+    alignment: alignmentBytes ? JSON.parse(alignmentBytes.toString("utf8")) : null
+  };
+}
+
 module.exports = async (req, res) => {
   console.log("Telegram webhook request", { method: req.method, hasBody: Boolean(req.body), hasSecretHeader: Boolean(req.headers["x-telegram-bot-api-secret-token"]) });
   if (req.method !== "POST") return res.status(405).send("Method Not Allowed");
@@ -2023,5 +2038,6 @@ module.exports = async (req, res) => {
 };
 
 module.exports.processUploadedAudio = processUploadedAudio;
+module.exports.getStoredDiagnostics = getStoredDiagnostics;
 module.exports.__test = { normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, shouldRetryAlignment, makeModerationReview, splitTimedTextLines, formatTimedWords, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath };
 module.exports.config = { maxDuration: 300 };
