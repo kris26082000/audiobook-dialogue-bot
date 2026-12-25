@@ -45,11 +45,13 @@ function findTranscriptWindow(chunkText, anchorIndex, options = {}) {
     const minTranscript = anchors[left].transcriptIndex;
     const candidates = [];
     let lastTranscript = -1;
+    let lastSourceIndex = -1;
     for (let right = left; right < anchors.length; right++) {
       const item = anchors[right];
       if (item.transcriptIndex < minTranscript || item.transcriptIndex > minTranscript + maxSpan) continue;
-      if (item.transcriptIndex <= lastTranscript) continue;
+      if (item.sourceIndex === lastSourceIndex || item.transcriptIndex <= lastTranscript) continue;
       candidates.push(item);
+      lastSourceIndex = item.sourceIndex;
       lastTranscript = item.transcriptIndex;
     }
     if (!best || candidates.length > best.length ||
