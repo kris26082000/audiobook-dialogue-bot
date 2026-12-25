@@ -138,7 +138,7 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
     if (lastNonHero) return { speaker: lastNonHero, confidence: 0.8, source: "scene-continuity" };
   }
 
-  if (new RegExp(WB + "(?:услышала|услышал|послышался)" + WE, "iu").test(asideText) && (lastNonHero || contextSpeaker || followingNarration.length)) {
+  if (new RegExp(WB + "(?:услышала|услышал|услышав|послышался)" + WE, "iu").test(asideText) && (lastNonHero || contextSpeaker || followingNarration.length)) {
     const heardSpeaker = (followingNarration.length && lastCharacterName(followingNarration[0])) || lastNonHero || contextSpeaker;
     if (heardSpeaker) return { speaker: heardSpeaker, confidence: 0.89, source: "heard-voice-following-identification" };
   }
