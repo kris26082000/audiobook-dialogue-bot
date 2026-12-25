@@ -106,7 +106,7 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
     }
   }
 
-  if (new RegExp(WB + "(?:сказал[аи]?|ответил[аи]?|прошептал[аи]?|крикнул[аи]?|рявкнул[аи]?|позвал[аи]?|усмехнул(?:ся|ась|а|и)?)" + WE + "\\s+(?:какая-то\\s+)?(?:женщина|девушка|незнакомка)" + WE, "iu").test(asideText)) {
+  if (new RegExp(WB + "(?:сказал[аи]?|ответил[аи]?|прошептал[аи]?|спросил[аи]?|крикнул[аи]?|рявкнул[аи]?|позвал[аи]?|воскликнул[аи]?|добавил[аи]?|усмехнул(?:ся|ась|а|и)?)" + WE + "\\s+(?:какая-то\\s+)?(?:женщина|девушка|незнакомка)" + WE, "iu").test(asideText)) {
     return { speaker: null, confidence: 0, source: "unidentified-female-speaker" };
   }
 
@@ -131,7 +131,7 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
   if (malePronounAction && lastSpeaker && lastSpeaker !== "Гермиона") {
     return { speaker: lastSpeaker, confidence: 0.9, source: "male-pronoun-dialogue-continuity" };
   }
-  if (malePronounAction && lastSpeaker === "Гермиона" && lastNonHero) {
+  if (malePronounAction && lastSpeaker === "Гермиона" && lastNonHero && contextSpeaker === "Гермиона") {
     return { speaker: lastNonHero, confidence: 0.88, source: "male-pronoun-after-Hermione-turn" };
   }
   if (malePronounAction && contextSpeaker) {
