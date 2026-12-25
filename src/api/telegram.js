@@ -1271,7 +1271,7 @@ async function runAlignment(chatId) {
   return combined;
 }
 
-async function runAlignmentSingle(chatId, chapter, transcript, job, retryDepth = 0) {
+async function runAlignmentSingle(chatId, chapter, transcript, job) {
   if (!chapter || !transcript || !job) throw new Error("Не переданы данные для прохода сопоставления.");
   if ((transcript.timedText || transcript.text || "").length > 50000) {
     throw new Error("Расшифровка слишком длинная для одного прохода. Исходные данные сохранены.");
@@ -1286,8 +1286,8 @@ async function runAlignmentSingle(chatId, chapter, transcript, job, retryDepth =
     "Для каждого сегмента найди своё место по локальному сопоставлению слов полного текста с последовательностью timedText. Смотри не только на общий контекст реплики, но и на конкретные соседние слова транскрипта до и после каждого пропущенного сегмента. insertAtMs — время начала ближайшего следующего произнесённого слова из транскрипта; если сегмент должен идти после последнего слова транскрипта, используй endMs последнего слова. Если точную позицию между соседними словами установить нельзя, отправь на review, а не ставь всю реплику в начало.",
     "Если прямая речь разорвана авторской ремаркой, НЕ объединяй эти части для генерации. Верхнее spokenText может содержать объединённый текст только для контекста, но генерация и монтаж используют исключительно отдельные segments. Если между частями меняется говорящий, создай разные missing-элементы.",
     "Не включай в spokenText мысли персонажа, внутренний монолог, авторское повествование или косвенную речь. Репликой считается только явно произнесённая прямая речь, обозначенная кавычками/тире или однозначно подтверждённая контекстом.",
-    "Для каждой реплики создай deliveryDirection на русском: одна короткая фраза о слышимой подаче (эмоция, темп и акцент). Не выдумывай детали; если данных мало, выбери естественную сдержанную подачу.",
-    "Пример подачи: имя «Грейнджер» — с узнающей интонацией, продолжение — быстрее и насмешливо. Это инструкция, НЕ добавляй её слова в spokenText.",
+    "Для каждой реплики дополнительно создай поле deliveryDirection — короткую, но конкретную режиссёрскую инструкцию для актёра на русском языке (1–2 предложения). Не ограничивайся названием эмоции: определи характер персонажа в этой сцене, его отношение к собеседнику, скрытое намерение, эмоциональную причину и изменение чувства внутри фразы. Опиши слышимую подачу: темп, высоту и окраску голоса, степень громкости, артикуляцию, паузы и слова для смыслового акцента. Не выдумывай черты характера, которых не подтверждает контекст главы; если данных мало, выбери сдержанную естественную подачу.",
+    "Пример для Мальсибера в реплике 'Грейнджер, неужели ты без своего надзирателя?': 'Он неожиданно замечает Гермиону; первое мгновение — узнавание и живое удивление, затем оно переходит в самоуверенную насмешку и лёгкий провокационный вызов. Имя «Грейнджер» произнеси протяжно, с приподнятой интонацией узнавания; вторую часть — чуть быстрее, с язвительной усмешкой, подчёркивая «надзирателя», но без крика.' Это инструкция, НЕ добавляй её слова в spokenText.",
     "Учитывай индивидуальную манеру персонажа, его отношения и положение в сцене. Не делай всех персонажей одинаково театральными; эмоция должна быть выразительной, но правдоподобной. Если чувство меняется внутри фразы, укажи последовательность по частям.",
     "Для КАЖДОГО segments элемента укажи before и after как дословные непрерывные фрагменты именно из транскрипта, непосредственно окружающие место вставки. before — последние слова транскрипта ПЕРЕД вставкой, after — первые слова транскрипта ПОСЛЕ вставки; это могут быть слова авторской ремарки, а не только реплики персонажей. Если вставляемая реплика идёт после ремарки «протянул Мальсибер, подходя ближе», before обязан включать окончание ремарки «подходя ближе», а after — следующие реально произнесённые слова транскрипта. Не ставь before на «Мальсибер», если после него в транскрипте ещё звучит «подходя ближе». Таймкод будет пересчитан программно по началу первого слова after; если after отсутствует, используй endMs последнего слова before. Не угадывай якоря и не используй один общий таймкод для нескольких частей реплики.",
     "Для каждой реплики определи говорящего по контексту диалога и укажи speaker — имя персонажа так, как оно встречается в главе. Если говорящего нельзя определить уверенно, поставь speaker:null и добавь элемент в review.",
@@ -1311,8 +1311,7 @@ async function runAlignmentSingle(chatId, chapter, transcript, job, retryDepth =
       max_tokens: 8000,
       temperature: 0,
       stream: false,
-      messages: [{ role: "user", content: prompt }],
-      response_format: { type: "json_object" }
+      messages: [{ role: "user", content: prompt }]
     })
   });
   const data = await response.json().catch(() => ({}));
@@ -1344,15 +1343,8 @@ async function runAlignmentSingle(chatId, chapter, transcript, job, retryDepth =
     }
     return null;
   };
-  const initialChoice = data.choices?.[0] || {};
   let alignment = parseAlignmentJson(answer);
-  if (!alignment) console.warn("YandexGPT returned invalid alignment JSON", {
-    chatId, finishReason: initialChoice.finish_reason || null,
-    answerChars: String(answer).length,
-    completionTokens: data.usage?.completion_tokens ?? null,
-    promptTokens: data.usage?.prompt_tokens ?? null
-  });
-  if (!alignment && initialChoice.finish_reason !== "content_filter") {
+  if (!alignment) {
     // Ask the model to repair only its structured output; do not rerun the full chapter analysis.
     const repairResponse = await fetch(YANDEX_GPT, {
       method: "POST",
@@ -1373,8 +1365,7 @@ async function runAlignmentSingle(chatId, chapter, transcript, job, retryDepth =
           "Если ответ обрезан и восстановить его нельзя, верни объект с пустым missing и одним review, объясняющим, что исходный ответ повреждён.",
           "ОТВЕТ ДЛЯ ИСПРАВЛЕНИЯ:",
           String(answer).slice(0, 24000)
-        ].join("\n") }],
-        response_format: { type: "json_object" }
+        ].join("\\n") }]
       })
     });
     const repairedData = await repairResponse.json().catch(() => ({}));
@@ -1383,45 +1374,7 @@ async function runAlignmentSingle(chatId, chapter, transcript, job, retryDepth =
       alignment = parseAlignmentJson(answer);
     }
   }
-  const repairWasUnrecoverable = alignment && Array.isArray(alignment.review) &&
-    alignment.review.some(item => /поврежд|обрезан|неполный json/i.test(String(item.reason || item.text || "")));
-  if (repairWasUnrecoverable) alignment = null;
-  const normalized = String(chapter || "").trim();
-  if (!alignment && !shouldRetryAlignment(initialChoice.finish_reason)) {
-    console.warn("YandexGPT moderation blocked alignment fragment; leaving it for manual review", {
-      chatId, chapterChars: normalized.length
-    });
-    return makeModerationReview(normalized);
-  }
-  if (!alignment) {
-    // A long model response can be truncated even when the request itself succeeds.
-    // Split only the failing chapter fragment and retry each half independently.
-    const maxRetryDepth = 4;
-    if (retryDepth < maxRetryDepth && normalized.length > 500) {
-      const midpoint = Math.floor(normalized.length / 2);
-      let splitAt = normalized.lastIndexOf("\n", midpoint);
-      if (splitAt < normalized.length * 0.3 || splitAt > normalized.length * 0.7) {
-        splitAt = normalized.lastIndexOf(" ", midpoint);
-      }
-      if (splitAt < normalized.length * 0.3 || splitAt > normalized.length * 0.7) splitAt = midpoint;
-      const overlap = Math.min(180, Math.floor(normalized.length * 0.12));
-      const left = normalized.slice(0, Math.min(normalized.length, splitAt + overlap)).trim();
-      const right = normalized.slice(Math.max(0, splitAt - overlap)).trim();
-      if (left && right && left.length < normalized.length && right.length < normalized.length) {
-        console.warn("YandexGPT alignment JSON incomplete; retrying smaller chapter fragments", {
-          chatId, retryDepth, originalChars: normalized.length,
-          leftChars: left.length, rightChars: right.length
-        });
-        const leftResult = await runAlignmentSingle(chatId, left, transcript, job, retryDepth + 1);
-        const rightResult = await runAlignmentSingle(chatId, right, transcript, job, retryDepth + 1);
-        return {
-          missing: [...(leftResult.missing || []), ...(rightResult.missing || [])],
-          review: [...(leftResult.review || []), ...(rightResult.review || [])]
-        };
-      }
-    }
-    throw new Error("YandexGPT не смог вернуть полный JSON даже после автоматического дробления фрагмента. Исходные аудио и текст сохранены.");
-  }
+  if (!alignment) throw new Error("YandexGPT не смог вернуть полный JSON. Повтори «Поиск реплик»; исходные аудио и текст сохранены.");
   return alignment;
 }
 
