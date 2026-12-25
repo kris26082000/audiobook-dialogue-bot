@@ -43,6 +43,11 @@ test("real excerpt: every source token survives inventory and every omitted utte
   assert.equal(coverage.complete, true);
 
   const parsed = extractChapterDialogue(chapter);
+  assert.equal(parsed.inventoryCoverage.complete, true);
+  assert.equal(parsed.inventoryCoverage.tokenCount, inventory.tokens.length);
+  for (const token of parsed.tokens) {
+    assert.equal(chapter.slice(token.sourceStart, token.sourceEnd), token.raw);
+  }
   const transcript = transcriptFromNarration(parsed);
   const result = alignChapterToTranscript(chapter, transcript);
   assert.equal(result.stats.narrationCoverage, 1);
