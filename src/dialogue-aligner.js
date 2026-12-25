@@ -204,7 +204,7 @@ function extractChapterDialogue(chapterText) {
     const resolved = inferSpeaker(asides, context, lastSpeaker, lastNonHero);
     const deliveryDirection = inferDeliveryDirection(asides);
 
-    if (resolved.speaker) {
+    if (resolved.speaker && resolved.confidence >= 0.85) {
       lastSpeaker = resolved.speaker;
       if (resolved.speaker !== "Гермиона") lastNonHero = resolved.speaker;
     }
