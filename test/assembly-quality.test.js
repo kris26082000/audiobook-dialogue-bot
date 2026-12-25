@@ -5,6 +5,7 @@ const { calculateInsertionPauses, validateAssemblyClips } = require("../src/asse
 test("fills only the missing part of the one-second natural pause before dialogue", () => {
   assert.deepEqual(calculateInsertionPauses(250), { pauseBeforeMs: 750, pauseAfterMs: 1000 });
   assert.deepEqual(calculateInsertionPauses(1200), { pauseBeforeMs: 0, pauseAfterMs: 1000 });
+  assert.deepEqual(calculateInsertionPauses(0, 1000, false), { pauseBeforeMs: 1000, pauseAfterMs: 0 });
   assert.deepEqual(calculateInsertionPauses(null), { pauseBeforeMs: 1000, pauseAfterMs: 1000 });
 });
 
