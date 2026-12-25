@@ -970,6 +970,14 @@ async function runAlignment(chatId) {
     );
   }
   const alignment = alignChapterToTranscript(chapter, transcript.words || []);
+  const transcriptCoverage = Number(alignment.stats.transcriptCoverage || 0);
+  if (transcriptWordCount >= 1000 && transcriptCoverage < 0.65) {
+    throw new Error(
+      "Текст главы покрывает только " + Math.round(transcriptCoverage * 100) + "% распознанной начитки. " +
+      "Похоже, часть текста не загружена или не совпадает с этой записью. Поиск остановлен, чтобы не выдать только первую часть реплик. " +
+      "Проверь, что прикреплён полный текст именно этой главы; аудио повторно загружать не нужно."
+    );
+  }
   alignment.stats.sourceTextWords = chapterWordCount;
   alignment.stats.chapterTranscriptRatio = Number(chapterTranscriptRatio.toFixed(3));
   alignment.createdAt = new Date().toISOString();
