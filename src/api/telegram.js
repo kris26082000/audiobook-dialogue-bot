@@ -6,6 +6,7 @@ const { execFile } = require("child_process");
 const { promisify } = require("util");
 const { createUploadToken } = require("../upload-auth");
 const { alignChapterToTranscript } = require("../dialogue-aligner");
+const { buildTranscriptAnchorIndex, findTranscriptWindow } = require("../transcript-window");
 const { parseSelectionSpec, applySelection, setAllSelection, resetSelection } = require("../dialogue-selection");
 const { parseSpeakerCorrections, applySpeakerCorrections } = require("../speaker-corrections");
 const { calculateInsertionPauses, validateAssemblyClips } = require("../assembly-quality");
@@ -995,22 +996,20 @@ async function runAlignment(chatId) {
   }
   if (!chunks.length) throw new Error("Текст главы пуст.");
   const transcriptWords = Array.isArray(transcript.words) ? transcript.words : [];
+  const transcriptAnchorIndex = buildTranscriptAnchorIndex(transcriptWords);
   const transcriptForChunk = chunk => {
-    if (!transcriptWords.length) return transcript;
-    // Chapter text and ASR words follow the same narrative order. A small
-    // word overlap preserves context at chunk boundaries without resending
-    // the complete chapter transcript on every YandexGPT request.
-    const start = Math.max(0, Math.floor(chunk.start / Math.max(1, chapter.length) * transcriptWords.length) - 100);
-    const end = Math.min(transcriptWords.length,
-      Math.ceil(chunk.end / Math.max(1, chapter.length) * transcriptWords.length) + 100);
-    const words = transcriptWords.slice(start, end);
+    const window = findTranscriptWindow(chunk.text, transcriptAnchorIndex);
+    if (!window) return null;
+    const words = transcriptWords.slice(window.start, window.end);
+    if (!words.length) return null;
     return {
       ...transcript,
       words,
       text: words.map(word => word.text).join(" "),
       timedText: words.map(word =>
         "[" + (Number(word.startMs) / 1000).toFixed(3) + "s] " + word.text
-      ).join("\n")
+      ).join("\n"),
+      windowAnchorCount: window.anchorCount
     };
   };
   const combined = { missing: [], review: [] };
@@ -1036,7 +1035,17 @@ async function runAlignment(chatId) {
     const batch = chunks.slice(batchStart, batchStart + 3);
     const results = await Promise.all(batch.map(async chunk => {
       try {
-        return await runAlignmentSingle(chatId, chunk.text, transcriptForChunk(chunk), job);
+        const localTranscript = transcriptForChunk(chunk);
+        if (!localTranscript) {
+          return {
+            missing: [],
+            review: [{
+              text: chunk.text.slice(0, 500),
+              reason: "Не удалось надёжно найти соответствующий фрагмент начитки по совпадающим последовательностям слов. Реплики не создавались, чтобы не сопоставить их с чужим местом аудио."
+            }]
+          };
+        }
+        return await runAlignmentSingle(chatId, chunk.text, localTranscript, job);
       } catch (error) {
         return {
           missing: [],
