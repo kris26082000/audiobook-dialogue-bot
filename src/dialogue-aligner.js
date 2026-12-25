@@ -303,8 +303,10 @@ function extractChapterDialogue(chapterText) {
         ? parts[partIndex + 1] : "";
       const previousAside = partIndex > 0 && kinds[partIndex - 1] === "narration"
         ? parts[partIndex - 1] : "";
-      const localAsides = nextAside ? [nextAside] : [];
-      const continuesAttributedTurn = !nextAside && previousAside && ATTRIBUTION_VERB.test(normalizeToken(previousAside));
+      const nextAsideIdentifiesSpeaker = nextAside && (isAttributionClause(nextAside) ||
+        /(?:услышал|услышала|услышав|послышался)/iu.test(nextAside));
+      const continuesAttributedTurn = previousAside && ATTRIBUTION_VERB.test(normalizeToken(previousAside)) && !nextAsideIdentifiesSpeaker;
+      const localAsides = nextAside && !continuesAttributedTurn ? [nextAside] : [];
       const resolved = continuesAttributedTurn && lastSpeaker
         ? { speaker: lastSpeaker, confidence: 0.92, source: "same-speaker-after-attribution" }
         : inferSpeaker(localAsides, context, lastSpeaker, lastNonHero, followingNarration);
