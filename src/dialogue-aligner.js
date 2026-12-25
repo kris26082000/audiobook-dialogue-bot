@@ -208,7 +208,7 @@ function extractChapterDialogue(chapterText) {
   };
   const splitTrailingNarration = value => {
     const text = String(value || "").trim();
-    const boundary = /([.!?…])\\s+(?=(?:он|она|они|его|ее|её|гермиона|драко|малфой|мальсибер|ургхарт|черт|чёрт|трель|внезапно|губы|взгляд|это|потому)(?![\\p{L}\\p{N}]))/giu;
+    const boundary = /([.!?…])\s+(?=(?:он|она|они|его|ее|её|гермиона|драко|малфой|мальсибер|ургхарт|черт|чёрт|трель|внезапно|губы|взгляд|это|потому)(?![\p{L}\p{N}]))/giu;
     let match;
     while ((match = boundary.exec(text)) !== null) {
       const speech = text.slice(0, match.index + match[1].length).trim();
@@ -221,11 +221,11 @@ function extractChapterDialogue(chapterText) {
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
     const line = lines[lineIndex];
     if (!line.trim()) continue;
-    const startsWithDash = /^\\s*[—–]/u.test(line);
-    const dialogueSource = startsWithDash ? line.replace(/^\\s*[—–]\\s*/u, "") : line;
+    const startsWithDash = /^\s*[—–]/u.test(line);
+    const dialogueSource = startsWithDash ? line.replace(/^\s*[—–]\s*/u, "") : line;
     const rawParts = startsWithDash
-      ? dialogueSource.split(/\\s*[—–]\\s*/u)
-      : dialogueSource.split(/(?<=[.!?…])\\s*[—–]\\s*/u);
+      ? dialogueSource.split(/\s*[—–]\s*/u)
+      : dialogueSource.split(/(?<=[.!?…])\s*[—–]\s*/u);
     if (rawParts.length === 1 && !startsWithDash) {
       tokenizeSourceText(line, "narration", null, lineIndex, tokens);
       previousNarration.push(line);
