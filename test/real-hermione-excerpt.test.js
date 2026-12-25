@@ -75,3 +75,10 @@ test("surfaces a short lowercase dash-led utterance that the heuristic parser cl
   const result = alignChapterToTranscript("— я больше не хочу.", transcript);
   assert.ok(result.review.some(item => item.text.includes("я больше не хочу")));
 });
+
+test("keeps a dash-led spoken clause ending with direct address instead of treating it as narration", () => {
+  const text = "— Они говорили, Драко, — произнесла Гермиона спокойно.";
+  const parsed = extractChapterDialogue(text);
+  assert.ok(parsed.segments.some(item => item.spokenText === "Они говорили, Драко,"));
+  assert.ok(!parsed.unclassifiedSource.some(item => item.text.includes("Они говорили")));
+});
