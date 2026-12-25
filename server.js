@@ -105,6 +105,41 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "GET" && req.url.startsWith("/internal/deterministic-preview")) {
+    const expected = String(process.env.TELEGRAM_WEBHOOK_SECRET || "");
+    const authorization = String(req.headers.authorization || "");
+    const supplied = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+    const expectedBytes = Buffer.from(expected);
+    const suppliedBytes = Buffer.from(supplied);
+    if (!expected || expectedBytes.length !== suppliedBytes.length ||
+        !crypto.timingSafeEqual(expectedBytes, suppliedBytes)) {
+      res.writeHead(404, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+      res.end("Not Found");
+      return;
+    }
+    const url = new URL(req.url, "http://localhost");
+    const chatId = url.searchParams.get("chatId") || "";
+    if (!/^\d+$/.test(chatId)) {
+      res.writeHead(400, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+      res.end(JSON.stringify({ error: "A numeric chatId is required." }));
+      return;
+    }
+    try {
+      const report = await handler.previewDeterministicAlignment(chatId);
+      res.writeHead(200, {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff"
+      });
+      res.end(JSON.stringify(report));
+    } catch (error) {
+      console.error("Deterministic alignment preview failed:", error);
+      res.writeHead(500, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+      res.end(JSON.stringify({ error: String(error.message || error).slice(0, 500) }));
+    }
+    return;
+  }
+
   if (req.method === "GET" && req.url.startsWith("/internal/alignment-check")) {
     const expected = String(process.env.TELEGRAM_WEBHOOK_SECRET || "");
     const authorization = String(req.headers.authorization || "");
