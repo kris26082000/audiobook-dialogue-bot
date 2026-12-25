@@ -13,6 +13,7 @@ const { buildTranscriptAnchorIndex, findTranscriptWindow } = require("../transcr
 const { parseSelectionSpec, applySelection, setAllSelection, resetSelection } = require("../dialogue-selection");
 const { parseSpeakerCorrections, applySpeakerCorrections } = require("../speaker-corrections");
 const { calculateInsertionPauses, validateAssemblyClips } = require("../assembly-quality");
+const { buildDialogueOnlyItems, listItemsNeedingVoice, assignLineVoice } = require("../dialogue-review");
 const execFileAsync = promisify(execFile);
 let ffmpegPath = null;
 try {
@@ -41,7 +42,8 @@ const BOT_KEYBOARD = {
     [{ text: "Проверка" }, { text: "Расшифровка" }],
     [{ text: "Поиск реплик" }, { text: "Генерация" }],
     [{ text: "Прослушивание" }, { text: "Сборка" }],
-    [{ text: "Голоса" }, { text: "Большое аудио" }, { text: "Помощь" }]
+    [{ text: "Голоса" }, { text: "Назначить голоса" }],
+    [{ text: "Большое аудио" }, { text: "Помощь" }]
   ],
   resize_keyboard: true,
   is_persistent: true,
@@ -52,6 +54,10 @@ const BOT_COMMANDS = [
   { command: "upload", description: "Загрузить аудио больше 20 МБ" },
   { command: "transcript", description: "Показать текст и таймкоды" },
   { command: "align", description: "Найти пропущенные реплики" },
+  { command: "dialogue", description: "Выделить диалоги из текста главы без аудио" },
+  { command: "pendingvoices", description: "Показать реплики без назначенного голоса" },
+  { command: "voices", description: "Показать каталог голосов Fish Audio" },
+  { command: "setlinevoice", description: "Назначить голос одной реплике" },
   { command: "select", description: "Выбрать реплики для генерации" },
   { command: "fixspeakers", description: "Массово исправить говорящих" },
   { command: "deselect", description: "Снять выбор с реплик" },
@@ -2023,6 +2029,7 @@ module.exports = async (req, res) => {
       "Прослушивание": "/listen",
       "Сборка": "/assemble",
       "Голоса": "/characters",
+      "Назначить голоса": "/pendingvoices",
       "Большое аудио": "/upload",
       "Помощь": "/help"
     };
@@ -2034,6 +2041,106 @@ module.exports = async (req, res) => {
         "Отправь аудио до 20 МБ прямо в чат. Для больших файлов используй /upload — откроется защищённая страница загрузки без ручной нарезки.\n" +
         "Затем отправь полный текст главы файлом .txt или сообщением. Основные шаги доступны кнопками внизу: проверка, расшифровка, поиск реплик, генерация, прослушивание и сборка.\n\n" +
         "/upload — загрузить большое аудио\n/test — проверить YandexGPT\n/storage_test — проверить хранилище");
+      return res.status(200).send("ok");
+    }
+    if (text === "/dialogue") {
+      const chapterBytes = await storageRequest("GET", "projects/" + chatId + "/chapter.txt");
+      if (!chapterBytes) throw new Error("Сначала отправь полный текст главы файлом .txt или сообщением.");
+      const chapterText = chapterBytes.toString("utf8");
+      const items = buildDialogueOnlyItems(chapterText, extractChapterDialogue);
+      if (!items.length) throw new Error("В тексте не удалось найти реплики с тире. Проверь формат главы.");
+      const dialogueReview = {
+        mode: "dialogue-only",
+        createdAt: new Date().toISOString(),
+        sourceChars: chapterText.length,
+        missing: items,
+        review: []
+      };
+      await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
+      const assignments = await getVoiceAssignments(chatId);
+      const pending = listItemsNeedingVoice(items, assignments, findCharacterVoice);
+      const report = items.map((item, index) =>
+        (index + 1) + ". " + (item.speaker || item.suggestedSpeaker || "Говорящий не определён") +
+        (item.speaker ? "" : " — нужна проверка говорящего") +
+        "\n" + item.spokenText.slice(0, 260)
+      );
+      await send(chatId, "Из текста выделено реплик: " + items.length +
+        ". Без назначенного голоса: " + pending.length +
+        ".\n\nСписок ниже. Для выбора голосов нажми «Назначить голоса».\n\n" +
+        report.join("\n\n").slice(0, 3400));
+      return res.status(200).send("ok");
+    }
+    if (text === "/pendingvoices") {
+      const dialogueReview = await readJson("dialogue-only/" + chatId + "/active.json");
+      if (!dialogueReview || !Array.isArray(dialogueReview.missing)) {
+        await send(chatId, "Сначала отправь текст главы и выполни /dialogue.");
+        return res.status(200).send("ok");
+      }
+      const assignments = await getVoiceAssignments(chatId);
+      const pending = listItemsNeedingVoice(dialogueReview.missing, assignments, findCharacterVoice);
+      if (!pending.length) {
+        await send(chatId, "У всех реплик уже есть назначенный голос. Список можно проверить через /dialogue.");
+        return res.status(200).send("ok");
+      }
+      const report = pending.map(item =>
+        item.number + ". " + item.speaker + "\n" + item.text.slice(0, 220)
+      ).join("\n\n");
+      await send(chatId, "Реплики, которым нужно назначить голос: " + pending.length +
+        "\n\nОткрой каталог командой /voices, затем назначай: " +
+        "/setlinevoice номер | имя персонажа | номер_голоса_из_каталога.\n\n" +
+        report.slice(0, 3300));
+      return res.status(200).send("ok");
+    }
+    if (/^\/voices(?:@\w+)?(?:\s|$)/i.test(text)) {
+      const apiKey = process.env.FISH_API_KEY;
+      if (!apiKey) throw new Error("Не задан FISH_API_KEY. Каталог Fish Audio недоступен.");
+      const query = text.replace(/^\/voices(?:@\w+)?\s*/i, "").trim();
+      const params = new URLSearchParams({ self: "true", page_size: "50", page_number: "1", sort_by: "created_at" });
+      if (query) params.set("title", query);
+      const response = await fetch("https://api.fish.audio/model?" + params.toString(), {
+        headers: { "Authorization": "Bearer " + apiKey }
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error("Не удалось получить каталог Fish Audio (" + response.status + "): " +
+        String(data.message || "ошибка API").slice(0, 180));
+      const voices = (Array.isArray(data.items) ? data.items : [])
+        .filter(item => item && (item._id || item.id))
+        .map(item => ({ referenceId: String(item._id || item.id), voiceTitle: String(item.title || item.name || "Без названия"), state: item.state || "unknown" }));
+      await saveJson("voices/" + chatId + "/catalog.json", voices);
+      if (!voices.length) {
+        await send(chatId, query ? "В твоём каталоге не найдено голосов по запросу «" + query + "»." : "В личном каталоге Fish Audio пока не найдено голосов.");
+        return res.status(200).send("ok");
+      }
+      const report = voices.map((voice, index) =>
+        (index + 1) + ". " + voice.voiceTitle + " [" + voice.state + "]\nID: " + voice.referenceId
+      ).join("\n\n");
+      await send(chatId, "Твои голоса Fish Audio (" + voices.length + "):\n\n" +
+        report.slice(0, 3400) +
+        "\n\nЧтобы назначить голос: /setlinevoice 14 | Неизвестная девушка | 3");
+      return res.status(200).send("ok");
+    }
+    if (/^\/setlinevoice(?:@\w+)?(?:\s|$)/i.test(text)) {
+      const parts = text.replace(/^\/setlinevoice(?:@\w+)?\s*/i, "").split("|").map(value => value.trim());
+      const lineNumber = Number(parts[0]);
+      const speaker = parts[1];
+      const voiceSelector = parts[2];
+      if (!Number.isInteger(lineNumber) || lineNumber < 1 || !speaker || !voiceSelector) {
+        await send(chatId, "Формат: /setlinevoice номер | имя персонажа | номер голоса из /voices или Fish Audio ID");
+        return res.status(200).send("ok");
+      }
+      const dialogueReview = await readJson("dialogue-only/" + chatId + "/active.json");
+      if (!dialogueReview || !Array.isArray(dialogueReview.missing)) throw new Error("Сначала отправь текст главы и выполни /dialogue.");
+      const catalog = await readJson("voices/" + chatId + "/catalog.json") || [];
+      const voiceIndex = Number(voiceSelector);
+      const voice = Number.isInteger(voiceIndex) && voiceIndex >= 1 && voiceIndex <= catalog.length
+        ? catalog[voiceIndex - 1]
+        : { referenceId: voiceSelector, voiceTitle: voiceSelector };
+      assignLineVoice(dialogueReview.missing, lineNumber, speaker, voice);
+      await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
+      const pending = listItemsNeedingVoice(dialogueReview.missing, await getVoiceAssignments(chatId), findCharacterVoice);
+      await send(chatId, "Голос назначен только реплике " + lineNumber +
+        ".\nГоворящий: " + speaker + "\nГолос: " + (voice.voiceTitle || voice.referenceId) +
+        "\nОсталось реплик без голоса: " + pending.length + ".");
       return res.status(200).send("ok");
     }
     if (text === "/upload") {
@@ -2457,7 +2564,7 @@ module.exports = async (req, res) => {
       return;
     }
     if (text === "/help") {
-      await send(chatId, "Команды:\n/upload — загрузить большое аудио без нарезки\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты\n/select 1,3-5 — выбрать реплики для генерации\n/deselect 2,4 — снять выбор\n/fixspeakers — массово исправить говорящих (номер — персонаж, по одной строке)\n/selectall — выбрать все\n/deselectall — снять выбор со всех\n/selection — показать выбранные\n/resetselection — вернуть генерацию всех найденных\n/generate — озвучить выбранные реплики\n/redo номер[.часть] | инструкция — перегенерировать одну фразу с новой подачей\n/acceptreview номер | Персонаж — принять реплику из проверки с известным говорящим\n/listen — прослушать уже созданные фрагменты\n/assemble — проверить и собрать аудиокнигу\n/voices [поиск] — каталог голосов Fish Audio\n/setvoice Персонаж | ID | алиасы — назначить голос\n/characters — список назначений\n/unsetvoice Персонаж — сбросить назначение\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
+      await send(chatId, "Команды:\n/dialogue — выделить реплики из текста главы без аудио\n/pendingvoices — список реплик без голоса\n/voices [поиск] — каталог твоих голосов Fish Audio\n/setlinevoice номер | имя | номер_голоса — назначить голос конкретной реплике\n/upload — загрузить большое аудио без нарезки\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты\n/select 1,3-5 — выбрать реплики для генерации\n/deselect 2,4 — снять выбор\n/fixspeakers — массово исправить говорящих (номер — персонаж, по одной строке)\n/selectall — выбрать все\n/deselectall — снять выбор со всех\n/selection — показать выбранные\n/resetselection — вернуть генерацию всех найденных\n/generate — озвучить выбранные реплики\n/redo номер[.часть] | инструкция — перегенерировать одну фразу с новой подачей\n/acceptreview номер | Персонаж — принять реплику из проверки с известным говорящим\n/listen — прослушать уже созданные фрагменты\n/assemble — проверить и собрать аудиокнигу\n/voices [поиск] — каталог голосов Fish Audio\n/setvoice Персонаж | ID | алиасы — назначить голос\n/characters — список назначений\n/unsetvoice Персонаж — сбросить назначение\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
       return res.status(200).send("ok");
     }
     if (text === "/status") {
