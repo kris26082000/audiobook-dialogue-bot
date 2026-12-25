@@ -111,8 +111,12 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
     if (target.length === 1) return { speaker: target[0], confidence: 0.9, source: "reply-to-addressed-character" };
   }
 
-  if ((new RegExp(WB + "(?:сказал|ответил|прошептал|крикнул|рявкнул|позвал|усмехнулся|хмыкнул)" + WE + "\\s+он" + WE, "iu").test(asideText) ||
-       new RegExp(WB + "он" + WE + "\\s+(?:коснулся|провел|провёл|дотронулся|обнял|поднял|качнул)" + WE, "iu").test(asideText)) && contextSpeaker) {
+  const malePronounAction = (new RegExp(WB + "(?:сказал|ответил|прошептал|крикнул|рявкнул|позвал|усмехнулся|хмыкнул)" + WE + "\\s+он" + WE, "iu").test(asideText) ||
+    new RegExp(WB + "он" + WE + "\\s+(?:коснулся|провел|провёл|дотронулся|обнял|поднял|качнул)" + WE, "iu").test(asideText));
+  if (malePronounAction && lastSpeaker && lastSpeaker !== "Гермиона") {
+    return { speaker: lastSpeaker, confidence: 0.88, source: "male-pronoun-dialogue-continuity" };
+  }
+  if (malePronounAction && contextSpeaker) {
     return { speaker: contextSpeaker, confidence: 0.88, source: "male-pronoun-context" };
   }
 
