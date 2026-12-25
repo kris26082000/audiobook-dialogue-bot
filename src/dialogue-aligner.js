@@ -597,8 +597,14 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
     const anchorWordIndex = nextWordIndex >= 0 ? nextWordIndex : words.length;
     const insertionGroupId = "asr-boundary-" + anchorWordIndex;
 
+    const sourceStart = Number.isFinite(Number(sourceTokens[indices[0]]?.sourceStart))
+      ? Number(sourceTokens[indices[0]].sourceStart) : null;
+    const sourceEnd = Number.isFinite(Number(sourceTokens[indices[indices.length - 1]]?.sourceEnd))
+      ? Number(sourceTokens[indices[indices.length - 1]].sourceEnd) : null;
     const part = {
       spokenText: segment.spokenText,
+      sourceStart,
+      sourceEnd,
       insertAtMs: Number.isFinite(insertAtMs) ? Math.max(0, Math.round(insertAtMs)) : null,
       before,
       after,
@@ -633,6 +639,8 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
       text: segment.spokenText,
       spokenText: segment.spokenText,
       sourceExcerpt: segment.sourceLine,
+      sourceStart,
+      sourceEnd,
       speaker: segment.speaker,
       speakerConfidence: segment.speakerConfidence,
       speakerSource: segment.speakerSource,
