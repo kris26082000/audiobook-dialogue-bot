@@ -1341,6 +1341,8 @@ async function runAssembly(chatId) {
             replaceUntilMs: Number(segment.replaceUntilMs ?? timestamp),
             // Add one second only after the final segment of a complete dialogue item.
             pauseAfterMs: j === segments.length - 1 ? 1000 : 0,
+            insertionGroupId: segment.insertionGroupId || item.insertionGroupId || null,
+            chapterOrder: Number(segment.chapterOrder ?? item.chapterOrder ?? clipNumber),
             bytes
           });
         } catch (error) {
