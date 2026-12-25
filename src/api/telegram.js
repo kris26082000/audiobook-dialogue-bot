@@ -2301,5 +2301,6 @@ module.exports = async (req, res) => {
 
 module.exports.processUploadedAudio = processUploadedAudio;
 module.exports.getAlignmentSnapshot = getAlignmentSnapshot;
+module.exports.runAlignment = runAlignment;
 module.exports.__test = { buildChapterChunks, normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, rejectRepeatedDialogueCandidates, deduplicateReviewItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, shouldRetryAlignment, makeModerationReview, splitTimedTextLines, formatTimedWords, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath, alignChapterToTranscript, calculateInsertionPauses, validateAssemblyClips };
 module.exports.config = { maxDuration: 300 };

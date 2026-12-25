@@ -6,6 +6,7 @@ const { verifyUploadToken } = require("./src/upload-auth");
 const PORT = Number(process.env.PORT || 3000);
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_UPLOAD_BYTES = 250 * 1024 * 1024;
+const alignmentRuns = new Map();
 
 const UPLOAD_HTML = `<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -43,6 +44,66 @@ button.addEventListener("click",()=>{
 </script></body></html>`;
 
 const server = http.createServer(async (req, res) => {
+
+
+  if (req.method === "GET" &&
+      (req.url.startsWith("/internal/run-alignment") || req.url.startsWith("/internal/alignment-run-status"))) {
+    const expected = String(process.env.TELEGRAM_WEBHOOK_SECRET || "");
+    const authorization = String(req.headers.authorization || "");
+    const supplied = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+    const expectedBytes = Buffer.from(expected);
+    const suppliedBytes = Buffer.from(supplied);
+    if (!expected || expectedBytes.length !== suppliedBytes.length ||
+        !crypto.timingSafeEqual(expectedBytes, suppliedBytes)) {
+      res.writeHead(404, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+      res.end("Not Found");
+      return;
+    }
+    const url = new URL(req.url, "http://localhost");
+    const chatId = url.searchParams.get("chatId") || "";
+    if (!/^\d+$/.test(chatId)) {
+      res.writeHead(400, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+      res.end(JSON.stringify({ error: "A numeric chatId is required." }));
+      return;
+    }
+    if (url.pathname === "/internal/run-alignment") {
+      const current = alignmentRuns.get(chatId);
+      if (current && current.status === "running") {
+        res.writeHead(409, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+        res.end(JSON.stringify({ error: "Alignment is already running.", startedAt: current.startedAt }));
+        return;
+      }
+      const run = { status: "running", startedAt: new Date().toISOString(), completedAt: null, error: null, summary: null };
+      alignmentRuns.set(chatId, run);
+      Promise.resolve().then(() => handler.runAlignment(chatId)).then(alignment => {
+        run.status = "completed";
+        run.completedAt = new Date().toISOString();
+        run.summary = {
+          candidateCount: (alignment.missing || []).length,
+          reviewCount: (alignment.review || []).length,
+          chunkCount: alignment.chunkCount || null,
+          stats: alignment.stats || null
+        };
+      }).catch(error => {
+        run.status = "failed";
+        run.completedAt = new Date().toISOString();
+        run.error = String(error.message || error).slice(0, 500);
+        console.error("Internal alignment run failed:", error);
+      });
+      res.writeHead(202, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+      res.end(JSON.stringify({ status: run.status, startedAt: run.startedAt }));
+      return;
+    }
+    const run = alignmentRuns.get(chatId);
+    if (!run) {
+      res.writeHead(404, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+      res.end(JSON.stringify({ status: "not_found" }));
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+    res.end(JSON.stringify(run));
+    return;
+  }
 
   if (req.method === "GET" && req.url.startsWith("/internal/alignment-check")) {
     const expected = String(process.env.TELEGRAM_WEBHOOK_SECRET || "");
