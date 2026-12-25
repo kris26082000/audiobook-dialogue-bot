@@ -195,30 +195,65 @@ function extractChapterDialogue(chapterText) {
     return ATTRIBUTION_VERB.test(text) &&
       /(?:он|она|мужчина|парень|девушка|пожирател|мальсибер|ургхарт|драко|гермион|эсма|толганай|флинт|малфой)/iu.test(text);
   };
+  const isNarrativeClause = value => {
+    const text = normalizeToken(value).trim();
+    const hasNarrativeSubject = /^(?:он|она|они|его|ее|её|гермион|драко|малфой|мальсибер|ургхарт|девушка|мужчина|парень|та|тот|все еще|всё еще|внезапно|черт|трель|губы|взгляд|это|потому что)/iu.test(text);
+    const hasNarrativeAction = /(?:\\bбыл[аи]?\\b|\\bзнал[аи]?\\b|\\bвидел[аи]?\\b|\\bполучил[аи]?\\b|\\bмогл[аи]?\\b|\\bкоснул[асься]?\\b|\\bпровел[аи]?\\b|\\bвернул[ась]?\\b|\\bзаметил[аи]?\\b|\\bсмотрел[аи]?\\b|\\bсжал[аи]?\\b|\\bсделал[аи]?\\b|\\bначал[аи]?\\b|\\bрассмеял[асься]?\\b|\\bподстегнул[аи]?\\b|\\bговорил[аи]?\\b|\\bперевел[аи]?\\b|\\bподнял[аи]?\\b|\\bотступил[аи]?\\b|\\bдёрнул[аи]?\\b|\\bдернул[аи]?\\b|\\bвернулась\\b|\\bвернулось\\b)/iu.test(text);
+    return hasNarrativeSubject && hasNarrativeAction;
+  };
+  const splitTrailingNarration = value => {
+    const text = String(value || "").trim();
+    const boundary = /([.!?…])\\s+(?=(?:он|она|они|его|ее|её|гермиона|драко|малфой|мальсибер|ургхарт|черт|трель|внезапно|губы|взгляд|это|потому)\\b)/giu;
+    let match;
+    while ((match = boundary.exec(text)) !== null) {
+      const speech = text.slice(0, match.index + match[1].length).trim();
+      const narration = text.slice(boundary.lastIndex).trim();
+      if (speech && narration && isNarrativeClause(narration)) return [speech, narration];
+    }
+    return [text];
+  };
 
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
     const line = lines[lineIndex];
     if (!line.trim()) continue;
-    const startsWithDash = /^\s*[—–]/u.test(line);
-    const dialogueSource = startsWithDash ? line.replace(/^\s*[—–]\s*/u, "") : line;
-    const parts = dialogueSource.split(/\s*[—–]\s*/u);
-    if (parts.length === 1) {
+    const startsWithDash = /^\\s*[—–]/u.test(line);
+    const dialogueSource = startsWithDash ? line.replace(/^\\s*[—–]\\s*/u, "") : line;
+    const rawParts = dialogueSource.split(/\\s*[—–]\\s*/u);
+    if (rawParts.length === 1) {
       tokenizeSourceText(line, "narration", null, lineIndex, tokens);
       previousNarration.push(line);
       if (previousNarration.length > 4) previousNarration.shift();
       continue;
     }
 
-    // A wrapped PDF/Pages paragraph can continue with narration and only then
-    // introduce a dialogue dash. Do not require the dash to be column one.
-    const kinds = parts.map((part, partIndex) => {
+    // Wrapped text can place the dialogue dash after narration. Classify each
+    // dash-delimited clause, then split a clear narration tail from an utterance.
+    const parts = [];
+    const kinds = [];
+    for (let partIndex = 0; partIndex < rawParts.length; partIndex++) {
+      const rawPart = rawParts[partIndex].trim();
       let isDialogue = startsWithDash ? partIndex % 2 === 0 : partIndex % 2 === 1;
-      if (isAttributionClause(part)) isDialogue = false;
-      if (partIndex + 1 < parts.length && isAttributionClause(parts[partIndex + 1])) {
+      const attribution = isAttributionClause(rawPart);
+      const narration = isNarrativeClause(rawPart);
+      if (attribution || narration) isDialogue = false;
+      if (partIndex + 1 < rawParts.length &&
+          isAttributionClause(rawParts[partIndex + 1]) && !narration) {
         isDialogue = true;
       }
-      return isDialogue ? "dialogue" : "narration";
-    });
+      if (isDialogue) {
+        const split = splitTrailingNarration(rawPart);
+        if (split.length === 2) {
+          parts.push(split[0], split[1]);
+          kinds.push("dialogue", "narration");
+        } else {
+          parts.push(rawPart);
+          kinds.push("dialogue");
+        }
+      } else {
+        parts.push(rawPart);
+        kinds.push("narration");
+      }
+    }
 
     const asides = parts.filter((part, index) => kinds[index] === "narration" && part.trim());
     const followingNarration = [];
