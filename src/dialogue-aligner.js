@@ -113,25 +113,32 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
 
   const malePronounAction = (new RegExp(WB + "(?:сказал|ответил|прошептал|крикнул|рявкнул|позвал|усмехнулся|хмыкнул)" + WE + "\\s+он" + WE, "iu").test(asideText) ||
     new RegExp(WB + "он" + WE + "\\s+(?:коснулся|провел|провёл|дотронулся|обнял|поднял|качнул)" + WE, "iu").test(asideText));
+  const identifiedAfterPronoun = malePronounAction ? lastCharacterName(asideText) : null;
+  if (identifiedAfterPronoun && identifiedAfterPronoun !== lastSpeaker) {
+    return { speaker: identifiedAfterPronoun, confidence: 0.92, source: "pronoun-following-identification" };
+  }
   if (malePronounAction && lastSpeaker && lastSpeaker !== "Гермиона") {
-    return { speaker: lastSpeaker, confidence: 0.88, source: "male-pronoun-dialogue-continuity" };
+    return { speaker: lastSpeaker, confidence: 0.9, source: "male-pronoun-dialogue-continuity" };
   }
   if (malePronounAction && contextSpeaker) {
     return { speaker: contextSpeaker, confidence: 0.88, source: "male-pronoun-context" };
   }
 
   if (new RegExp(WB + "(?:мужчина|парень)" + WE, "iu").test(asideText)) {
+    if (lastSpeaker && lastSpeaker !== "Гермиона") {
+      return { speaker: lastSpeaker, confidence: 0.9, source: "same-male-speaker-continuity" };
+    }
     if (lastSpeaker === "Гермиона" && lastNonHero) {
       return { speaker: lastNonHero, confidence: 0.86, source: "dialogue-continuity" };
     }
-    if (contextSpeaker && contextSpeaker !== lastSpeaker) {
+    if (contextSpeaker && contextSpeaker !== "Гермиона") {
       return { speaker: contextSpeaker, confidence: 0.87, source: "adjacent-narration" };
     }
     if (lastNonHero) return { speaker: lastNonHero, confidence: 0.8, source: "scene-continuity" };
   }
 
   if (new RegExp(WB + "(?:услышала|услышал|послышался)" + WE, "iu").test(asideText) && (lastNonHero || contextSpeaker || followingNarration.length)) {
-    const heardSpeaker = (followingNarration.length && lastCharacterName(followingNarration[0])) || contextSpeaker || lastNonHero;
+    const heardSpeaker = (followingNarration.length && lastCharacterName(followingNarration[0])) || lastNonHero || contextSpeaker;
     if (heardSpeaker) return { speaker: heardSpeaker, confidence: 0.89, source: "heard-voice-following-identification" };
   }
 
@@ -281,13 +288,6 @@ function extractChapterDialogue(chapterText) {
       if (followingNarration.length >= 3) break;
     }
     const context = previousNarration.concat(asides, followingNarration).join(" ");
-    const resolved = inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarration);
-    const deliveryDirection = inferDeliveryDirection(asides);
-
-    if (resolved.speaker && resolved.confidence >= 0.85) {
-      lastSpeaker = resolved.speaker;
-      if (resolved.speaker !== "Гермиона") lastNonHero = resolved.speaker;
-    }
 
     for (let partIndex = 0; partIndex < parts.length; partIndex++) {
       const part = parts[partIndex].trim();
@@ -295,6 +295,17 @@ function extractChapterDialogue(chapterText) {
       if (kinds[partIndex] === "narration") {
         tokenizeSourceText(part, "narration", null, lineIndex, tokens);
         continue;
+      }
+      // An attribution clause after a spoken span belongs to that span.
+      // Resolve each turn separately so one paragraph can contain several speakers.
+      const nextAside = partIndex + 1 < parts.length && kinds[partIndex + 1] === "narration"
+        ? parts[partIndex + 1] : "";
+      const localAsides = nextAside ? [nextAside] : [];
+      const resolved = inferSpeaker(localAsides, context, lastSpeaker, lastNonHero, followingNarration);
+      const deliveryDirection = inferDeliveryDirection(localAsides);
+      if (resolved.speaker && resolved.confidence >= 0.85) {
+        lastSpeaker = resolved.speaker;
+        if (resolved.speaker !== "Гермиона") lastNonHero = resolved.speaker;
       }
       const segment = {
         id: segments.length,
