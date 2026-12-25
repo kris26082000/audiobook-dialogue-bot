@@ -538,6 +538,7 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
       chapterTokens: n,
       transcriptWords: m,
       lcsMatches: dp[0],
+      transcriptCoverage: Number((dp[0] / Math.max(1, m)).toFixed(4)),
       narrationTokens,
       narrationMatched,
       narrationCoverage: Number(narrationCoverage.toFixed(4)),
