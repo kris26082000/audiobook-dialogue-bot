@@ -428,7 +428,7 @@ function extractChapterDialogue(chapterText) {
       .map((token, index) => token.spanId === span.id ? index : -1)
       .filter(index => index >= 0);
     if (!spanTokenIndexes.length || spanTokenIndexes.some(index => inventoryKinds.get(index) !== "narration")) continue;
-    const value = normalizeToken(span.text).replace(/^[—–]\\s*/u, "").trim();
+    const value = normalizeToken(span.text).replace(/^[—–]\s*/u, "").trim();
     const attribution = ATTRIBUTION_VERB.test(value) &&
       /(?:он|она|они|мужчина|парень|девушка|мальсибер|пожирател|драко|гермион|эсма|толганай|флинт|малфой)/iu.test(value);
     const narrative = /^(?:(?:и|но|а)\s+)?(?:он|она|они|его|ее|её|гермион|драко|малфой|мальсибер|девушка|мужчина|парень|это|взгляд|губы|качнул|кивнул|поднял|опустил|отступил|улыбнул|усмехнул|посмотрел|повернул)\b/iu.test(value) &&
