@@ -78,7 +78,7 @@ test("does not synthesize dialogue words already present in the transcript", () 
     "— Уходи, — ответил Драко.",
     "Она закрыла дверь."
   ].join("\n");
-  const transcript = words("Она вошла в комнату. сказала Гермиона. Привет. Он повернулся к окну. ответил Драко. Она закрыла дверь.");
+  const transcript = words("Она вошла в комнату. Привет. сказала Гермиона. Он повернулся к окну. Уходи. ответил Драко. Она закрыла дверь.");
 
   const result = alignChapterToTranscript(chapter, transcript);
   assert.equal(result.missing.length, 1);
