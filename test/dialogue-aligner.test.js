@@ -277,3 +277,13 @@ test("identifies Malsiber from the narration immediately following a generic man
   ].join("\n"));
   assert.equal(parsed.segments[0].speaker, "Мальсибер");
 });
+
+
+test("switches speakers at the two attributed turns inside a long exchange", () => {
+  const parsed = extractChapterDialogue([
+    "— Нет, просто, знаешь, не хочу ничего сказать, но только ведь слепой не видел, что вы с Маркусом на ножах, — ответил Ургхарт, маскируя предъяву под светский разговор, — и тут он вдруг резко пропадает. Не знаю ... — У тебя есть потрясающая возможность раскрыть это дело и даже, возможно, получить повышение, — хмыкнул Малфой. — Это твой шанс. Второй, при твоей службе, вряд ли подвернётся, — добавил он напоследок, оборачиваясь через плечо"
+  ].join("\n"));
+  assert.deepEqual(parsed.segments.map(item => item.speaker), [
+    "Ургхарт", "Ургхарт", "Драко", "Драко"
+  ]);
+});
