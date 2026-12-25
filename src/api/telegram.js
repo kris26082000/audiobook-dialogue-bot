@@ -1642,6 +1642,8 @@ async function previewDeterministicAlignment(chatId) {
   // and never calls Fish Audio.
   const parsed = extractChapterDialogue(chapter);
   const alignment = alignChapterToTranscript(chapter, words, { maxCells: 50000000 });
+  markOrderedInsertionGroups(alignment, chapter);
+  rejectCollidingAlignmentItems(alignment, 80);
   const normalize = value => String(value || "").normalize("NFKC")
     .toLocaleLowerCase("ru-RU").replace(/ё/g, "е")
     .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -1689,6 +1691,7 @@ async function previewDeterministicAlignment(chatId) {
     stats: alignment.stats,
     candidateCount: candidates.length,
     reviewCount: review.length,
+    timingConflicts: alignment.timingConflicts || 0,
     unresolvedSpeakerCount: unresolved.length,
     candidates,
     review,
