@@ -1,5 +1,7 @@
 "use strict";
 
+const { inventorySourceText, assertInventoryCoverage } = require("./dialogue-inventory");
+
 const SPEAKER_ALIASES = [
   { label: "Мальсибер", pattern: /мальсибер|пожирател/giu },
   { label: "Ургхарт", pattern: /ургхарт/giu },
@@ -209,7 +211,10 @@ function tokenizeSourceText(value, kind, segment, lineIndex, output) {
 }
 
 function extractChapterDialogue(chapterText) {
-  const lines = String(chapterText || "").split(/\r?\n/);
+  const sourceText = String(chapterText || "");
+  const inventory = inventorySourceText(sourceText);
+  assertInventoryCoverage(sourceText, inventory);
+  const lines = sourceText.split(/\r\n|\n|\r/);
   const tokens = [];
   const segments = [];
   let lastSpeaker = null;
@@ -368,7 +373,22 @@ function extractChapterDialogue(chapterText) {
     if (previousNarration.length > 4) previousNarration = previousNarration.slice(-4);
   }
 
-  return { tokens, segments };
+  // Bind parser output to exact offsets from the lossless inventory.
+  if (tokens.length !== inventory.tokens.length) {
+    throw new Error("Dialogue parser coverage mismatch: parsed token count differs from source inventory.");
+  }
+  for (let index = 0; index < tokens.length; index++) {
+    const parsedToken = tokens[index];
+    const sourceToken = inventory.tokens[index];
+    if (parsedToken.raw !== sourceToken.value) {
+      throw new Error("Dialogue parser coverage mismatch at source token " + index + ".");
+    }
+    parsedToken.sourceStart = sourceToken.start;
+    parsedToken.sourceEnd = sourceToken.end;
+    parsedToken.sourceSpanId = sourceToken.spanId;
+  }
+
+  return { tokens, segments, inventoryCoverage: { complete: true, tokenCount: tokens.length } };
 }
 
 function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
