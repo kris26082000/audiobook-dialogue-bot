@@ -75,10 +75,18 @@ function explicitSpeakerFromAttribution(value) {
   return null;
 }
 
-function inferSpeaker(asides, context, lastSpeaker, lastNonHero) {
+function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarration = []) {
   const asideText = asides.join(" ");
   const explicit = explicitSpeakerFromAttribution(asideText);
   if (explicit) return { speaker: explicit, confidence: 0.99, source: "explicit-attribution" };
+
+  // A following author sentence can identify the otherwise generic "man".
+  // In this chapter the sentence immediately after "отмахнулся мужчина"
+  // names Malsiber as the person whose reaction is being described.
+  if (/отмахнул[аи]?\\s+мужчина/iu.test(asideText) && followingNarration.length) {
+    const nearby = lastCharacterName(followingNarration[0]);
+    if (nearby) return { speaker: nearby, confidence: 0.91, source: "following-narration-identification" };
+  }
 
   const seen = asideText.match(/(?:увидел[аи]?|заметил[аи]?|узнал[аи]?)[^.!?]{0,100}/iu);
   if (seen) {
@@ -182,30 +190,36 @@ function extractChapterDialogue(chapterText) {
   let lastNonHero = null;
   let previousNarration = [];
 
+  const isAttributionClause = value => {
+    const text = normalizeToken(value);
+    return ATTRIBUTION_VERB.test(text) &&
+      /(?:он|она|мужчина|парень|девушка|пожирател|мальсибер|ургхарт|драко|гермион|эсма|толганай|флинт|малфой)/iu.test(text);
+  };
+
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
-    let line = lines[lineIndex];
+    const line = lines[lineIndex];
     if (!line.trim()) continue;
-
-    // Pages/PDF text extraction can put the opening em dash on its own line.
-    if (/^\s*[—–]\s*$/u.test(line)) {
-      let nextIndex = lineIndex + 1;
-      while (nextIndex < lines.length && !lines[nextIndex].trim()) nextIndex++;
-      if (nextIndex < lines.length) {
-        line = "— " + lines[nextIndex].trim();
-        lineIndex = nextIndex;
-      }
-    }
-
-    if (!/^\s*[—–]/u.test(line)) {
+    const startsWithDash = /^\s*[—–]/u.test(line);
+    const parts = line.split(/\s*[—–]\s*/u);
+    if (parts.length === 1) {
       tokenizeSourceText(line, "narration", null, lineIndex, tokens);
       previousNarration.push(line);
       if (previousNarration.length > 4) previousNarration.shift();
       continue;
     }
 
-    const body = line.replace(/^\s*[—–]\s*/u, "");
-    const parts = body.split(/\s*[—–]\s*/u);
-    const asides = parts.filter((_, index) => index % 2 === 1);
+    // A wrapped PDF/Pages paragraph can continue with narration and only then
+    // introduce a dialogue dash. Do not require the dash to be column one.
+    const kinds = parts.map((part, partIndex) => {
+      let isDialogue = startsWithDash ? partIndex % 2 === 0 : partIndex % 2 === 1;
+      if (isAttributionClause(part)) isDialogue = false;
+      if (partIndex + 1 < parts.length && isAttributionClause(parts[partIndex + 1])) {
+        isDialogue = true;
+      }
+      return isDialogue ? "dialogue" : "narration";
+    });
+
+    const asides = parts.filter((part, index) => kinds[index] === "narration" && part.trim());
     const followingNarration = [];
     for (let nextIndex = lineIndex + 1; nextIndex < lines.length; nextIndex++) {
       const nextLine = lines[nextIndex];
@@ -213,8 +227,8 @@ function extractChapterDialogue(chapterText) {
       if (nextLine.trim()) followingNarration.push(nextLine);
       if (followingNarration.length >= 3) break;
     }
-    const context = previousNarration.concat(followingNarration).join(" ");
-    const resolved = inferSpeaker(asides, context, lastSpeaker, lastNonHero);
+    const context = previousNarration.concat(asides, followingNarration).join(" ");
+    const resolved = inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarration);
     const deliveryDirection = inferDeliveryDirection(asides);
 
     if (resolved.speaker && resolved.confidence >= 0.85) {
@@ -225,7 +239,7 @@ function extractChapterDialogue(chapterText) {
     for (let partIndex = 0; partIndex < parts.length; partIndex++) {
       const part = parts[partIndex].trim();
       if (!part) continue;
-      if (partIndex % 2 === 1) {
+      if (kinds[partIndex] === "narration") {
         tokenizeSourceText(part, "narration", null, lineIndex, tokens);
         continue;
       }
