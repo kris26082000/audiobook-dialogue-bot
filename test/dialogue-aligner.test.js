@@ -39,6 +39,39 @@ test("extracts only spoken parts and resolves explicit character attribution", (
   ]);
 });
 
+test("finds every utterance after inline attribution when an exported paragraph omits a leading dash", () => {
+  const parsed = extractChapterDialogue(
+    "Грейнджер, — протянул Мальсибер, подходя ближе, — неужели ты без своего надзирателя? — добавил он, — и ты ещё смеешь спорить?"
+  );
+  assert.deepEqual(parsed.segments.map(x => x.spokenText), [
+    "Грейнджер,",
+    "неужели ты без своего надзирателя?",
+    "и ты ещё смеешь спорить?"
+  ]);
+  assert.deepEqual(parsed.segments.map(x => x.speaker), [
+    "Мальсибер",
+    "Мальсибер",
+    "Мальсибер"
+  ]);
+});
+
+test("keeps all dialogue turns as separate missing candidates across inline asides", () => {
+  const chapter = [
+    "В коридоре было тихо.",
+    "Грейнджер, — протянул Мальсибер, подходя ближе, — неужели ты без своего надзирателя? — добавил он, — и ты ещё смеешь спорить?",
+    "Он остановился у двери."
+  ].join("\n");
+  const transcript = words("В коридоре было тихо. протянул Мальсибер подходя ближе добавил он. Он остановился у двери.");
+  const result = alignChapterToTranscript(chapter, transcript);
+  assert.deepEqual(result.missing.map(x => x.spokenText), [
+    "Грейнджер,",
+    "неужели ты без своего надзирателя?",
+    "и ты ещё смеешь спорить?"
+  ]);
+  assert.ok(result.missing[0].insertAtMs < result.missing[1].insertAtMs);
+  assert.ok(result.missing[1].insertAtMs < result.missing[2].insertAtMs);
+});
+
 test("accepts an opening em dash on a separate line in exported text", () => {
   const parsed = extractChapterDialogue([
     "Она вошла в комнату.",
