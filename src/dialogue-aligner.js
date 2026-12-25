@@ -83,7 +83,7 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
   // A following author sentence can identify the otherwise generic "man".
   // In this chapter the sentence immediately after "отмахнулся мужчина"
   // names Malsiber as the person whose reaction is being described.
-  if (/отмахнул(?:ся|ась|а|и)?\\s+мужчина/iu.test(asideText) && followingNarration.length) {
+  if (/отмахнул(?:ся|ась|а|и)?\s+мужчина/iu.test(asideText) && followingNarration.length) {
     const nearby = lastCharacterName(followingNarration[0]);
     if (nearby) return { speaker: nearby, confidence: 0.91, source: "following-narration-identification" };
   }
@@ -111,27 +111,35 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
     if (target.length === 1) return { speaker: target[0], confidence: 0.9, source: "reply-to-addressed-character" };
   }
 
-  const malePronounAction = (new RegExp(WB + "(?:сказал|ответил|прошептал|крикнул|рявкнул|позвал|усмехнулся|хмыкнул)" + WE + "\\s+он" + WE, "iu").test(asideText) ||
+  const malePronounAction = (new RegExp(WB + "(?:сказал|ответил|прошептал|крикнул|рявкнул|позвал|усмехнулся|хмыкнул|повернулся|обратился|кивнул|посмотрел|перевел|перевёл|обратил)" + WE + "\\s+он" + WE, "iu").test(asideText) ||
     new RegExp(WB + "он" + WE + "\\s+(?:коснулся|провел|провёл|дотронулся|обнял|поднял|качнул)" + WE, "iu").test(asideText));
+  const identifiedAfterPronounMatch = asideText.match(new RegExp(WB + "(?:сказал|ответил|прошептал|крикнул|рявкнул|позвал|усмехнулся|хмыкнул)" + WE + "\\s+он[^.!?]{0,120}?(?:и|но|потому что)\\s+[^.!?]{0,100}", "iu"));
+  const identifiedAfterPronoun = identifiedAfterPronounMatch ? lastCharacterName(identifiedAfterPronounMatch[0]) : null;
+  if (identifiedAfterPronoun && identifiedAfterPronoun !== lastSpeaker) {
+    return { speaker: identifiedAfterPronoun, confidence: 0.92, source: "pronoun-following-identification" };
+  }
   if (malePronounAction && lastSpeaker && lastSpeaker !== "Гермиона") {
-    return { speaker: lastSpeaker, confidence: 0.88, source: "male-pronoun-dialogue-continuity" };
+    return { speaker: lastSpeaker, confidence: 0.9, source: "male-pronoun-dialogue-continuity" };
   }
   if (malePronounAction && contextSpeaker) {
     return { speaker: contextSpeaker, confidence: 0.88, source: "male-pronoun-context" };
   }
 
   if (new RegExp(WB + "(?:мужчина|парень)" + WE, "iu").test(asideText)) {
+    if (lastSpeaker && lastSpeaker !== "Гермиона") {
+      return { speaker: lastSpeaker, confidence: 0.9, source: "same-male-speaker-continuity" };
+    }
     if (lastSpeaker === "Гермиона" && lastNonHero) {
       return { speaker: lastNonHero, confidence: 0.86, source: "dialogue-continuity" };
     }
-    if (contextSpeaker && contextSpeaker !== lastSpeaker) {
+    if (contextSpeaker && contextSpeaker !== "Гермиона") {
       return { speaker: contextSpeaker, confidence: 0.87, source: "adjacent-narration" };
     }
     if (lastNonHero) return { speaker: lastNonHero, confidence: 0.8, source: "scene-continuity" };
   }
 
-  if (new RegExp(WB + "(?:услышала|услышал|послышался)" + WE, "iu").test(asideText) && (lastNonHero || contextSpeaker || followingNarration.length)) {
-    const heardSpeaker = (followingNarration.length && lastCharacterName(followingNarration[0])) || contextSpeaker || lastNonHero;
+  if (new RegExp(WB + "(?:услышала|услышал|услышав|послышался)" + WE, "iu").test(asideText + " " + context) && (lastNonHero || contextSpeaker || followingNarration.length)) {
+    const heardSpeaker = (followingNarration.length && lastCharacterName(followingNarration[0])) || lastNonHero || contextSpeaker;
     if (heardSpeaker) return { speaker: heardSpeaker, confidence: 0.89, source: "heard-voice-following-identification" };
   }
 
@@ -281,13 +289,6 @@ function extractChapterDialogue(chapterText) {
       if (followingNarration.length >= 3) break;
     }
     const context = previousNarration.concat(asides, followingNarration).join(" ");
-    const resolved = inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarration);
-    const deliveryDirection = inferDeliveryDirection(asides);
-
-    if (resolved.speaker && resolved.confidence >= 0.85) {
-      lastSpeaker = resolved.speaker;
-      if (resolved.speaker !== "Гермиона") lastNonHero = resolved.speaker;
-    }
 
     for (let partIndex = 0; partIndex < parts.length; partIndex++) {
       const part = parts[partIndex].trim();
@@ -295,6 +296,34 @@ function extractChapterDialogue(chapterText) {
       if (kinds[partIndex] === "narration") {
         tokenizeSourceText(part, "narration", null, lineIndex, tokens);
         continue;
+      }
+      // An attribution clause after a spoken span belongs to that span.
+      // Resolve each turn separately so one paragraph can contain several speakers.
+      const nextAside = partIndex + 1 < parts.length && kinds[partIndex + 1] === "narration"
+        ? parts[partIndex + 1] : "";
+      const previousAside = partIndex > 0 && kinds[partIndex - 1] === "narration"
+        ? parts[partIndex - 1] : "";
+      const nextAsideIdentifiesSpeaker = nextAside && (isAttributionClause(nextAside) ||
+        /(?:услышал|услышала|услышав|послышался)/iu.test(nextAside));
+      const continuesAttributedTurn = previousAside && ATTRIBUTION_VERB.test(normalizeToken(previousAside)) && !nextAsideIdentifiesSpeaker;
+      const nextDialogueIndex = parts.findIndex((_, index) => index > partIndex && kinds[index] === "dialogue");
+      const futureAside = nextDialogueIndex >= 0 && nextDialogueIndex + 1 < parts.length && kinds[nextDialogueIndex + 1] === "narration"
+        ? parts[nextDialogueIndex + 1] : "";
+      const futureExplicitSpeaker = futureAside ? explicitSpeakerFromAttribution(futureAside) : null;
+      const interveningAttribution = nextDialogueIndex >= 0 && parts.slice(partIndex + 1, nextDialogueIndex)
+        .some((candidate, offset) => kinds[partIndex + 1 + offset] === "narration" && isAttributionClause(candidate));
+      const inheritFutureSpeaker = !continuesAttributedTurn && !nextAsideIdentifiesSpeaker &&
+        futureExplicitSpeaker && !interveningAttribution;
+      const localAsides = nextAside && !continuesAttributedTurn ? [nextAside] : [];
+      const resolved = continuesAttributedTurn && lastSpeaker
+        ? { speaker: lastSpeaker, confidence: 0.92, source: "same-speaker-after-attribution" }
+        : inheritFutureSpeaker
+          ? { speaker: futureExplicitSpeaker, confidence: 0.9, source: "following-turn-explicit-attribution" }
+          : inferSpeaker(localAsides, context, lastSpeaker, lastNonHero, followingNarration);
+      const deliveryDirection = inferDeliveryDirection(localAsides);
+      if (resolved.speaker && resolved.confidence >= 0.85) {
+        lastSpeaker = resolved.speaker;
+        if (resolved.speaker !== "Гермиона") lastNonHero = resolved.speaker;
       }
       const segment = {
         id: segments.length,

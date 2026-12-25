@@ -72,11 +72,10 @@ test("attributes a voice heard by Hermione to the nearby male character", () => 
 
 test("uses following narration to resolve a generic male attribution", () => {
   const parsed = extractChapterDialogue([
-    "— Вряд ли Тёмный Лорд поощряет особое отношение, — сказал Ургхарт.",
-    "Гермиона знала, что Ургхарта душила месть, но Мальсиберу хватило бы её.",
-    "— Тёмный Лорд точно не поощряет пустые речи, — отмахнулся мужчина."
+    "— Тёмный Лорд точно не поощряет пустые речи, — отмахнулся мужчина, по-прежнему не спуская с неё глаз",
+    "Гермиона знала, что Ургхарта душила месть, но Мальсиберу хватило бы её."
   ].join("\n"));
-  assert.equal(parsed.segments[1].speaker, "Мальсибер");
+  assert.equal(parsed.segments[0].speaker, "Мальсибер");
 });
 
 test("global sequence alignment locates every omitted utterance in chapter order", () => {
@@ -244,4 +243,55 @@ test("scans the entire long chapter and keeps dialogue candidates from its final
   assert.equal(parsed.segments[0].spokenText, "Реплика номер 0,");
   assert.equal(parsed.segments.at(-1).spokenText, "Реплика номер 79,");
   assert.equal(parsed.segments.at(-1).lineIndex, 159);
+});
+
+
+test("resolves each speaker independently when several characters speak in one paragraph", () => {
+  const parsed = extractChapterDialogue([
+    "— Как дела в темницах, Ургхарт? — усмехнулась Гермиона, вспоминая их последнюю встречу. — Не скучаешь? Это был её талант, видимо. Выводить из себя так быстро. Губы Ургхарта скривились в гримасе злости",
+    "— Захлопнись, шлюха, — рявкнул он. Кажется, это было правильной болевой точкой",
+    "— Не думаю. Я заметил, как они одновременно исчезли на Рождество, — ответил Мальсибер, не отрывая глаз от девушки. — Вряд ли он подготовил ей рождественский подарок, — с иронией добавил Пожиратель"
+  ].join("\n"));
+  assert.deepEqual(parsed.segments.map(item => item.speaker), [
+    "Гермиона", "Гермиона", "Ургхарт", "Мальсибер", "Мальсибер"
+  ]);
+});
+
+test("keeps Draco as the speaker through intervening references to other characters", () => {
+  const parsed = extractChapterDialogue([
+    "— Ургхарт, какая встреча, — усмехнулся он, и Гермиона получила немыслимое удовольствие от того, что знала: Малфой думал о том же самом. — Не кури рядом с ней, — вдруг резко произнёс Драко, увидев, как клубы дыма от сигары полетели в их сторону. — Ненавижу запах этой дряни на волосах",
+    "Ургхарт сжал губы, никак не прокомментировав, но затушил сигару",
+    "— Точно, — парень дёрнул плечом, будто отгонял невидимых мух. Но Гермиона знала, что отгонял он на самом деле раздражение. — Жаль только, что Флинт не с нами. Вы уже обсудили, где он может быть? До собрания ещё пара дней, а о нём не слышно, — повернулся он к Мальсиберу, будто они не общались пару минут назад",
+    "— Никто не знает, — пожал плечами мужчина, делая глоток из стакана",
+    "— Странно... — протянул Ургхарт"
+  ].join("\n"));
+  assert.deepEqual(parsed.segments.map(item => item.speaker), [
+    "Драко", "Драко", "Драко", "Драко", "Драко", "Мальсибер", "Ургхарт"
+  ]);
+});
+
+test("identifies Malsiber from the narration immediately following a generic man's attribution", () => {
+  const parsed = extractChapterDialogue([
+    "— Тёмный Лорд точно не поощряет пустые речи, — отмахнулся мужчина, по-прежнему не спуская с неё глаз",
+    "Гермиона знала, что Ургхарта душила месть, но Мальсиберу хватило бы её."
+  ].join("\n"));
+  assert.equal(parsed.segments[0].speaker, "Мальсибер");
+});
+
+
+test("switches speakers at the two attributed turns inside a long exchange", () => {
+  const parsed = extractChapterDialogue([
+    "— Нет, просто, знаешь, не хочу ничего сказать, но только ведь слепой не видел, что вы с Маркусом на ножах, — ответил Ургхарт, маскируя предъяву под светский разговор, — и тут он вдруг резко пропадает. Не знаю ... — У тебя есть потрясающая возможность раскрыть это дело и даже, возможно, получить повышение, — хмыкнул Малфой. — Это твой шанс. Второй, при твоей службе, вряд ли подвернётся, — добавил он напоследок, оборачиваясь через плечо"
+  ].join("\n"));
+  assert.deepEqual(parsed.segments.map(item => item.speaker), [
+    "Ургхарт", "Ургхарт", "Драко", "Драко"
+  ]);
+});
+
+
+test("backfills an untagged opening utterance from the following explicit speaker tag", () => {
+  const parsed = extractChapterDialogue([
+    "— Но никто не знает, как она живёт в Мэноре, грязнокровку почти не видно, — они разговаривали о ней так, будто Гермиона здесь не присутствовала вообще. — Вряд ли Тёмный Лорд поощряет особое отношение, — сказал Ургхарт абсолютно неоднозначно"
+  ].join("\n"));
+  assert.deepEqual(parsed.segments.map(item => item.speaker), ["Ургхарт", "Ургхарт"]);
 });
