@@ -305,3 +305,22 @@ test("detects when a short chapter text covers only the beginning of a long reco
   assert.equal(result.stats.narrationCoverage, 1);
   assert.ok(result.stats.transcriptCoverage < 0.6);
 });
+
+test("does not turn narration fragments into spoken dialogue candidates", () => {
+  const parsed = extractChapterDialogue([
+    "— мог.",
+    "— указательный жест. И поворот головы за плечо дал ей увидеть, что показывал он на ширму.",
+    "— он контролировал себя. Пока что. Но Драко чувствовал, как эта грань растворялась. Две стороны одного галлеона, который вертелся на столе.",
+    "— она должна быть хорошенькой, чтобы ему понравиться, ну а потом всё становилось неважным."
+  ].join("\\n"));
+  assert.equal(parsed.segments.length, 0);
+  assert.ok(parsed.tokens.every(token => token.kind === "narration"));
+});
+
+test("preserves explicitly named secondary characters as distinct speakers", () => {
+  const parsed = extractChapterDialogue([
+    "— Я не согласна, — сказала Лавиния."
+  ].join("\\n"));
+  assert.equal(parsed.segments.length, 1);
+  assert.equal(parsed.segments[0].speaker, "Лавиния");
+});
