@@ -1597,6 +1597,116 @@ async function runAssembly(chatId) {
   await sendAudio(chatId, outputKey, "Аудиокнига — собранная глава", "Audiobook Dialogue Bot");
 }
 
+
+async function getAlignmentSnapshot(chatId) {
+  const job = await readJson("jobs/" + chatId + "/active.json");
+  if (!job || job.status !== "done" || !job.id) {
+    throw new Error("Для этого чата нет завершённой задачи распознавания.");
+  }
+  const alignment = await readJson("jobs/" + chatId + "/" + job.id + "-alignment.json");
+  if (!alignment) throw new Error("Для активной задачи ещё нет сохранённого результата /align.");
+  const chapterBytes = await storageRequest("GET", "projects/" + chatId + "/chapter.txt");
+  if (!chapterBytes) throw new Error("Исходный TXT главы не найден.");
+  const parsed = extractChapterDialogue(chapterBytes.toString("utf8"));
+  const normalize = value => String(value || "").normalize("NFKC")
+    .toLocaleLowerCase("ru-RU").replace(/ё/g, "е")
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const canonicalSpeaker = value => {
+    const key = normalize(value);
+    if (/^(?:драко(?: малфой)?|малфой)$/u.test(key)) return "драко";
+    if (/^(?:гермиона(?: грейнджер)?|грейнджер)$/u.test(key)) return "гермиона";
+    if (key.includes("мальсибер") || key === "пожиратель смерти") return "мальсибер";
+    return key;
+  };
+  const dialogue = (parsed.segments || []).map(segment => normalize(segment.spokenText)).filter(Boolean);
+  const missing = Array.isArray(alignment.missing) ? alignment.missing : [];
+  const review = Array.isArray(alignment.review) ? alignment.review : [];
+  const candidates = missing.map((item, index) => {
+    const parts = Array.isArray(item.segments) && item.segments.length ? item.segments : [item];
+    const phrases = parts.map(part => normalize(part.spokenText || "")).filter(Boolean);
+    const parserValidated = phrases.length > 0 && phrases.every(phrase =>
+      dialogue.some(span => (" " + span + " ").includes(" " + phrase + " ")));
+    const times = parts.map(part => Number(part.insertAtMs))
+      .filter(Number.isFinite);
+    const timestampMs = times.length ? Math.min(...times) :
+      (Number.isFinite(Number(item.insertAtMs)) ? Number(item.insertAtMs) : null);
+    return {
+      number: index + 1,
+      speaker: item.speaker || null,
+      timestampMs,
+      text: parts.map(part => String(part.spokenText || "")).filter(Boolean).join(" … "),
+      parserValidated,
+      parts: parts.map(part => ({
+        text: String(part.spokenText || ""),
+        timestampMs: Number.isFinite(Number(part.insertAtMs)) ? Number(part.insertAtMs) : null,
+        hasBeforeAnchor: Boolean(String(part.before || "").trim()),
+        hasAfterAnchor: Boolean(String(part.after || "").trim()),
+        hasAudio: Boolean(part.audioKey)
+      })),
+      confidence: Number.isFinite(Number(item.confidence)) ? Number(item.confidence) : null
+    };
+  });
+  const bySpeakerAndText = new Map();
+  const byText = new Map();
+  for (const candidate of candidates) {
+    const textKey = normalize(candidate.text);
+    const speakerKey = canonicalSpeaker(candidate.speaker);
+    if (!textKey) continue;
+    const key = speakerKey + "|" + textKey;
+    if (!bySpeakerAndText.has(key)) bySpeakerAndText.set(key, []);
+    bySpeakerAndText.get(key).push(candidate.number);
+    if (!byText.has(textKey)) byText.set(textKey, []);
+    byText.get(textKey).push({ number: candidate.number, speaker: candidate.speaker });
+  }
+  const duplicates = [...bySpeakerAndText.entries()]
+    .filter(([, numbers]) => numbers.length > 1)
+    .map(([key, numbers]) => ({ key, numbers }));
+  const sameTextDifferentSpeaker = [...byText.entries()]
+    .filter(([, entries]) => entries.length > 1 && new Set(entries.map(entry => canonicalSpeaker(entry.speaker))).size > 1)
+    .map(([text, entries]) => ({ text, entries }));
+  const genericSpeaker = /^(?:говорящий не определён|неизвестн(?:ый|ая)?(?: парень| мужчина| женщина)?|кто-то|мужчина|женщина|парень|девушка|азиатка|сидящий рядом мужчина)$/iu;
+  const unresolvedSpeakers = candidates
+    .filter(candidate => !candidate.speaker || genericSpeaker.test(candidate.speaker.trim()))
+    .map(candidate => ({ number: candidate.number, speaker: candidate.speaker, text: candidate.text }));
+  const timed = candidates.filter(candidate => Number.isFinite(candidate.timestampMs))
+    .sort((a, b) => a.timestampMs - b.timestampMs);
+  const timingCollisions = [];
+  for (let i = 1; i < timed.length; i++) {
+    if (timed[i].timestampMs - timed[i - 1].timestampMs < 80) {
+      timingCollisions.push({ first: timed[i - 1].number, second: timed[i].number,
+        deltaMs: timed[i].timestampMs - timed[i - 1].timestampMs });
+    }
+  }
+  return {
+    job: { id: job.id, status: job.status, wordCount: job.wordCount || null },
+    alignment: {
+      createdAt: alignment.createdAt || null,
+      method: alignment.method || null,
+      chunkCount: alignment.chunkCount || null,
+      stats: alignment.stats || null,
+      candidateCount: candidates.length,
+      reviewCount: review.length
+    },
+    parser: {
+      dialogueSegmentCount: dialogue.length,
+      inventoryCoverage: parsed.inventoryCoverage || null,
+      rejectedCandidates: candidates.filter(candidate => !candidate.parserValidated)
+        .map(candidate => candidate.number)
+    },
+    duplicates,
+    sameTextDifferentSpeaker,
+    unresolvedSpeakers,
+    timingCollisions,
+    candidates,
+    review: review.map((item, index) => ({
+      number: index + 1,
+      speaker: item.speaker || null,
+      text: String(item.text || item.spokenText || "").slice(0, 500),
+      reason: String(item.reason || "").slice(0, 400)
+    }))
+  };
+}
+
 module.exports = async (req, res) => {
   console.log("Telegram webhook request", { method: req.method, hasBody: Boolean(req.body), hasSecretHeader: Boolean(req.headers["x-telegram-bot-api-secret-token"]) });
   if (req.method !== "POST") return res.status(405).send("Method Not Allowed");
@@ -2154,5 +2264,6 @@ module.exports = async (req, res) => {
 };
 
 module.exports.processUploadedAudio = processUploadedAudio;
+module.exports.getAlignmentSnapshot = getAlignmentSnapshot;
 module.exports.__test = { normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, rejectRepeatedDialogueCandidates, deduplicateReviewItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, shouldRetryAlignment, makeModerationReview, splitTimedTextLines, formatTimedWords, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath, alignChapterToTranscript, calculateInsertionPauses, validateAssemblyClips };
 module.exports.config = { maxDuration: 300 };
