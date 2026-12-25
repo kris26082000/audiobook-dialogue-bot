@@ -20,6 +20,10 @@ function normalizeToken(value) {
     .replace(/ё/g, "е");
 }
 
+function normalizeWordToken(value) {
+  return normalizeToken(value).match(/[\\p{L}\\p{N}]+/u)?.[0] || "";
+}
+
 function characterNames(value) {
   const text = normalizeToken(value);
   const found = [];
@@ -112,7 +116,7 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero) {
     return { speaker: contextSpeaker || lastNonHero, confidence: 0.86, source: "heard-voice" };
   }
 
-  if (contextSpeaker) {
+  if (contextSpeaker && asideText) {
     return { speaker: contextSpeaker, confidence: 0.87, source: "adjacent-narration" };
   }
 
@@ -232,7 +236,7 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
 
   const parsed = extractChapterDialogue(chapterText);
   const sourceTokens = parsed.tokens;
-  const asrTokens = words.map(word => normalizeToken(word.text));
+  const asrTokens = words.map(word => normalizeWordToken(word.text));
   const n = sourceTokens.length;
   const m = asrTokens.length;
   const width = m + 1;
@@ -429,6 +433,7 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
 
 module.exports = {
   normalizeToken,
+  normalizeWordToken,
   extractChapterDialogue,
   alignChapterToTranscript,
   explicitSpeakerFromAttribution,
