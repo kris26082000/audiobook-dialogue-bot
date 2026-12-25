@@ -1775,17 +1775,13 @@ async function buildDeterministicAlignment(chatId) {
 }
 
 async function runAlignment(chatId) {
-  // Two independent passes must agree before a phrase can enter /generate:
-  // YandexGPT identifies omitted direct speech from the chapter context;
-  // deterministic full-sequence alignment verifies that the same words are
-  // actually absent from the timed SpeechKit transcript.
-  const modelAlignment = await runAlignmentLegacy(chatId, { save: false });
-  const deterministicResult = await buildDeterministicAlignment(chatId);
-  const alignment = mergeDualAlignmentResults(deterministicResult.alignment, modelAlignment);
-  alignment.jobId = deterministicResult.job.id;
-  alignment.createdAt = new Date().toISOString();
-  await saveJson("jobs/" + chatId + "/" + deterministicResult.job.id + "-alignment.json", alignment);
-  return alignment;
+  // Safe default: use the existing full-sequence deterministic alignment.
+  // Do not call paid YandexGPT during ordinary /align runs. The dual-consensus
+  // experiment is intentionally disabled until it can reduce review noise
+  // without merging both engines' entire review queues.
+  const result = await buildDeterministicAlignment(chatId);
+  await saveJson("jobs/" + chatId + "/" + result.job.id + "-alignment.json", result.alignment);
+  return result.alignment;
 }
 
 async function previewDeterministicAlignment(chatId) {
