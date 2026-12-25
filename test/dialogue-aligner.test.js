@@ -426,3 +426,12 @@ test("does not assign an unnamed episodic woman to the nearby male character", (
   assert.equal(parsed.segments.length, 1);
   assert.equal(parsed.segments[0].speaker, null);
 });
+
+
+test("does not discard a multiword lowercase utterance after an opening dash", () => {
+  const parsed = extractChapterDialogue([
+    "— и ты ещё смеешь спорить сегодня?"
+  ].join(String.fromCharCode(10)));
+  assert.equal(parsed.segments.length, 1);
+  assert.equal(parsed.segments[0].spokenText, "и ты ещё смеешь спорить сегодня?");
+});
