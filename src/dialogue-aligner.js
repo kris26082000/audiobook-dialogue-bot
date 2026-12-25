@@ -1,5 +1,7 @@
 "use strict";
 
+const { inventorySourceText, assertInventoryCoverage } = require("./dialogue-inventory");
+
 const SPEAKER_ALIASES = [
   { label: "Мальсибер", pattern: /мальсибер|пожирател/giu },
   { label: "Ургхарт", pattern: /ургхарт/giu },
@@ -209,7 +211,10 @@ function tokenizeSourceText(value, kind, segment, lineIndex, output) {
 }
 
 function extractChapterDialogue(chapterText) {
-  const lines = String(chapterText || "").split(/\r?\n/);
+  const sourceText = String(chapterText || "");
+  const inventory = inventorySourceText(sourceText);
+  assertInventoryCoverage(sourceText, inventory);
+  const lines = sourceText.split(/\r\n|\n|\r/);
   const tokens = [];
   const segments = [];
   let lastSpeaker = null;
@@ -368,7 +373,90 @@ function extractChapterDialogue(chapterText) {
     if (previousNarration.length > 4) previousNarration = previousNarration.slice(-4);
   }
 
-  return { tokens, segments };
+  // Bind each parsed token to its original offset. The inventory may contain
+  // words the heuristic parser has not classified yet; retain those separately
+  // instead of crashing or silently pretending they were classified.
+  let inventoryIndex = 0;
+  const classifiedInventoryIndices = new Set();
+  const inventoryKinds = new Map();
+  for (const parsedToken of tokens) {
+    while (inventoryIndex < inventory.tokens.length &&
+      inventory.tokens[inventoryIndex].value !== parsedToken.raw) {
+      inventoryIndex++;
+    }
+    if (inventoryIndex >= inventory.tokens.length) {
+      throw new Error("Dialogue parser emitted a token that is absent from the source inventory.");
+    }
+    const sourceToken = inventory.tokens[inventoryIndex];
+    classifiedInventoryIndices.add(inventoryIndex);
+    inventoryKinds.set(inventoryIndex, parsedToken.kind);
+    inventoryIndex++;
+    parsedToken.sourceStart = sourceToken.start;
+    parsedToken.sourceEnd = sourceToken.end;
+    parsedToken.sourceSpanId = sourceToken.spanId;
+  }
+
+  // Any source words not consumed by the heuristic parser are surfaced as
+  // review fragments later; they must never disappear from both result lists.
+  const unclassifiedSource = [];
+  for (let index = 0; index < inventory.tokens.length;) {
+    if (classifiedInventoryIndices.has(index)) { index++; continue; }
+    const first = inventory.tokens[index];
+    let last = first;
+    let next = index + 1;
+    while (next < inventory.tokens.length &&
+      !classifiedInventoryIndices.has(next) &&
+      inventory.tokens[next].spanId === first.spanId) {
+      last = inventory.tokens[next];
+      next++;
+    }
+    unclassifiedSource.push({
+      text: sourceText.slice(first.start, last.end),
+      start: first.start,
+      end: last.end,
+      lineIndex: first.lineIndex,
+      spanId: first.spanId
+    });
+    index = next;
+  }
+
+  // Dash-delimited spans that the parser classified as narration can still be
+  // dialogue. Keep suspicious non-attribution spans visible for human review.
+  for (const span of inventory.spans) {
+    if (!span.boundaryBefore) continue;
+    const spanTokenIndexes = inventory.tokens
+      .map((token, index) => token.spanId === span.id ? index : -1)
+      .filter(index => index >= 0);
+    if (!spanTokenIndexes.length || spanTokenIndexes.some(index => inventoryKinds.get(index) !== "narration")) continue;
+    const value = normalizeToken(span.text).replace(/^[—–]\s*/u, "").trim();
+    const attribution = ATTRIBUTION_VERB.test(value) &&
+      /(?:он|она|они|мужчина|парень|девушка|мальсибер|пожирател|драко|гермион|эсма|толганай|флинт|малфой)/iu.test(value);
+    const narrative = /^(?:(?:и|но|а)\s+)?(?:он|она|они|его|ее|её|гермион|драко|малфой|мальсибер|девушка|мужчина|парень|это|взгляд|губы|качнул|кивнул|поднял|опустил|отступил|улыбнул|усмехнул|посмотрел|повернул)(?=\s|$)/iu.test(value) &&
+      /(?:коснул|провел|провёл|почувствовал|дёрнул|дернул|посмотрел|повернул|качнул|сказал|ответил|прошептал|спросил|добавил|хохотнул|поднял|опустил|отступил|улыбнул|усмехнул|заметил|увидел)/iu.test(value);
+    if (!attribution && !narrative) {
+      unclassifiedSource.push({
+        text: span.text,
+        start: span.start,
+        end: span.end,
+        lineIndex: span.lineIndex,
+        spanId: span.id,
+        reason: "Фрагмент после тире похож на возможную реплику, но не распознан парсером."
+      });
+    }
+  }
+
+  return {
+    tokens,
+    segments,
+    unclassifiedSource,
+    inventoryCoverage: {
+      complete: true,
+      tokenCount: inventory.tokens.length,
+      classifiedTokenCount: classifiedInventoryIndices.size,
+      unclassifiedTokenCount: inventory.tokens.length - classifiedInventoryIndices.size
+    },
+    sourceInventory: inventory
+  };
 }
 
 function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
@@ -442,7 +530,12 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
   const dialogueCoverage = dialogueMatched / Math.max(1, dialogueTokens);
 
   const missing = [];
-  const review = [];
+  const review = (parsed.unclassifiedSource || []).map(fragment => ({
+    text: fragment.text,
+    reason: fragment.reason || "Фрагмент исходного текста не классифицирован автоматически. Проверьте, не является ли он пропущенной репликой.",
+    sourceStart: fragment.start,
+    sourceEnd: fragment.end
+  }));
   const reliableTranscript = narrationCoverage >= Number(options.minimumNarrationCoverage || 0.85);
 
   for (const segment of parsed.segments) {
