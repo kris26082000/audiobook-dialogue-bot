@@ -117,7 +117,7 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
     if (target.length === 1) return { speaker: target[0], confidence: 0.9, source: "reply-to-addressed-character" };
   }
 
-  const malePronounAction = (new RegExp(WB + SPEECH_VERB + WE + "\\s+он" + WE, "iu").test(asideText) ||
+  const malePronounAction = (new RegExp(WB + "(?:" + SPEECH_VERB + "|повернулся|обратился|кивнул|посмотрел|перевел|перевёл|обратил)" + WE + "\\s+он" + WE, "iu").test(asideText) ||
     new RegExp(WB + "он" + WE + "\\s+(?:коснулся|провел|провёл|дотронулся|обнял|поднял|качнул)" + WE, "iu").test(asideText));
   const identifiedAfterPronounMatch = asideText.match(new RegExp(WB + "(?:сказал|ответил|прошептал|крикнул|рявкнул|позвал|усмехнулся|хмыкнул)" + WE + "\\s+он[^.!?]{0,120}?(?:и|но|потому что)\\s+[^.!?]{0,100}", "iu"));
   const identifiedAfterPronoun = identifiedAfterPronounMatch ? lastCharacterName(identifiedAfterPronounMatch[0]) : null;
