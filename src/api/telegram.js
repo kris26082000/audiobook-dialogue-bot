@@ -1012,7 +1012,19 @@ async function runAlignment(chatId) {
   };
   for (let batchStart = 0; batchStart < chunks.length; batchStart += 3) {
     const batch = chunks.slice(batchStart, batchStart + 3);
-    const results = await Promise.all(batch.map(chunk => runAlignmentSingle(chatId, chunk, transcript, job)));
+    const results = await Promise.all(batch.map(async chunk => {
+      try {
+        return await runAlignmentSingle(chatId, chunk, transcript, job);
+      } catch (error) {
+        return {
+          missing: [],
+          review: [{
+            text: chunk.slice(0, 500),
+            reason: "Не удалось проверить этот фрагмент автоматически: " + String(error.message || error).slice(0, 240)
+          }]
+        };
+      }
+    }));
     for (const part of results) {
       for (const item of (part.missing || [])) {
         const dialogueKey = itemDialogueKey(item);
