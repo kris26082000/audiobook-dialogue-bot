@@ -51,6 +51,7 @@ const BOT_COMMANDS = [
   { command: "selectall", description: "Выбрать все реплики" },
   { command: "deselectall", description: "Снять выбор со всех" },
   { command: "selection", description: "Показать выбранные реплики" },
+  { command: "resetselection", description: "Сбросить выбор реплик" },
   { command: "generate", description: "Сгенерировать реплики" },
   { command: "redo", description: "Перегенерировать одну реплику с новой подачей" },
   { command: "listen", description: "Прослушать готовые фрагменты" },
