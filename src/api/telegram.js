@@ -951,6 +951,113 @@ function validateAndResolveAlignmentAnchors(alignment, transcript) {
   return alignment;
 }
 
+async function runAlignmentSingle(chatId, chapter, transcript, job) {
+  if (!chapter || !transcript || !job) throw new Error("Не переданы данные для прохода сопоставления.");
+  if ((transcript.timedText || transcript.text || "").length > 50000) {
+    throw new Error("Расшифровка слишком длинная для одного прохода. Исходные данные сохранены.");
+  }
+  const prompt = [
+    "Ты редактор аудиокниг и специалист по разметке прямой речи. Сопоставь полный текст главы с транскриптом начитки, в которой некоторые реплики персонажей пропущены.",
+    "Найди ВСЕ отсутствующие в начитке реплики персонажей. Не ограничивай количество результатов: проверь каждую реплику в главе, включая короткие ответы, междометия и отдельные фразы. Не считай различия пунктуации, регистра, сокращений и близкие ASR-ошибки пропусками.",
+    "Не пропускай реплики из-за того, что они похожи на повествование. Но в spokenText и каждом segments[].spokenText включай только дословные слова, которые персонаж произносит вслух. Авторские ремарки, теги речи, действия, жесты, мысли и косвенную речь запрещено включать в синтез. Если в одном фрагменте смешаны речь и ремарка, раздели на отдельные непрерывные сегменты; если нельзя надёжно разделить — отправь в review.",
+    "КРИТИЧЕСКИ ВАЖНО: разделяй прямую речь персонажа и авторскую речь. В text/spokenText включай ТОЛЬКО слова, которые персонаж произносит вслух. Никогда не включай слова автора: 'сказал он', 'протянул Мальсибер', 'подходя ближе', 'усмехнулась Гермиона', 'прошептал', описания жестов, действий, взгляда, эмоций и т.п.",
+    "Пример: '— Грейнджер, — протянул Мальсибер, подходя ближе, — неужели ты без своего надзирателя?' Поле spokenText должно быть ровно 'Грейнджер, неужели ты без своего надзирателя?' Поле sourceExcerpt может содержать весь исходный фрагмент с авторской вставкой, но sourceExcerpt НИКОГДА не синтезируется.",
+    "КРИТИЧЕСКОЕ ПРАВИЛО РАСПОЛОЖЕНИЯ: не объединяй в один аудиофайл части прямой речи, если между ними стоит авторская ремарка, которую чтец произносит в исходной начитке. Для каждой непрерывной отсутствующей части прямой речи создай отдельный объект в segments, со своим точным insertAtMs, before/after и deliveryDirection. Например: «— Грейнджер, — протянул Мальсибер, подходя ближе, — неужели ты без своего надзирателя?» Если транскрипт содержит авторскую фразу «протянул Мальсибер, подходя ближе», а обе части прямой речи отсутствуют, верни ДВА сегмента: «Грейнджер,» с таймкодом ДО слов авторской ремарки и «неужели ты без своего надзирателя?» с таймкодом ПОСЛЕ ремарки. Не ставь обе части в один таймкод и не синтезируй их одним файлом. Если одна часть уже присутствует в транскрипте, не синтезируй её повторно. Слова автора должны остаться в исходной дорожке между вставками.",
+    "Для каждого сегмента найди своё место по локальному сопоставлению слов полного текста с последовательностью timedText. Смотри не только на общий контекст реплики, но и на конкретные соседние слова транскрипта до и после каждого пропущенного сегмента. insertAtMs — время начала ближайшего следующего произнесённого слова из транскрипта; если сегмент должен идти после последнего слова транскрипта, используй endMs последнего слова. Если точную позицию между соседними словами установить нельзя, отправь на review, а не ставь всю реплику в начало.",
+    "Если прямая речь разорвана авторской ремаркой, НЕ объединяй эти части для генерации. Верхнее spokenText может содержать объединённый текст только для контекста, но генерация и монтаж используют исключительно отдельные segments. Если между частями меняется говорящий, создай разные missing-элементы.",
+    "Не включай в spokenText мысли персонажа, внутренний монолог, авторское повествование или косвенную речь. Репликой считается только явно произнесённая прямая речь, обозначенная кавычками/тире или однозначно подтверждённая контекстом.",
+    "Для каждой реплики дополнительно создай поле deliveryDirection — короткую, но конкретную режиссёрскую инструкцию для актёра на русском языке (1–2 предложения). Не ограничивайся названием эмоции: определи характер персонажа в этой сцене, его отношение к собеседнику, скрытое намерение, эмоциональную причину и изменение чувства внутри фразы. Опиши слышимую подачу: темп, высоту и окраску голоса, степень громкости, артикуляцию, паузы и слова для смыслового акцента. Не выдумывай черты характера, которых не подтверждает контекст главы; если данных мало, выбери сдержанную естественную подачу.",
+    "Пример для Мальсибера в реплике 'Грейнджер, неужели ты без своего надзирателя?': 'Он неожиданно замечает Гермиону; первое мгновение — узнавание и живое удивление, затем оно переходит в самоуверенную насмешку и лёгкий провокационный вызов. Имя «Грейнджер» произнеси протяжно, с приподнятой интонацией узнавания; вторую часть — чуть быстрее, с язвительной усмешкой, подчёркивая «надзирателя», но без крика.' Это инструкция, НЕ добавляй её слова в spokenText.",
+    "Учитывай индивидуальную манеру персонажа, его отношения и положение в сцене. Не делай всех персонажей одинаково театральными; эмоция должна быть выразительной, но правдоподобной. Если чувство меняется внутри фразы, укажи последовательность по частям.",
+    "Для КАЖДОГО segments элемента укажи before и after как дословные непрерывные фрагменты именно из транскрипта, непосредственно окружающие место вставки. before — последние слова транскрипта ПЕРЕД вставкой, after — первые слова транскрипта ПОСЛЕ вставки; это могут быть слова авторской ремарки, а не только реплики персонажей. Если вставляемая реплика идёт после ремарки «протянул Мальсибер, подходя ближе», before обязан включать окончание ремарки «подходя ближе», а after — следующие реально произнесённые слова транскрипта. Не ставь before на «Мальсибер», если после него в транскрипте ещё звучит «подходя ближе». Таймкод будет пересчитан программно по началу первого слова after; если after отсутствует, используй endMs последнего слова before. Не угадывай якоря и не используй один общий таймкод для нескольких частей реплики.",
+    "Для каждой реплики определи говорящего по контексту диалога и укажи speaker — имя персонажа так, как оно встречается в главе. Если говорящего нельзя определить уверенно, поставь speaker:null и добавь элемент в review.",
+    "Если нельзя уверенно отделить слова персонажа от авторского текста, не угадывай: отправь фрагмент в review и не включай его в missing.",
+    "Каждый missing обязан иметь segments — массив непрерывных отсутствующих фрагментов, и каждый сегмент должен содержать только реально пропущенные произносимые слова. Верхние text/spokenText могут объединять фрагменты только для контекста; их НЕЛЬЗЯ синтезировать напрямую. sourceExcerpt — полный исходный фрагмент только для контекста, не для озвучивания.",
+    "Если место, сам пропуск или говорящий неуверенные, добавь в review, не выдавай это за подтверждённый пропуск.",
+    "Верни только JSON: {\"missing\":[{\"text\":\"контекст прямой речи\",\"spokenText\":\"текст только для контекста\",\"sourceExcerpt\":\"исходный фрагмент с ремарками\",\"speaker\":\"...\",\"insertAtMs\":12345,\"confidence\":0.95,\"reason\":\"...\",\"deliveryDirection\":\"...\",\"segments\":[{\"spokenText\":\"один непрерывный пропущенный фрагмент\",\"before\":\"дословные слова транскрипта перед вставкой\",\"after\":\"дословные слова транскрипта после вставки\",\"insertAtMs\":12345,\"confidence\":0.95,\"deliveryDirection\":\"...\"}]}],\"review\":[{\"text\":\"...\",\"reason\":\"...\"}]}. Для непрерывной обычной реплики тоже создай один segments элемент.",
+    "\nИСХОДНАЯ ГЛАВА:\n" + chapter,
+    "\nТРАНСКРИПТ С ТАЙМКОДАМИ:\n" + (transcript.timedText || transcript.text)
+  ].join("\n");
+  const folder = (process.env.YANDEX_FOLDER_ID || "").trim();
+  const response = await fetch(YANDEX_GPT, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "Authorization": "Api-Key " + process.env.YANDEX_API_KEY,
+      "OpenAI-Project": folder
+    },
+    body: JSON.stringify({
+      model: "gpt://" + folder + "/yandexgpt-5.1",
+      max_tokens: 8000,
+      temperature: 0,
+      stream: false,
+      messages: [{ role: "user", content: prompt }]
+    })
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error("YandexGPT alignment failed (" + response.status + "): " + JSON.stringify(data).slice(0, 300));
+  let answer = data.choices?.[0]?.message?.content || "";
+  const parseAlignmentJson = value => {
+    const source = String(value || "").replace(/﻿/g, "").trim();
+    const fenced = source.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+    const candidate = fenced ? fenced[1] : source;
+    const start = candidate.indexOf("{");
+    if (start < 0) return null;
+    let depth = 0, quoted = false, escaped = false;
+    for (let i = start; i < candidate.length; i++) {
+      const ch = candidate[i];
+      if (quoted) {
+        if (escaped) escaped = false;
+        else if (ch === "\\") escaped = true;
+        else if (ch === '"') quoted = false;
+        continue;
+      }
+      if (ch === '"') quoted = true;
+      else if (ch === "{") depth++;
+      else if (ch === "}" && --depth === 0) {
+        try {
+          const parsed = JSON.parse(candidate.slice(start, i + 1));
+          if (parsed && Array.isArray(parsed.missing) && Array.isArray(parsed.review)) return parsed;
+        } catch (_) { return null; }
+      }
+    }
+    return null;
+  };
+  let alignment = parseAlignmentJson(answer);
+  if (!alignment) {
+    // Ask the model to repair only its structured output; do not rerun the full chapter analysis.
+    const repairResponse = await fetch(YANDEX_GPT, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "Authorization": "Api-Key " + process.env.YANDEX_API_KEY,
+        "OpenAI-Project": folder
+      },
+      body: JSON.stringify({
+        model: "gpt://" + folder + "/yandexgpt-5.1",
+        max_tokens: 8000,
+        temperature: 0,
+        stream: false,
+        messages: [{ role: "user", content: [
+          "Исправь ответ в строгий валидный JSON без Markdown и пояснений.",
+          "Сохрани все данные и структуру. Обязательные корневые массивы missing и review.",
+          "Каждый missing должен содержать segments как массив. Не додумывай данные.",
+          "Если ответ обрезан и восстановить его нельзя, верни объект с пустым missing и одним review, объясняющим, что исходный ответ повреждён.",
+          "ОТВЕТ ДЛЯ ИСПРАВЛЕНИЯ:",
+          String(answer).slice(0, 24000)
+        ].join("\\n") }]
+      })
+    });
+    const repairedData = await repairResponse.json().catch(() => ({}));
+    if (repairResponse.ok) {
+      answer = repairedData.choices?.[0]?.message?.content || "";
+      alignment = parseAlignmentJson(answer);
+    }
+  }
+  if (!alignment) throw new Error("YandexGPT не смог вернуть полный JSON. Повтори «Поиск реплик»; исходные аудио и текст сохранены.");
+  return alignment;
+}
+
 async function runAlignment(chatId) {
   const activeJobBefore = await readJson("jobs/" + chatId + "/active.json");
   const previousAlignmentKey = activeJobBefore
@@ -975,38 +1082,95 @@ async function runAlignment(chatId) {
       ". Поиск остановлен, чтобы не потерять вторую часть реплик. Отправь полный TXT ещё раз; аудио повторно загружать не нужно."
     );
   }
-  const alignment = alignChapterToTranscript(chapter, transcript.words || []);
-  const transcriptCoverage = Number(alignment.stats.transcriptCoverage || 0);
-  if (transcriptWordCount >= 1000 && transcriptCoverage < 0.65) {
-    throw new Error(
-      "Текст главы покрывает только " + Math.round(transcriptCoverage * 100) + "% распознанной начитки. " +
-      "Похоже, часть текста не загружена или не совпадает с этой записью. Поиск остановлен, чтобы не выдать только первую часть реплик. " +
-      "Проверь, что прикреплён полный текст именно этой главы; аудио повторно загружать не нужно."
-    );
+  const chunkSize = 6500;
+  const overlap = 650;
+  const chunks = [];
+  let cursor = 0;
+  while (cursor < chapter.length) {
+    let end = Math.min(chapter.length, cursor + chunkSize);
+    if (end < chapter.length) {
+      const boundary = chapter.lastIndexOf("\n", end);
+      if (boundary > cursor + Math.floor(chunkSize * 0.65)) end = boundary;
+    }
+    const chunk = chapter.slice(cursor, end).trim();
+    if (chunk) chunks.push(chunk);
+    if (end >= chapter.length) break;
+    cursor = Math.max(cursor + 1, end - overlap);
   }
-  alignment.stats.sourceTextWords = chapterWordCount;
-  alignment.stats.chapterTranscriptRatio = Number(chapterTranscriptRatio.toFixed(3));
+  if (!chunks.length) throw new Error("Текст главы пуст.");
+
+  // Restore the proven 19:10 dialogue-analysis strategy: ask the model to
+  // inspect overlapping chapter chunks, while keeping the newer word-anchor
+  // resolver and collision checks for audio placement.
+  const alignment = { missing: [], review: [], stats: {
+    sourceTextWords: chapterWordCount,
+    transcriptWords: transcriptWordCount,
+    chapterTranscriptRatio: Number(chapterTranscriptRatio.toFixed(3))
+  }};
+  const normalizeDialogueKey = value => String(value || "").normalize("NFKC")
+    .toLocaleLowerCase("ru-RU").replace(/ё/g, "е")
+    .replace(/[^\\p{L}\\p{N}]+/gu, " ").trim();
+  const itemKey = item => {
+    const parts = Array.isArray(item.segments) && item.segments.length
+      ? item.segments.map(part => part.spokenText || "").join(" ")
+      : item.spokenText || item.text || "";
+    return normalizeDialogueKey(parts);
+  };
+  const itemTime = item => {
+    const values = (Array.isArray(item.segments) ? item.segments : [item])
+      .map(part => Number(part.insertAtMs)).filter(Number.isFinite);
+    return values.length ? Math.min(...values) : Number(item.insertAtMs);
+  };
+  for (const chunk of chunks) {
+    try {
+      const part = await runAlignmentSingle(chatId, chunk, transcript, job);
+      for (const item of (part.missing || [])) {
+        const key = itemKey(item);
+        if (!key) continue;
+        const speaker = normalizeDialogueKey(item.speaker);
+        const time = itemTime(item);
+        const duplicate = alignment.missing.findIndex(existing =>
+          itemKey(existing) === key &&
+          normalizeDialogueKey(existing.speaker) === speaker &&
+          (!Number.isFinite(time) || !Number.isFinite(itemTime(existing)) ||
+            Math.abs(time - itemTime(existing)) <= 12000));
+        if (duplicate < 0) alignment.missing.push(item);
+        else {
+          const existing = alignment.missing[duplicate];
+          const count = value => Array.isArray(value.segments) && value.segments.length ? value.segments.length : 1;
+          if (count(item) > count(existing) ||
+              (count(item) === count(existing) && Number(item.confidence || 0) > Number(existing.confidence || 0))) {
+            alignment.missing[duplicate] = item;
+          }
+        }
+      }
+      for (const item of (part.review || [])) {
+        const key = normalizeDialogueKey(item.text);
+        if (key && !alignment.review.some(existing => normalizeDialogueKey(existing.text) === key)) {
+          alignment.review.push(item);
+        }
+      }
+    } catch (error) {
+      // A moderation/API failure in one chunk must not discard successful
+      // results from the rest of the chapter. Keep the affected excerpt visible.
+      alignment.review.push({
+        text: chunk.slice(0, 500),
+        reason: "Не удалось проверить этот фрагмент автоматически: " + String(error.message || error).slice(0, 240)
+      });
+    }
+  }
+
+  validateAndResolveAlignmentAnchors(alignment, transcript);
+  rejectCollidingAlignmentItems(alignment, 80);
   alignment.createdAt = new Date().toISOString();
   alignment.jobId = job.id;
-  alignment.chunkCount = 1;
-
-  console.info("Deterministic monotonic chapter alignment completed", {
+  alignment.chunkCount = chunks.length;
+  console.info("Chunked dialogue analysis completed", {
     chatId,
-    method: alignment.method,
-    ...alignment.stats
+    missing: alignment.missing.length,
+    review: alignment.review.length,
+    chunks: chunks.length
   });
-
-  // If the narration itself does not align well, fail closed: do not generate
-  // dialogue clips from uncertain timestamps.
-  if (Number(alignment.stats?.narrationCoverage || 0) < 0.85) {
-    alignment.review.push(...alignment.missing.map(item => ({
-      text: item.spokenText || item.text || "",
-      reason: "Низкая точность сопоставления авторского повествования с расшифровкой. Реплика оставлена на проверку."
-    })));
-    alignment.missing = [];
-  }
-
-  rejectCollidingAlignmentItems(alignment, 80);
 
   // Reattach generated MP3s only when both the exact spoken text and speaker match.
   if (previousAlignment && Array.isArray(previousAlignment.missing)) {
