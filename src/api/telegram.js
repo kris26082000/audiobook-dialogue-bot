@@ -1382,7 +1382,7 @@ async function runAssembly(chatId) {
             index: clipNumber,
             insertAtMs: timestamp,
             replaceUntilMs: Number(segment.replaceUntilMs ?? timestamp),
-            ...calculateInsertionPauses(segment.naturalPauseBeforeMs),
+            ...calculateInsertionPauses(segment.naturalPauseBeforeMs, 1000, j === segments.length - 1),
             insertionGroupId: segment.insertionGroupId || item.insertionGroupId || null,
             chapterOrder: Number(segment.chapterOrder ?? item.chapterOrder ?? clipNumber),
             bytes
