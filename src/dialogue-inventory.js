@@ -56,7 +56,7 @@ function inventorySourceText(source) {
         boundaryBefore: markers.includes(startInLine) ? content[startInLine] : null
       };
       spans.push(span);
-      const wordPattern = /[\p{L}\p{N}]+(?:[’'\u2019-][\p{L}\p{N}]+)*/gu;
+      const wordPattern = /[\\p{L}\\p{N}]+/gu;
       let word;
       while ((word = wordPattern.exec(span.text)) !== null) {
         tokens.push({
@@ -79,7 +79,7 @@ function inventorySourceText(source) {
 function assertInventoryCoverage(source, inventory) {
   const text = String(source ?? "");
   const expected = [];
-  const pattern = /[\p{L}\p{N}]+(?:[’'\u2019-][\p{L}\p{N}]+)*/gu;
+  const pattern = /[\\p{L}\\p{N}]+/gu;
   let match;
   while ((match = pattern.exec(text)) !== null) {
     expected.push({ value: match[0], start: match.index, end: match.index + match[0].length });
