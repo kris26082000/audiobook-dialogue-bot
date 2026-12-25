@@ -2,13 +2,13 @@
 
 const DEFAULT_PAUSE_MS = 1000;
 
-function calculateInsertionPauses(naturalGapBeforeMs, targetPauseMs = DEFAULT_PAUSE_MS) {
+function calculateInsertionPauses(naturalGapBeforeMs, targetPauseMs = DEFAULT_PAUSE_MS, includeAfterPause = true) {
   const target = Math.max(0, Number(targetPauseMs) || 0);
   const natural = Number(naturalGapBeforeMs);
   const knownNaturalGap = Number.isFinite(natural) && natural >= 0 ? natural : 0;
   return {
     pauseBeforeMs: Math.max(0, Math.round(target - knownNaturalGap)),
-    pauseAfterMs: Math.round(target)
+    pauseAfterMs: includeAfterPause ? Math.round(target) : 0
   };
 }
 
