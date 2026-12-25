@@ -203,7 +203,7 @@ function extractChapterDialogue(chapterText) {
   };
   const splitTrailingNarration = value => {
     const text = String(value || "").trim();
-    const boundary = /([.!?…])\\s+(?=(?:он|она|они|его|ее|её|гермиона|драко|малфой|мальсибер|ургхарт|черт|трель|внезапно|губы|взгляд|это|потому)(?![\\p{L}\\p{N}]))/giu;
+    const boundary = /([.!?…])\\s+(?=(?:он|она|они|его|ее|её|гермиона|драко|малфой|мальсибер|ургхарт|черт|чёрт|трель|внезапно|губы|взгляд|это|потому)(?![\\p{L}\\p{N}]))/giu;
     let match;
     while ((match = boundary.exec(text)) !== null) {
       const speech = text.slice(0, match.index + match[1].length).trim();
