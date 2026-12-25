@@ -1619,6 +1619,88 @@ async function runAssembly(chatId) {
 }
 
 
+
+async function previewDeterministicAlignment(chatId) {
+  const job = await readJson("jobs/" + chatId + "/active.json");
+  if (!job || job.status !== "done" || !job.id || !job.transcriptKey) {
+    throw new Error("Для чата нет завершённой расшифровки.");
+  }
+  const [chapterBytes, transcriptBytes] = await Promise.all([
+    storageRequest("GET", "projects/" + chatId + "/chapter.txt"),
+    storageRequest("GET", job.transcriptKey)
+  ]);
+  if (!chapterBytes || !transcriptBytes) {
+    throw new Error("Не найден исходный текст главы или сохранённая расшифровка.");
+  }
+  const chapter = chapterBytes.toString("utf8");
+  const transcript = JSON.parse(transcriptBytes.toString("utf8"));
+  const words = Array.isArray(transcript.words) ? transcript.words : [];
+  if (!words.length) throw new Error("В сохранённой расшифровке нет слов с таймкодами.");
+
+  // This is a read-only, deterministic preview: it reads the existing TXT and
+  // SpeechKit word timestamps, performs no YandexGPT request, writes no files,
+  // and never calls Fish Audio.
+  const parsed = extractChapterDialogue(chapter);
+  const alignment = alignChapterToTranscript(chapter, words, { maxCells: 50000000 });
+  const normalize = value => String(value || "").normalize("NFKC")
+    .toLocaleLowerCase("ru-RU").replace(/ё/g, "е")
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const canonicalSpeaker = value => {
+    const key = normalize(value);
+    if (/^(?:драко(?: малфой)?|малфой)$/u.test(key)) return "Драко";
+    if (/^(?:гермиона(?: грейнджер)?|грейнджер)$/u.test(key)) return "Гермиона";
+    if (key.includes("мальсибер") || key === "пожиратель смерти") return "Мальсибер";
+    return value || null;
+  };
+  const candidates = (alignment.missing || []).map((item, index) => ({
+    number: index + 1,
+    speaker: canonicalSpeaker(item.speaker),
+    speakerConfidence: item.speakerConfidence ?? null,
+    speakerSource: item.speakerSource || null,
+    timestampMs: item.insertAtMs ?? null,
+    text: item.spokenText || item.text || "",
+    sourceExcerpt: item.sourceExcerpt || "",
+    anchor: {
+      before: item.segments?.[0]?.before || "",
+      after: item.segments?.[0]?.after || "",
+      previousWordIndex: item.segments?.[0]?.previousWordIndex ?? null,
+      nextWordIndex: item.segments?.[0]?.nextWordIndex ?? null
+    }
+  }));
+  const review = (alignment.review || []).map((item, index) => ({
+    number: index + 1,
+    speaker: canonicalSpeaker(item.speaker),
+    text: item.text || "",
+    reason: item.reason || ""
+  }));
+  const unresolved = candidates.filter(item => !item.speaker || !item.speakerConfidence || item.speakerConfidence < 0.85);
+  const hash = crypto.createHash("sha256").update(chapter).digest("hex");
+  return {
+    mode: "read-only-deterministic-preview-no-yandexgpt-no-fish-audio",
+    jobId: job.id,
+    chapterSha256: hash,
+    chapterChars: chapter.length,
+    transcriptWords: words.length,
+    parser: {
+      dialogueSegments: parsed.segments.length,
+      unclassifiedFragments: (parsed.unclassifiedSource || []).length,
+      unresolvedParsedSpeakers: parsed.segments.filter(segment => !segment.speaker || segment.speakerConfidence < 0.85).length
+    },
+    stats: alignment.stats,
+    candidateCount: candidates.length,
+    reviewCount: review.length,
+    unresolvedSpeakerCount: unresolved.length,
+    candidates,
+    review,
+    unclassified: (parsed.unclassifiedSource || []).map(item => ({
+      text: item.text,
+      reason: item.reason || "",
+      sourceStart: item.start,
+      sourceEnd: item.end
+    }))
+  };
+}
+
 async function getAlignmentSnapshot(chatId) {
   const job = await readJson("jobs/" + chatId + "/active.json");
   if (!job || job.status !== "done" || !job.id) {
@@ -2324,6 +2406,7 @@ module.exports = async (req, res) => {
 
 module.exports.processUploadedAudio = processUploadedAudio;
 module.exports.getAlignmentSnapshot = getAlignmentSnapshot;
+module.exports.previewDeterministicAlignment = previewDeterministicAlignment;
 module.exports.runAlignment = runAlignment;
 module.exports.__test = { markOrderedInsertionGroups, buildChapterChunks, normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, rejectRepeatedDialogueCandidates, deduplicateReviewItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, shouldRetryAlignment, makeModerationReview, splitTimedTextLines, formatTimedWords, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath, alignChapterToTranscript, calculateInsertionPauses, validateAssemblyClips };
 module.exports.config = { maxDuration: 300 };
