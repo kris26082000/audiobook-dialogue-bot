@@ -1619,6 +1619,29 @@ async function getAlignmentSnapshot(chatId) {
     return key;
   };
   const dialogue = (parsed.segments || []).map(segment => normalize(segment.spokenText)).filter(Boolean);
+
+  const sourceLines = chapterBytes.toString("utf8").split(/\r\n|\n|\r/);
+  const findSourceContext = value => {
+    const words = normalize(value).split(" ").filter(Boolean);
+    if (words.length < 3) return null;
+    const maxSize = Math.min(6, words.length);
+    for (let size = maxSize; size >= 3; size--) {
+      for (let start = 0; start + size <= words.length; start++) {
+        const phrase = words.slice(start, start + size).join(" ");
+        for (let lineIndex = 0; lineIndex < sourceLines.length; lineIndex++) {
+          if (normalize(sourceLines[lineIndex]).includes(phrase)) {
+            return {
+              lineNumber: lineIndex + 1,
+              matchedPhrase: phrase,
+              text: sourceLines[lineIndex].slice(0, 700)
+            };
+          }
+        }
+      }
+    }
+    return null;
+  };
+
   const missing = Array.isArray(alignment.missing) ? alignment.missing : [];
   const review = Array.isArray(alignment.review) ? alignment.review : [];
   const candidates = missing.map((item, index) => {
@@ -1635,12 +1658,18 @@ async function getAlignmentSnapshot(chatId) {
       speaker: item.speaker || null,
       timestampMs,
       text: parts.map(part => String(part.spokenText || "")).filter(Boolean).join(" … "),
+      sourceExcerpt: String(item.sourceExcerpt || "").slice(0, 700),
+      sourceContext: findSourceContext(parts.map(part => String(part.spokenText || "")).join(" ")),
+      speakerConfidence: Number.isFinite(Number(item.speakerConfidence)) ? Number(item.speakerConfidence) : null,
+      speakerSource: item.speakerSource || null,
       parserValidated,
       parts: parts.map(part => ({
         text: String(part.spokenText || ""),
         timestampMs: Number.isFinite(Number(part.insertAtMs)) ? Number(part.insertAtMs) : null,
         hasBeforeAnchor: Boolean(String(part.before || "").trim()),
         hasAfterAnchor: Boolean(String(part.after || "").trim()),
+        before: String(part.before || "").slice(-120),
+        after: String(part.after || "").slice(0, 120),
         hasAudio: Boolean(part.audioKey)
       })),
       confidence: Number.isFinite(Number(item.confidence)) ? Number(item.confidence) : null
@@ -1702,7 +1731,8 @@ async function getAlignmentSnapshot(chatId) {
       number: index + 1,
       speaker: item.speaker || null,
       text: String(item.text || item.spokenText || "").slice(0, 500),
-      reason: String(item.reason || "").slice(0, 400)
+      reason: String(item.reason || "").slice(0, 400),
+      sourceContext: findSourceContext(item.text || item.spokenText || "")
     }))
   };
 }
