@@ -553,7 +553,7 @@ function rejectCollidingAlignmentItems(alignment, minimumGapMs = 80) {
 function rejectRepeatedDialogueCandidates(alignment) {
   const normalize = value => String(value || "").normalize("NFKC")
     .toLocaleLowerCase("ru-RU").replace(/ё/g, "е")
-    .replace(/[^\\p{L}\\p{N}]+/gu, " ").trim();
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   const groups = new Map();
   (alignment.missing || []).forEach((item, index) => {
     const parts = Array.isArray(item.segments) && item.segments.length ? item.segments : [item];
@@ -585,7 +585,7 @@ function rejectRepeatedDialogueCandidates(alignment) {
 function deduplicateReviewItems(alignment) {
   const normalize = value => String(value || "").normalize("NFKC")
     .toLocaleLowerCase("ru-RU").replace(/ё/g, "е")
-    .replace(/[^\\p{L}\\p{N}]+/gu, " ").trim();
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   const seen = new Set();
   alignment.review = (alignment.review || []).filter(item => {
     const key = normalize(item.text) + "|" + normalize(item.reason);
@@ -2128,5 +2128,5 @@ module.exports = async (req, res) => {
 };
 
 module.exports.processUploadedAudio = processUploadedAudio;
-module.exports.__test = { normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, shouldRetryAlignment, makeModerationReview, splitTimedTextLines, formatTimedWords, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath, alignChapterToTranscript, calculateInsertionPauses, validateAssemblyClips };
+module.exports.__test = { normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, rejectRepeatedDialogueCandidates, deduplicateReviewItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, shouldRetryAlignment, makeModerationReview, splitTimedTextLines, formatTimedWords, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath, alignChapterToTranscript, calculateInsertionPauses, validateAssemblyClips };
 module.exports.config = { maxDuration: 300 };
