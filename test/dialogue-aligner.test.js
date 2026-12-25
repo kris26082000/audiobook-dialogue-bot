@@ -47,7 +47,7 @@ test("global sequence alignment locates every omitted utterance in chapter order
     "— Уходи, — ответил Драко.",
     "Она закрыла дверь."
   ].join("\n");
-  const transcript = words("Она вошла в комнату. Он повернулся к окну. Она закрыла дверь.");
+  const transcript = words("Она вошла в комнату. сказала Гермиона. Он повернулся к окну. ответил Драко. Она закрыла дверь.");
 
   const result = alignChapterToTranscript(chapter, transcript);
   assert.equal(result.stats.narrationCoverage, 1);
@@ -66,7 +66,7 @@ test("does not synthesize dialogue words already present in the transcript", () 
     "— Уходи, — ответил Драко.",
     "Она закрыла дверь."
   ].join("\n");
-  const transcript = words("Она вошла в комнату. Привет. Он повернулся к окну. Она закрыла дверь.");
+  const transcript = words("Она вошла в комнату. сказала Гермиона. Привет. Он повернулся к окну. ответил Драко. Она закрыла дверь.");
 
   const result = alignChapterToTranscript(chapter, transcript);
   assert.equal(result.missing.length, 1);
@@ -100,7 +100,7 @@ test("preserves repeated dialogue at two distinct positions instead of deduplica
     "— Повтор, — сказала Гермиона.",
     "Третий рассказчик замолчал."
   ].join("\n");
-  const transcript = words("Первый рассказчик вошёл. Второй рассказчик вышел. Третий рассказчик замолчал.");
+  const transcript = words("Первый рассказчик вошёл. сказала Гермиона. Второй рассказчик вышел. сказала Гермиона. Третий рассказчик замолчал.");
 
   const result = alignChapterToTranscript(chapter, transcript);
   assert.equal(result.missing.length, 2);
