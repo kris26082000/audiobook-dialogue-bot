@@ -10,7 +10,7 @@ const SPEAKER_ALIASES = [
   { label: "Флинт", pattern: /флинт|маркус/giu }
 ];
 
-const SPEECH_VERB = "(?:сказал[аи]?|ответил[аи]?|протянул[аи]?|прошептал[аи]?|усмехнул[аи]?|хмыкнул[аи]?|спросил[аи]?|крикнул[аи]?|рявкнул[аи]?|буркнул[аи]?|воскликнул[аи]?|добавил[аи]?|позвал[аи]?|бросил[аи]?|подал|отмахнул[аи]?|прыснул[аи]?|произн[её]с|прошипел[аи]?|выкрикнул[аи]?|засмеял[аи]?|хохотнул|предупредил[аи]?|огрызнул[аи]?|пожал)";
+const SPEECH_VERB = "(?:сказал[аи]?|ответил[аи]?|протянул[аи]?|прошептал[аи]?|усмехнул(?:ся|ась|а|и)?|хмыкнул(?:ся|ась|а|и)?|спросил[аи]?|крикнул[аи]?|рявкнул[аи]?|буркнул[аи]?|воскликнул[аи]?|добавил[аи]?|позвал[аи]?|бросил[аи]?|подал|отмахнул(?:ся|ась|а|и)?|прыснул[аи]?|произн[её]с|прошипел[аи]?|выкрикнул[аи]?|засмеял(?:ся|ась|а|и)?|хохотнул|предупредил[аи]?|огрызнул[аи]?|пожал)";
 const WB = "(?<![\\p{L}\\p{N}])";
 const WE = "(?![\\p{L}\\p{N}])";
 const ATTRIBUTION_VERB = new RegExp(WB + SPEECH_VERB + WE, "iu");
@@ -75,10 +75,18 @@ function explicitSpeakerFromAttribution(value) {
   return null;
 }
 
-function inferSpeaker(asides, context, lastSpeaker, lastNonHero) {
+function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarration = []) {
   const asideText = asides.join(" ");
   const explicit = explicitSpeakerFromAttribution(asideText);
   if (explicit) return { speaker: explicit, confidence: 0.99, source: "explicit-attribution" };
+
+  // A following author sentence can identify the otherwise generic "man".
+  // In this chapter the sentence immediately after "отмахнулся мужчина"
+  // names Malsiber as the person whose reaction is being described.
+  if (/отмахнул(?:ся|ась|а|и)?\\s+мужчина/iu.test(asideText) && followingNarration.length) {
+    const nearby = lastCharacterName(followingNarration[0]);
+    if (nearby) return { speaker: nearby, confidence: 0.91, source: "following-narration-identification" };
+  }
 
   const seen = asideText.match(/(?:увидел[аи]?|заметил[аи]?|узнал[аи]?)[^.!?]{0,100}/iu);
   if (seen) {
@@ -103,8 +111,12 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero) {
     if (target.length === 1) return { speaker: target[0], confidence: 0.9, source: "reply-to-addressed-character" };
   }
 
-  if ((new RegExp(WB + "(?:сказал|ответил|прошептал|крикнул|рявкнул|позвал|усмехнулся|хмыкнул)" + WE + "\\s+он" + WE, "iu").test(asideText) ||
-       new RegExp(WB + "он" + WE + "\\s+(?:коснулся|провел|провёл|дотронулся|обнял|поднял|качнул)" + WE, "iu").test(asideText)) && contextSpeaker) {
+  const malePronounAction = (new RegExp(WB + "(?:сказал|ответил|прошептал|крикнул|рявкнул|позвал|усмехнулся|хмыкнул)" + WE + "\\s+он" + WE, "iu").test(asideText) ||
+    new RegExp(WB + "он" + WE + "\\s+(?:коснулся|провел|провёл|дотронулся|обнял|поднял|качнул)" + WE, "iu").test(asideText));
+  if (malePronounAction && lastSpeaker && lastSpeaker !== "Гермиона") {
+    return { speaker: lastSpeaker, confidence: 0.88, source: "male-pronoun-dialogue-continuity" };
+  }
+  if (malePronounAction && contextSpeaker) {
     return { speaker: contextSpeaker, confidence: 0.88, source: "male-pronoun-context" };
   }
 
@@ -118,8 +130,9 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero) {
     if (lastNonHero) return { speaker: lastNonHero, confidence: 0.8, source: "scene-continuity" };
   }
 
-  if (new RegExp(WB + "(?:услышала|услышал|послышался)" + WE, "iu").test(asideText) && (lastNonHero || contextSpeaker)) {
-    return { speaker: lastNonHero || contextSpeaker, confidence: 0.86, source: "heard-voice" };
+  if (new RegExp(WB + "(?:услышала|услышал|послышался)" + WE, "iu").test(asideText) && (lastNonHero || contextSpeaker || followingNarration.length)) {
+    const heardSpeaker = (followingNarration.length && lastCharacterName(followingNarration[0])) || contextSpeaker || lastNonHero;
+    if (heardSpeaker) return { speaker: heardSpeaker, confidence: 0.89, source: "heard-voice-following-identification" };
   }
 
   if (contextSpeaker && asideText) {
@@ -181,31 +194,85 @@ function extractChapterDialogue(chapterText) {
   let lastSpeaker = null;
   let lastNonHero = null;
   let previousNarration = [];
+  let pendingStandaloneDash = false;
+
+  const isAttributionClause = value => {
+    const text = normalizeToken(value);
+    return ATTRIBUTION_VERB.test(text) &&
+      /(?:он|она|мужчина|парень|девушка|пожирател|мальсибер|ургхарт|драко|гермион|эсма|толганай|флинт|малфой)/iu.test(text);
+  };
+  const isNarrativeClause = value => {
+    const text = normalizeToken(value).trim();
+    const hasNarrativeSubject = /^(?:он|она|они|его|ее|её|гермион|драко|малфой|мальсибер|ургхарт|девушка|мужчина|парень|та|тот|все еще|всё еще|внезапно|черт|трель|губы|взгляд|это|потому что)/iu.test(text);
+    const hasNarrativeAction = /(?:был[аи]?|знал[аи]?|видел[аи]?|получил[аи]?|могл[аи]?|коснул[асься]?|провел[аи]?|вернул[ась]?|заметил[аи]?|смотрел[аи]?|сжал[аи]?|сделал[аи]?|начал[аи]?|рассмеял[асься]?|подстегнул[аи]?|говорил[аи]?|перевел[аи]?|поднял[аи]?|отступил[аи]?|дёрнул[аи]?|дернул[аи]?|вернулась|вернулось)/iu.test(text);
+    return hasNarrativeSubject && hasNarrativeAction;
+  };
+  const splitTrailingNarration = value => {
+    const text = String(value || "").trim();
+    const boundary = /([.!?…])\s+(?=(?:он|она|они|его|ее|её|гермиона|драко|малфой|мальсибер|ургхарт|черт|чёрт|трель|внезапно|губы|взгляд|это|потому)(?![\p{L}\p{N}]))/giu;
+    let match;
+    while ((match = boundary.exec(text)) !== null) {
+      const speech = text.slice(0, match.index + match[1].length).trim();
+      const narration = text.slice(boundary.lastIndex).trim();
+      if (speech && narration && isNarrativeClause(narration)) return [speech, narration];
+    }
+    return [text];
+  };
 
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
     let line = lines[lineIndex];
     if (!line.trim()) continue;
-
-    // Pages/PDF text extraction can put the opening em dash on its own line.
-    if (/^\s*[—–]\s*$/u.test(line)) {
-      let nextIndex = lineIndex + 1;
-      while (nextIndex < lines.length && !lines[nextIndex].trim()) nextIndex++;
-      if (nextIndex < lines.length) {
-        line = "— " + lines[nextIndex].trim();
-        lineIndex = nextIndex;
-      }
+    const standaloneDash = /^\s*[—–]\s*$/u.test(line);
+    if (standaloneDash) {
+      pendingStandaloneDash = true;
+      continue;
     }
-
-    if (!/^\s*[—–]/u.test(line)) {
+    const startsWithDash = /^\s*[—–]/u.test(line) || pendingStandaloneDash;
+    pendingStandaloneDash = false;
+    if (/^\s*[—–]/u.test(line)) line = line.replace(/^\s*[—–]\s*/u, "");
+    const dialogueSource = line;
+    const rawParts = dialogueSource.split(/\s*[—–]\s*/u);
+    if (rawParts.length === 1 && !startsWithDash) {
       tokenizeSourceText(line, "narration", null, lineIndex, tokens);
       previousNarration.push(line);
       if (previousNarration.length > 4) previousNarration.shift();
       continue;
     }
 
-    const body = line.replace(/^\s*[—–]\s*/u, "");
-    const parts = body.split(/\s*[—–]\s*/u);
-    const asides = parts.filter((_, index) => index % 2 === 1);
+    // Wrapped text can place the dialogue dash after narration. Classify each
+    // dash-delimited clause, then split a clear narration tail from an utterance.
+    const parts = [];
+    const kinds = [];
+    for (let partIndex = 0; partIndex < rawParts.length; partIndex++) {
+      const rawPart = rawParts[partIndex].trim();
+      const attribution = isAttributionClause(rawPart);
+      const narration = isNarrativeClause(rawPart);
+      const wrappedNarrationContinuation = partIndex === 0 &&
+        previousNarration.length > 0 &&
+        /^[А-ЯЁ][а-яё-]+[.!?…]$/u.test(rawPart) &&
+        /(?:голос|шепот|шёпот|услышал|услышала|послышал|знаком)/iu.test(previousNarration.slice(-2).join(" "));
+      let isDialogue = startsWithDash ? partIndex % 2 === 0 : (partIndex % 2 === 1 || (partIndex === 0 && !narration));
+      if (attribution || narration || wrappedNarrationContinuation) isDialogue = false;
+      if (partIndex + 1 < rawParts.length &&
+          isAttributionClause(rawParts[partIndex + 1]) && !narration) {
+        isDialogue = true;
+      }
+      if (isDialogue) {
+        const split = splitTrailingNarration(rawPart);
+        if (split.length === 2) {
+          parts.push(split[0], split[1]);
+          kinds.push("dialogue", "narration");
+        } else {
+          parts.push(rawPart);
+          kinds.push("dialogue");
+        }
+      } else {
+        parts.push(rawPart);
+        kinds.push("narration");
+      }
+    }
+
+    const asides = parts.filter((part, index) => kinds[index] === "narration" && part.trim());
     const followingNarration = [];
     for (let nextIndex = lineIndex + 1; nextIndex < lines.length; nextIndex++) {
       const nextLine = lines[nextIndex];
@@ -213,8 +280,8 @@ function extractChapterDialogue(chapterText) {
       if (nextLine.trim()) followingNarration.push(nextLine);
       if (followingNarration.length >= 3) break;
     }
-    const context = previousNarration.concat(followingNarration).join(" ");
-    const resolved = inferSpeaker(asides, context, lastSpeaker, lastNonHero);
+    const context = previousNarration.concat(asides, followingNarration).join(" ");
+    const resolved = inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarration);
     const deliveryDirection = inferDeliveryDirection(asides);
 
     if (resolved.speaker && resolved.confidence >= 0.85) {
@@ -225,7 +292,7 @@ function extractChapterDialogue(chapterText) {
     for (let partIndex = 0; partIndex < parts.length; partIndex++) {
       const part = parts[partIndex].trim();
       if (!part) continue;
-      if (partIndex % 2 === 1) {
+      if (kinds[partIndex] === "narration") {
         tokenizeSourceText(part, "narration", null, lineIndex, tokens);
         continue;
       }
