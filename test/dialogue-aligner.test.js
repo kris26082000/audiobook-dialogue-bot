@@ -342,3 +342,21 @@ test("does not let a nearby mention of Hermione override an explicit male speake
   ].join(String.fromCharCode(10)));
   assert.deepEqual(parsed.segments.map(item => item.speaker), ["Мальсибер", "Мальсибер"]);
 });
+
+test("assigns a masculine interruption to the previous male speaker after Hermione's turn", () => {
+  const parsed = extractChapterDialogue([
+    "— Скучала? — спросил Драко.",
+    "— Ты не слышал, о чём вёлся разговор, — сказала Гермиона.",
+    "— И так и есть, Грейнджер! — ответил он."
+  ].join(String.fromCharCode(10)));
+  assert.deepEqual(parsed.segments.map(item => item.speaker), ["Драко", "Гермиона", "Драко"]);
+});
+
+test("does not assign an unnamed episodic woman to the nearby male character", () => {
+  const parsed = extractChapterDialogue([
+    "Мальсибер стоял у бара.",
+    "— Мальчики, вам не нужна компания? — спросила девушка."
+  ].join(String.fromCharCode(10)));
+  assert.equal(parsed.segments.length, 1);
+  assert.equal(parsed.segments[0].speaker, null);
+});
