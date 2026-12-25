@@ -106,6 +106,10 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
     }
   }
 
+  if (new RegExp(WB + "(?:сказал[аи]?|ответил[аи]?|прошептал[аи]?|крикнул[аи]?|рявкнул[аи]?|позвал[аи]?|усмехнул(?:ся|ась|а|и)?)" + WE + "\\s+(?:какая-то\\s+)?(?:женщина|девушка|незнакомка)" + WE, "iu").test(asideText)) {
+    return { speaker: null, confidence: 0, source: "unidentified-female-speaker" };
+  }
+
   if (new RegExp(WB + "(?:сказала|ответила|прошептала|крикнула|рявкнула|позвала|усмехнулась)" + WE + "\\s+она" + WE, "iu").test(asideText)) {
     return { speaker: "Гермиона", confidence: 0.9, source: "female-pronoun-attribution" };
   }
@@ -126,6 +130,9 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
   }
   if (malePronounAction && lastSpeaker && lastSpeaker !== "Гермиона") {
     return { speaker: lastSpeaker, confidence: 0.9, source: "male-pronoun-dialogue-continuity" };
+  }
+  if (malePronounAction && lastSpeaker === "Гермиона" && lastNonHero) {
+    return { speaker: lastNonHero, confidence: 0.88, source: "male-pronoun-after-Hermione-turn" };
   }
   if (malePronounAction && contextSpeaker) {
     return { speaker: contextSpeaker, confidence: 0.88, source: "male-pronoun-context" };
