@@ -56,3 +56,36 @@ test("same spoken phrase at distinct timestamps remains as separate occurrences"
   rejectCollidingAlignmentItems(alignment);
   assert.equal(alignment.missing.length, 2);
 });
+
+
+test("same utterance at distinct source offsets is preserved even at the same ASR anchor", () => {
+  const { rejectRepeatedDialogueCandidates } = require("../src/api/telegram").__test;
+  const alignment = { missing: [
+    { speaker: "Драко", spokenText: "Точно", sourceStart: 120, segments: [
+      { spokenText: "Точно", sourceStart: 120, insertAtMs: 10000 }
+    ]},
+    { speaker: "Малфой", spokenText: "Точно", sourceStart: 900, segments: [
+      { spokenText: "Точно", sourceStart: 900, insertAtMs: 10000 }
+    ]}
+  ], review: [] };
+
+  rejectRepeatedDialogueCandidates(alignment);
+  assert.equal(alignment.missing.length, 2);
+  assert.equal(alignment.review.length, 0);
+});
+
+test("same speaker alias and same source offset are sent to review", () => {
+  const { rejectRepeatedDialogueCandidates } = require("../src/api/telegram").__test;
+  const alignment = { missing: [
+    { speaker: "Драко", spokenText: "Точно", sourceStart: 120, segments: [
+      { spokenText: "Точно", sourceStart: 120, insertAtMs: 10000 }
+    ]},
+    { speaker: "Малфой", spokenText: "Точно", sourceStart: 120, segments: [
+      { spokenText: "Точно", sourceStart: 120, insertAtMs: 10020 }
+    ]}
+  ], review: [] };
+
+  rejectRepeatedDialogueCandidates(alignment);
+  assert.equal(alignment.missing.length, 0);
+  assert.equal(alignment.review.length, 2);
+});
