@@ -461,3 +461,27 @@ test("recovers opening dash-led utterances missed by the dialogue parser from th
   assert.ok(result.review.some(item => item.text === "ну да."));
   assert.equal(result.stats.recoveredFromSourceDiff, 2);
 });
+
+
+test("does not send dash-led author narration fragments to dialogue review", () => {
+  const fragments = [
+    "— нахмурился Драко.",
+    "— Ургхарт довольно быстро понял, к чему клонил Мальсибер, и с каждым их словом Гермиону колотило всё больше.",
+    "— послышался голос из-за ширмы.",
+    "— это получилось максимально пренебрежительно. Убедительно.",
+    "— толкнул он её к стене.",
+    "— произнесла Гермиона спокойно. Со стороны могло показаться, что она выглядела крайне уравновешенно."
+  ];
+  for (const fragment of fragments) {
+    const parsed = extractChapterDialogue(fragment);
+    assert.equal(parsed.unclassifiedSource.length, 0, "narration sent to review: " + fragment);
+    assert.equal(parsed.segments.length, 0, "narration classified as dialogue: " + fragment);
+    assert.ok(parsed.tokens.every(token => token.kind === "narration"));
+  }
+});
+
+test("keeps an actual utterance after a dash eligible for dialogue extraction", () => {
+  const parsed = extractChapterDialogue("— Драко, пожалуйста.");
+  assert.equal(parsed.segments.length, 1);
+  assert.equal(parsed.segments[0].spokenText, "Драко, пожалуйста.");
+});
