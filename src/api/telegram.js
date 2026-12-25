@@ -6,6 +6,7 @@ const { execFile } = require("child_process");
 const { promisify } = require("util");
 const { createUploadToken } = require("../upload-auth");
 const { alignChapterToTranscript, extractChapterDialogue } = require("../dialogue-aligner");
+const { mergeDualAlignmentResults } = require("../dual-consensus");
 const { buildChapterChunks } = require("../chapter-chunks");
 const { markOrderedInsertionGroups } = require("../insertion-groups");
 const { buildTranscriptAnchorIndex, findTranscriptWindow } = require("../transcript-window");
@@ -1054,7 +1055,7 @@ function validateAndResolveAlignmentAnchors(alignment, transcript) {
   return alignment;
 }
 
-async function runAlignmentLegacy(chatId) {
+async function runAlignmentLegacy(chatId, options = {}) {
   // Keep existing generated MP3 references when refreshing text/timing alignment.
   const activeJobBefore = await readJson("jobs/" + chatId + "/active.json");
   const previousAlignmentKey = activeJobBefore
@@ -1335,7 +1336,9 @@ async function runAlignmentLegacy(chatId) {
   combined.createdAt = new Date().toISOString();
   combined.jobId = job.id;
   combined.chunkCount = chunks.length;
-  await saveJson("jobs/" + chatId + "/" + job.id + "-alignment.json", combined);
+  if (options.save !== false) {
+    await saveJson("jobs/" + chatId + "/" + job.id + "-alignment.json", combined);
+  }
   return combined;
 }
 
@@ -1772,9 +1775,17 @@ async function buildDeterministicAlignment(chatId) {
 }
 
 async function runAlignment(chatId) {
-  const result = await buildDeterministicAlignment(chatId);
-  await saveJson("jobs/" + chatId + "/" + result.job.id + "-alignment.json", result.alignment);
-  return result.alignment;
+  // Two independent passes must agree before a phrase can enter /generate:
+  // YandexGPT identifies omitted direct speech from the chapter context;
+  // deterministic full-sequence alignment verifies that the same words are
+  // actually absent from the timed SpeechKit transcript.
+  const modelAlignment = await runAlignmentLegacy(chatId, { save: false });
+  const deterministicResult = await buildDeterministicAlignment(chatId);
+  const alignment = mergeDualAlignmentResults(deterministicResult.alignment, modelAlignment);
+  alignment.jobId = deterministicResult.job.id;
+  alignment.createdAt = new Date().toISOString();
+  await saveJson("jobs/" + chatId + "/" + deterministicResult.job.id + "-alignment.json", alignment);
+  return alignment;
 }
 
 async function previewDeterministicAlignment(chatId) {
