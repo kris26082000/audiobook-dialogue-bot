@@ -114,6 +114,23 @@ test("global sequence alignment locates every omitted utterance in chapter order
   assert.ok(Number.isInteger(result.missing[0].segments[0].nextWordIndex));
 });
 
+test("keeps all dialogue turns as separate missing candidates across inline asides", () => {
+  const chapter = [
+    "В коридоре было тихо.",
+    "Грейнджер, — протянул Мальсибер, подходя ближе, — неужели ты без своего надзирателя? — добавил он, — и ты ещё смеешь спорить?",
+    "Он остановился у двери."
+  ].join("\n");
+  const transcript = words("В коридоре было тихо. протянул Мальсибер подходя ближе добавил он. Он остановился у двери.");
+  const result = alignChapterToTranscript(chapter, transcript);
+  assert.deepEqual(result.missing.map(x => x.spokenText), [
+    "Грейнджер,",
+    "неужели ты без своего надзирателя?",
+    "и ты ещё смеешь спорить?"
+  ]);
+  assert.ok(result.missing[0].insertAtMs < result.missing[1].insertAtMs);
+  assert.ok(result.missing[1].insertAtMs < result.missing[2].insertAtMs);
+});
+
 test("does not synthesize dialogue words already present in the transcript", () => {
   const chapter = [
     "Она вошла в комнату.",
