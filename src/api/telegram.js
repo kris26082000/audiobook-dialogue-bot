@@ -4,6 +4,8 @@ const os = require("os");
 const path = require("path");
 const { execFile } = require("child_process");
 const { promisify } = require("util");
+const { createUploadToken } = require("../upload-auth");
+const { alignChapterToTranscript } = require("../dialogue-aligner");
 const execFileAsync = promisify(execFile);
 let ffmpegPath = null;
 try {
@@ -32,7 +34,7 @@ const BOT_KEYBOARD = {
     [{ text: "Проверка" }, { text: "Расшифровка" }],
     [{ text: "Поиск реплик" }, { text: "Генерация" }],
     [{ text: "Прослушивание" }, { text: "Сборка" }],
-    [{ text: "Голоса" }, { text: "Помощь" }]
+    [{ text: "Голоса" }, { text: "Большое аудио" }, { text: "Помощь" }]
   ],
   resize_keyboard: true,
   is_persistent: true,
@@ -40,6 +42,7 @@ const BOT_KEYBOARD = {
 };
 const BOT_COMMANDS = [
   { command: "status", description: "Проверить распознавание аудио" },
+  { command: "upload", description: "Загрузить аудио больше 20 МБ" },
   { command: "transcript", description: "Показать текст и таймкоды" },
   { command: "align", description: "Найти пропущенные реплики" },
   { command: "generate", description: "Сгенерировать реплики" },
@@ -197,6 +200,7 @@ async function synthesizeFish(text, referenceId, deliveryDirection) {
     body: JSON.stringify({
       text: (deliveryDirection ? "[" + String(deliveryDirection).replaceAll("[", " ").replaceAll("]", " ").replaceAll("<", " ").replaceAll(">", " ").trim().slice(0, 420) + "] " : "") + text,
       reference_id: referenceId,
+      language: "ru",
       format: "mp3",
       mp3_bitrate: 128
     })
@@ -347,6 +351,41 @@ function getAudio(message) {
   return null;
 }
 
+function createLargeUploadUrl(chatId) {
+  const host = process.env.RAILWAY_PUBLIC_DOMAIN || "audiobook-dialogue-bot-production.up.railway.app";
+  const token = createUploadToken(chatId, process.env.TELEGRAM_WEBHOOK_SECRET);
+  return "https://" + host + "/upload?token=" + encodeURIComponent(token);
+}
+
+async function processUploadedAudio(chatId, bytes, name, mimeType) {
+  if (!Buffer.isBuffer(bytes) || !bytes.length) throw new Error("Аудиофайл пуст.");
+  if (bytes.length > 250 * 1024 * 1024) throw new Error("Максимальный размер аудио — 250 МБ.");
+  const safeName = String(name || "audio.mp3").replace(/[^\p{L}\p{N}._-]/gu, "_").slice(0, 100) || "audio";
+  const contentType = String(mimeType || "audio/mpeg").split(";")[0].trim().toLowerCase();
+  if (!contentType.startsWith("audio/") && contentType !== "application/octet-stream") {
+    throw new Error("Поддерживаются только аудиофайлы.");
+  }
+  const jobId = Date.now() + "-" + crypto.randomBytes(4).toString("hex");
+  const objectKey = "telegram/" + chatId + "/" + jobId + "-" + safeName;
+  await uploadToYandex(objectKey, bytes, contentType);
+  const uploadedJob = { id: jobId, chatId, audioKey: objectKey, size: bytes.length, mimeType: contentType,
+    status: "starting", createdAt: new Date().toISOString() };
+  try {
+    const operation = await startSpeechRecognition(objectKey, contentType);
+    uploadedJob.operationId = operation.id;
+    uploadedJob.status = "processing";
+    await saveJson("jobs/" + chatId + "/active.json", uploadedJob);
+    await send(chatId, "Аудио сохранено (" + (bytes.length / 1024 / 1024).toFixed(1) +
+      " МБ). SpeechKit начал распознавание. Когда закончится, отправь /status.");
+  } catch (sttError) {
+    uploadedJob.status = "failed";
+    uploadedJob.error = sttError.message || "неизвестная ошибка";
+    await saveJson("jobs/" + chatId + "/active.json", uploadedJob);
+    await send(chatId, "Аудио сохранено, но распознавание не запустилось: " + uploadedJob.error.slice(0, 700));
+  }
+  return { jobId, status: uploadedJob.status, size: bytes.length };
+}
+
 async function testYandexGPT(chatId) {
   const key = process.env.YANDEX_API_KEY;
   const folder = (process.env.YANDEX_FOLDER_ID || "").trim();
@@ -377,6 +416,335 @@ function normalizeAnchorTokens(value) {
   return String(value || "").normalize("NFKC").toLocaleLowerCase("ru-RU")
     .replace(/ё/g, "е").match(/[\p{L}\p{N}]+/gu) || [];
 }
+
+function splitTimedTextLines(value) {
+  return String(value || "").split(/\r?\n/);
+}
+
+function formatTimedWords(words) {
+  return (Array.isArray(words) ? words : []).map(word =>
+    "[" + (Number(word.startMs || 0) / 1000).toFixed(3) + "s] " + word.text
+  ).join("\n");
+}
+
+function shouldRetryAlignment(finishReason) {
+  // A moderation block is not a malformed JSON response; retrying smaller
+  // fragments cannot make this safe or useful and only wastes paid requests.
+  return finishReason !== "content_filter";
+}
+
+function makeModerationReview(chapter) {
+  return {
+    missing: [],
+    review: [{
+      text: String(chapter || "").trim(),
+      reason: "YandexGPT заблокировал этот фрагмент фильтром безопасности. Автоматически определить реплики здесь не удалось; проверьте вручную."
+    }]
+  };
+}
+
+
+function selectTranscriptWindow(chapterText, words, options = {}) {
+  const tokens = normalizeAnchorTokens(chapterText).filter(token => token.length >= 2);
+  if (!Array.isArray(words) || !words.length) return { start: 0, end: 0, coverage: 0, matched: 0 };
+  const windowSize = Math.min(words.length, Math.max(220, Math.min(520, Math.ceil(tokens.length * 1.65 + 70))));
+  const minStart = Math.max(0, Number(options.minStart) || 0);
+  const transcriptTokens = words.map(word => normalizeAnchorTokens(word.text)[0] || "");
+  const positions = new Map();
+  const frequency = new Map();
+  for (let i = 0; i < transcriptTokens.length; i++) {
+    const token = transcriptTokens[i];
+    if (!token) continue;
+    if (!positions.has(token)) positions.set(token, []);
+    positions.get(token).push(i);
+    frequency.set(token, (frequency.get(token) || 0) + 1);
+  }
+  const lowerBound = (array, value) => {
+    let lo = 0, hi = array.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (array[mid] < value) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const tokenWeight = token => {
+    const count = frequency.get(token) || 0;
+    return count ? Math.log(1 + words.length / (count + 1)) : 0;
+  };
+  const totalWeight = tokens.reduce((sum, token) => sum + tokenWeight(token), 0) || 1;
+  let best = { start: minStart, end: Math.min(words.length, minStart + windowSize), score: -1, matched: 0, coverage: 0 };
+  const lastStart = Math.max(minStart, words.length - windowSize);
+  for (let start = minStart; start <= lastStart; start += 4) {
+    const end = Math.min(words.length, start + windowSize);
+    let cursor = start - 1, score = 0, matched = 0, consecutive = 0, previousToken = "";
+    for (const token of tokens) {
+      const list = positions.get(token);
+      if (!list) { previousToken = ""; continue; }
+      const at = lowerBound(list, cursor + 1);
+      const found = at < list.length ? list[at] : -1;
+      if (found < 0 || found >= end) { previousToken = ""; continue; }
+      score += tokenWeight(token);
+      matched++;
+      if (found === cursor + 1 && previousToken) consecutive++;
+      cursor = found;
+      previousToken = token;
+    }
+    const coverage = matched / Math.max(1, tokens.length);
+    const normalized = score / totalWeight + consecutive / Math.max(1, tokens.length) * 0.35;
+    if (normalized > best.score) best = { start, end, score: normalized, matched, coverage };
+  }
+  return best;
+}
+
+function rejectCollidingAlignmentItems(alignment, minimumGapMs = 80) {
+  const entries = [];
+  (alignment.missing || []).forEach((item, itemIndex) => {
+    const parts = Array.isArray(item.segments) && item.segments.length ? item.segments : [item];
+    parts.forEach((part, partIndex) => {
+      const at = Number(part.insertAtMs);
+      if (Number.isFinite(at)) entries.push({
+        itemIndex, partIndex, at,
+        groupId: part.insertionGroupId || item.insertionGroupId || null,
+        chapterOrder: Number(part.chapterOrder ?? item.chapterOrder ?? itemIndex)
+      });
+    });
+  });
+  entries.sort((a, b) => a.at - b.at || a.chapterOrder - b.chapterOrder);
+  const rejected = new Set();
+  for (let i = 1; i < entries.length; i++) {
+    const previous = entries[i - 1];
+    const current = entries[i];
+    const sameOrderedBoundary = previous.groupId && current.groupId &&
+      previous.groupId === current.groupId && current.chapterOrder > previous.chapterOrder;
+    if (current.at - previous.at < minimumGapMs && !sameOrderedBoundary) {
+      rejected.add(previous.itemIndex);
+      rejected.add(current.itemIndex);
+    }
+  }
+  if (!rejected.size) return alignment;
+  const kept = [];
+  const review = [...(alignment.review || [])];
+  (alignment.missing || []).forEach((item, index) => {
+    if (!rejected.has(index)) { kept.push(item); return; }
+    review.push({
+      text: item.spokenText || item.text || (item.segments || []).map(part => part.spokenText).join(" … "),
+      reason: "Конфликт таймкодов: реплики имеют слишком близкие точки вставки, но не относятся к одной подтверждённой последовательной группе. Нужна проверка."
+    });
+  });
+  alignment.missing = kept;
+  alignment.review = review;
+  alignment.timingConflicts = rejected.size;
+  return alignment;
+}
+
+function tokenizeWithOffsets(value) {
+  const text = String(value || "");
+  const regex = /[\p{L}\p{N}]+/gu;
+  const tokens = [];
+  let match;
+  while ((match = regex.exec(text)) !== null) {
+    tokens.push({
+      raw: match[0],
+      token: match[0].normalize("NFKC").toLocaleLowerCase("ru-RU").replace(/ё/g, "е"),
+      start: match.index,
+      end: match.index + match[0].length
+    });
+  }
+  return tokens;
+}
+function tokenEditDistance(a, b) {
+  let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const current = [i];
+    for (let j = 1; j <= b.length; j++) {
+      current[j] = Math.min(
+        current[j - 1] + 1,
+        previous[j] + 1,
+        previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)
+      );
+    }
+    previous = current;
+  }
+  return previous[b.length];
+}
+// Splits dialogue locally from the chapter excerpt and locates each author aside
+// in the existing word-timed transcript. No extra LLM call is made here.
+function splitDialogueFromSourceExcerpt(item, transcript) {
+  const sourceText = String(item.sourceExcerpt || "");
+  const spokenText = String(item.spokenText || item.text || "");
+  const sourceTokens = tokenizeWithOffsets(sourceText);
+  const spokenTokens = tokenizeWithOffsets(spokenText);
+  if (!sourceTokens.length || !spokenTokens.length || spokenTokens.length > sourceTokens.length) {
+    return { status: "none" };
+  }
+
+  // Find the tightest ordered exact-token embedding of the spoken dialogue in
+  // the source excerpt. Tokens skipped between spoken words are author text.
+  const sourceValues = sourceTokens.map(token => token.token);
+  const spokenValues = spokenTokens.map(token => token.token);
+  const choices = new Array(spokenValues.length);
+  let nextCosts = new Array(sourceValues.length).fill(Infinity);
+
+  for (let i = spokenValues.length - 1; i >= 0; i--) {
+    const costs = new Array(sourceValues.length).fill(Infinity);
+    const rowChoices = new Array(sourceValues.length).fill(-1);
+    let bestFutureCost = Infinity;
+    let bestFutureIndex = -1;
+
+    for (let j = sourceValues.length - 1; j >= 0; j--) {
+      if (sourceValues[j] === spokenValues[i]) {
+        if (i === spokenValues.length - 1) {
+          costs[j] = 0;
+        } else if (bestFutureIndex >= 0) {
+          costs[j] = bestFutureCost - j - 1;
+          rowChoices[j] = bestFutureIndex;
+        }
+      }
+      if (i < spokenValues.length - 1 && Number.isFinite(nextCosts[j])) {
+        const candidateCost = nextCosts[j] + j;
+        if (candidateCost < bestFutureCost) {
+          bestFutureCost = candidateCost;
+          bestFutureIndex = j;
+        }
+      }
+    }
+    choices[i] = rowChoices;
+    nextCosts = costs;
+  }
+
+  let firstIndex = -1;
+  let bestCost = Infinity;
+  for (let j = 0; j < nextCosts.length; j++) {
+    if (nextCosts[j] < bestCost) {
+      bestCost = nextCosts[j];
+      firstIndex = j;
+    }
+  }
+  if (firstIndex < 0 || !Number.isFinite(bestCost)) return { status: "none" };
+
+  const mapping = [firstIndex];
+  for (let i = 1; i < spokenValues.length; i++) {
+    const nextIndex = choices[i - 1][mapping[i - 1]];
+    if (nextIndex < 0) return { status: "none" };
+    mapping.push(nextIndex);
+  }
+
+  const groups = [];
+  let groupStart = 0;
+  for (let i = 1; i < mapping.length; i++) {
+    if (mapping[i] !== mapping[i - 1] + 1) {
+      groups.push({ first: groupStart, last: i - 1 });
+      groupStart = i;
+    }
+  }
+  groups.push({ first: groupStart, last: mapping.length - 1 });
+  if (groups.length < 2) return { status: "none" };
+
+  const asideTexts = [];
+  for (let i = 0; i < groups.length - 1; i++) {
+    const leftSourceIndex = mapping[groups[i].last];
+    const rightSourceIndex = mapping[groups[i + 1].first];
+    const aside = sourceText.slice(sourceTokens[leftSourceIndex].end, sourceTokens[rightSourceIndex].start).trim();
+    if (!tokenizeWithOffsets(aside).length) return { status: "none" };
+    asideTexts.push(aside);
+  }
+
+  const words = Array.isArray(transcript?.words) ? transcript.words : [];
+  if (!words.length) {
+    return { status: "review", reason: "В исходном тексте найдена авторская вставка внутри реплики, но в транскрипте нет пословных таймкодов для её разделения." };
+  }
+  const proposed = Number(item.insertAtMs ?? item.segments?.[0]?.insertAtMs);
+  const spans = [];
+  let minimumStart = 0;
+
+  for (const asideText of asideTexts) {
+    const target = normalizeAnchorTokens(asideText);
+    if (target.length < 2) {
+      return { status: "review", reason: "Авторская вставка слишком короткая для надёжного поиска в транскрипте; реплика не будет озвучена цельным фрагментом." };
+    }
+
+    let best = null;
+    let second = null;
+    const minLength = Math.max(2, target.length - Math.max(1, Math.floor(target.length * 0.25)));
+    const maxLength = target.length + Math.max(1, Math.floor(target.length * 0.25));
+    for (let start = minimumStart; start < words.length; start++) {
+      const startMs = Number(words[start].startMs);
+      if (Number.isFinite(proposed) && Number.isFinite(startMs) && Math.abs(startMs - proposed) > 60000) continue;
+      for (let length = minLength; length <= maxLength && start + length <= words.length; length++) {
+        const candidate = words.slice(start, start + length).map(word => normalizeAnchorTokens(word.text)[0] || "");
+        const distance = tokenEditDistance(target, candidate);
+        const matched = Math.max(target.length, candidate.length) - distance;
+        const requiredMatches = Math.max(2, Math.ceil(target.length * 0.65));
+        if (matched < requiredMatches || distance > Math.max(1, Math.floor(target.length * 0.3))) continue;
+        const score = 1 - distance / Math.max(target.length, candidate.length);
+        const timeDistance = Number.isFinite(proposed) && Number.isFinite(startMs)
+          ? Math.abs(startMs - proposed) : start;
+        const candidateResult = { start, end: start + length - 1, score, timeDistance, distance };
+        const better = !best || candidateResult.score > best.score + 0.0001 ||
+          (Math.abs(candidateResult.score - best.score) <= 0.0001 && candidateResult.timeDistance < best.timeDistance);
+        if (better) {
+          second = best;
+          best = candidateResult;
+        } else if (!second || candidateResult.score > second.score ||
+          (candidateResult.score === second.score && candidateResult.timeDistance < second.timeDistance)) {
+          second = candidateResult;
+        }
+      }
+    }
+
+    if (!best || best.score < 0.6) {
+      return { status: "review", reason: "Авторская вставка найдена в тексте главы, но не удалось уверенно найти её в расшифровке. Реплика не будет озвучена цельным фрагментом." };
+    }
+    if (second && Math.abs(second.score - best.score) < 0.03 &&
+        Math.abs(second.timeDistance - best.timeDistance) > 1500 &&
+        Math.abs(second.timeDistance - best.timeDistance) < 5000) {
+      return { status: "review", reason: "Авторская вставка неоднозначно сопоставляется с несколькими местами расшифровки. Реплика отправлена на проверку." };
+    }
+    if (best.start < minimumStart || (spans.length && best.start <= spans[spans.length - 1].end)) {
+      return { status: "review", reason: "Порядок авторских вставок в расшифровке не совпал с текстом главы. Реплика отправлена на проверку." };
+    }
+    spans.push(best);
+    minimumStart = best.end + 1;
+  }
+
+  const segments = groups.map((group, index) => {
+    const firstSpeechToken = spokenTokens[group.first];
+    const lastSpeechToken = spokenTokens[group.last];
+    const nextGroup = groups[index + 1];
+    const end = nextGroup ? spokenTokens[nextGroup.first].start : spokenText.length;
+    const segmentText = spokenText.slice(firstSpeechToken.start, end).trim();
+    const insertionIndex = index === 0 ? spans[0].start : spans[index - 1].end + 1;
+    const before = words.slice(Math.max(0, insertionIndex - 8), insertionIndex).map(word => word.text).join(" ");
+    const after = words.slice(insertionIndex, insertionIndex + 8).map(word => word.text).join(" ");
+    const insertAtMs = insertionIndex < words.length
+      ? Number(words[insertionIndex].startMs)
+      : Number(words[words.length - 1]?.endMs);
+    return {
+      spokenText: segmentText,
+      before,
+      after,
+      insertAtMs,
+      confidence: Number(item.confidence ?? 0),
+      deliveryDirection: item.deliveryDirection || ""
+    };
+  });
+
+  if (segments.some(segment => !segment.spokenText || !Number.isFinite(segment.insertAtMs))) {
+    return { status: "review", reason: "Не удалось сформировать отдельные текстовые сегменты с надёжными временными точками. Реплика отправлена на проверку." };
+  }
+  for (let i = 1; i < segments.length; i++) {
+    if (segments[i].insertAtMs <= segments[i - 1].insertAtMs) {
+      return { status: "review", reason: "Временные точки частей реплики не идут строго по порядку. Реплика отправлена на проверку." };
+    }
+  }
+  const reconstructed = segments.map(segment => normalizeAnchorTokens(segment.spokenText)).flat().join(" ");
+  if (reconstructed !== spokenValues.join(" ")) {
+    return { status: "review", reason: "После разделения текст реплики не восстановился полностью. Реплика отправлена на проверку." };
+  }
+  return { status: "split", segments };
+}
+
 function resolveSegmentAnchor(segment, transcriptWords) {
   const sourceWords = Array.isArray(transcriptWords) ? transcriptWords : [];
   if (!sourceWords.length) return { ok: false, reason: "В расшифровке нет пословных таймкодов." };
@@ -571,7 +939,6 @@ function validateAndResolveAlignmentAnchors(alignment, transcript) {
 }
 
 async function runAlignment(chatId) {
-  // Keep existing generated MP3 references when refreshing text/timing alignment.
   const activeJobBefore = await readJson("jobs/" + chatId + "/active.json");
   const previousAlignmentKey = activeJobBefore
     ? "jobs/" + chatId + "/" + activeJobBefore.id + "-alignment.json" : null;
@@ -582,284 +949,33 @@ async function runAlignment(chatId) {
   if (!job || job.status !== "done" || !job.transcriptKey) throw new Error("Сначала дождись распознавания аудио: команда /status.");
   const transcriptBytes = await storageRequest("GET", job.transcriptKey);
   if (!transcriptBytes) throw new Error("Файл расшифровки не найден.");
+
   const chapter = chapterBytes.toString("utf8");
   const transcript = JSON.parse(transcriptBytes.toString("utf8"));
-  const chunkSize = 6500;
-  const overlap = 650;
-  const chunks = [];
-  let cursor = 0;
-  while (cursor < chapter.length) {
-    let end = Math.min(chapter.length, cursor + chunkSize);
-    if (end < chapter.length) {
-      const boundary = chapter.lastIndexOf("\n", end);
-      if (boundary > cursor + Math.floor(chunkSize * 0.65)) end = boundary;
-    }
-    const chunk = chapter.slice(cursor, end).trim();
-    if (chunk) chunks.push(chunk);
-    if (end >= chapter.length) break;
-    cursor = Math.max(cursor + 1, end - overlap);
-  }
-  if (!chunks.length) throw new Error("Текст главы пуст.");
-  const combined = { missing: [], review: [] };
-  const normalizeDialogue = value => String(value || "").normalize("NFKC")
-    .toLocaleLowerCase("ru-RU").replace(/ё/g, "е")
-    .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  const itemDialogueKey = item => {
-    const segments = Array.isArray(item.segments) ? item.segments : [];
-    const text = segments.length
-      ? segments.map(segment => normalizeDialogue(segment.spokenText)).filter(Boolean).join(" ")
-      : normalizeDialogue(item.spokenText || item.text);
-    return text;
-  };
-  const itemTimeMs = item => {
-    const times = (Array.isArray(item.segments) ? item.segments : [])
-      .map(segment => Number(segment.insertAtMs))
-      .filter(Number.isFinite);
-    if (times.length) return Math.min(...times);
-    const parentTime = Number(item.insertAtMs);
-    return Number.isFinite(parentTime) ? parentTime : null;
-  };
-  for (let batchStart = 0; batchStart < chunks.length; batchStart += 3) {
-    const batch = chunks.slice(batchStart, batchStart + 3);
-    const results = await Promise.all(batch.map(chunk => runAlignmentSingle(chatId, chunk, transcript, job)));
-    for (const part of results) {
-      for (const item of (part.missing || [])) {
-        const dialogueKey = itemDialogueKey(item);
-        if (!dialogueKey) continue;
-        const speakerKey = normalizeDialogue(item.speaker);
-        const time = itemTimeMs(item);
-        const duplicateIndex = combined.missing.findIndex(existing => {
-          if (itemDialogueKey(existing) !== dialogueKey ||
-              normalizeDialogue(existing.speaker) !== speakerKey) return false;
-          const existingTime = itemTimeMs(existing);
-          // Chunk overlap can yield the same line with slightly different estimated timestamps.
-          // Keep genuinely repeated dialogue when it occurs farther apart in the recording.
-          return time === null || existingTime === null || Math.abs(time - existingTime) <= 12000;
-        });
-        if (duplicateIndex < 0) {
-          combined.missing.push(item);
-        } else {
-          const existing = combined.missing[duplicateIndex];
-          // Overlapping chapter chunks can return the same dialogue with different
-          // segmentation. Never let a one-segment duplicate overwrite a correctly
-          // split multi-part line: that would synthesize both sides of a narrated
-          // author aside into one MP3 and place them at the first timestamp.
-          const segmentCount = value => Array.isArray(value.segments) && value.segments.length
-            ? value.segments.length : 1;
-          const existingCount = segmentCount(existing);
-          const incomingCount = segmentCount(item);
-          const existingAnchorCount = (Array.isArray(existing.segments) ? existing.segments : [existing])
-            .filter(part => String(part.before || "").trim() && String(part.after || "").trim()).length;
-          const incomingAnchorCount = (Array.isArray(item.segments) ? item.segments : [item])
-            .filter(part => String(part.before || "").trim() && String(part.after || "").trim()).length;
-          const preferIncoming = incomingCount > existingCount ||
-            (incomingCount === existingCount && incomingAnchorCount > existingAnchorCount) ||
-            (incomingCount === existingCount && incomingAnchorCount === existingAnchorCount &&
-              Number(item.confidence || 0) > Number(existing.confidence || 0));
-          if (preferIncoming) combined.missing[duplicateIndex] = item;
-        }
-      }
-      for (const item of (part.review || [])) {
-        const key = normalizeDialogue(item.text);
-        if (!combined.review.some(existing => normalizeDialogue(existing.text) === key)) combined.review.push(item);
-      }
-    }
-  }
-  // Second-pass audit: process each possible interrupted line separately.
-  // Sending the entire chapter transcript for every candidate made the audit too large
-  // and unreliable. A local timed-word window gives the model the exact narration
-  // between the two spoken fragments while keeping the request focused.
-  const segmentationCandidates = combined.missing
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => {
-      const parts = Array.isArray(item.segments) ? item.segments : [];
-      return parts.length <= 1 && String(item.sourceExcerpt || "").trim() &&
-        String(item.spokenText || item.text || "").trim();
-    });
-  const timedWords = Array.isArray(transcript.words) ? transcript.words : [];
-  const segmentationBlocked = new Map();
-  for (const { item, index } of segmentationCandidates) {
-    try {
-      const proposedMs = Number(item.insertAtMs);
-      const centerMs = Number.isFinite(proposedMs) ? proposedMs :
-        (Number.isFinite(Number(item.segments?.[0]?.insertAtMs)) ? Number(item.segments[0].insertAtMs) : null);
-      const localWords = centerMs === null ? timedWords :
-        timedWords.filter(word => Number(word.startMs) >= centerMs - 60000 &&
-          Number(word.startMs) <= centerMs + 60000);
-      const localTimedText = localWords.map(word =>
-        "[" + (Number(word.startMs) / 1000).toFixed(3) + "s] " + word.text
-      ).join("\\n") || String(transcript.timedText || transcript.text || "").slice(0, 18000);
-      const auditPrompt = [
-        "Ты выполняешь обязательную проверку сегментации пропущенной реплики аудиокниги.",
-        "Задача: сравнить sourceExcerpt с spokenText и определить, разрывает ли авторская ремарка одну реплику персонажа на две или более непрерывные произносимые части.",
-        "Если прямая речь в sourceExcerpt прервана словами автора (например: «— Грейнджер, — протянул Мальсибер, подходя ближе, — неужели ты без своего надзирателя?»), ТЫ ОБЯЗАН вернуть отдельный segment для каждой части прямой речи: «Грейнджер,» и «неужели ты без своего надзирателя?». Слова автора не включать ни в один spokenText.",
-        "Если ремарки между словами персонажа нет, верни один сегмент без изменений. Не дели фразу произвольно по запятым или по длине.",
-        "Каждый spokenText должен быть точной последовательной частью исходного spokenText. При соединении всех частей через пробелы их текст должен в точности восстановить исходный spokenText после нормализации регистра, пробелов, ё/е и пунктуации. Ничего не пропускай и не перефразируй.",
-        "Для КАЖДОЙ части найди независимое место вставки в транскрипте. before — последние дословные слова транскрипта перед вставкой; after — первые дословные слова транскрипта после вставки. Если между частями звучит авторская ремарка, первая часть должна стоять ДО этой ремарки, а следующая — ПОСЛЕ неё. У частей должны быть разные before/after и разные insertAtMs.",
-        "Если по транскрипту нельзя надёжно определить отдельные места вставки, верни needsSplit:true и segments:[] — не объединяй части в один аудиофайл.",
-        `Верни только JSON указанной формы: {"needsSplit":true,"segments":[{"spokenText":"...","before":"...","after":"...","insertAtMs":12345,"confidence":0.9,"deliveryDirection":"..."}]}. Для обычной цельной реплики needsSplit:false и один сегмент.`,
-        "SOURCE_EXCERPT: " + String(item.sourceExcerpt || ""),
-        "SPOKEN_TEXT: " + String(item.spokenText || item.text || ""),
-        "SPEAKER: " + String(item.speaker || "не определён"),
-        "TIMED_TRANSCRIPT_NEAR_INSERTION:\\n" + localTimedText
-      ].join("\\n");
-      const folder = (process.env.YANDEX_FOLDER_ID || "").trim();
-      const auditResponse = await fetch(YANDEX_GPT, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "Authorization": "Api-Key " + process.env.YANDEX_API_KEY,
-          "OpenAI-Project": folder
-        },
-        body: JSON.stringify({
-          model: "gpt://" + folder + "/yandexgpt-5.1",
-          max_tokens: 3000, temperature: 0, stream: false,
-          messages: [{ role: "user", content: auditPrompt }]
-        })
-      });
-      const auditData = await auditResponse.json().catch(() => ({}));
-      const auditText = auditData.choices?.[0]?.message?.content || "";
-      const jsonStart = auditText.indexOf("{");
-      const jsonEnd = auditText.lastIndexOf("}");
-      if (!auditResponse.ok || jsonStart < 0 || jsonEnd <= jsonStart) {
-        console.warn("Dialogue segmentation audit returned no usable JSON for item", index,
-          auditData.error?.message || auditData.choices?.[0]?.finish_reason || auditResponse.status);
-        segmentationBlocked.set(index, "Не удалось проверить, разделена ли реплика авторской ремаркой. Повторный поиск нужен после исправления проверки.");
-        continue;
-      }
-      const audit = JSON.parse(auditText.slice(jsonStart, jsonEnd + 1));
-      const parts = Array.isArray(audit.segments) ? audit.segments : [];
-      if (parts.length < 2) {
-        if (audit.needsSplit === true) {
-          segmentationBlocked.set(index, "Обнаружена авторская ремарка внутри реплики, но не удалось надёжно определить отдельные таймкоды. Не генерируем её цельным фрагментом.");
-        }
-        continue;
-      }
-      const original = normalizeDialogue(item.spokenText || item.text);
-      const reconstructed = parts.map(part => normalizeDialogue(part.spokenText)).join(" ");
-      if (!original || reconstructed !== original ||
-          parts.some(part => !String(part.spokenText || "").trim() ||
-            !String(part.before || "").trim() || !String(part.after || "").trim() ||
-            !Number.isFinite(Number(part.insertAtMs)))) {
-        console.warn("Dialogue segmentation audit rejected an invalid split for item", index);
-        segmentationBlocked.set(index, "Предложенное разделение не прошло проверку текста или временных якорей. Реплика отправлена на проверку вместо цельной генерации.");
-        continue;
-      }
-      const sortedParts = parts.map(part => ({
-        ...part,
-        confidence: Number(part.confidence ?? item.confidence ?? 0),
-        deliveryDirection: part.deliveryDirection || item.deliveryDirection || ""
-      })).sort((a, b) => Number(a.insertAtMs) - Number(b.insertAtMs));
-      if (sortedParts.some((part, partIndex) => partIndex > 0 &&
-          Number(part.insertAtMs) <= Number(sortedParts[partIndex - 1].insertAtMs))) {
-        console.warn("Dialogue segmentation audit rejected non-increasing anchors for item", index);
-        segmentationBlocked.set(index, "Таймкоды частей не идут по порядку. Реплика отправлена на проверку вместо цельной генерации.");
-        continue;
-      }
-      item.segments = sortedParts;
-      item.insertAtMs = Number(sortedParts[0].insertAtMs);
-    } catch (error) {
-      console.warn("Dialogue segmentation audit skipped for item", index, error.message || error);
-      segmentationBlocked.set(index, "Ошибка проверки разделения реплики. Она не будет озвучена цельным фрагментом.");
-    }
-  }
-  if (segmentationBlocked.size) {
-    for (const [index, reason] of segmentationBlocked) {
-      const item = combined.missing[index];
-      if (item) combined.review.push({
-        ...item,
-        text: item.spokenText || item.text || "",
-        reason
-      });
-    }
-    combined.missing = combined.missing.filter((item, index) => !segmentationBlocked.has(index));
-  }
-  // Recalculate insertion points against exact neighboring SpeechKit word timestamps.
-  validateAndResolveAlignmentAnchors(combined, transcript);
-  // Do not synthesize lines whose speaker is still generic/unknown.
-  const genericSpeakerLabels = new Set([
-    "", "мужчина", "женщина", "парень", "девушка", "неизвестный",
-    "неизвестная", "неизвестный мужчина", "неизвестная женщина",
-    "unknown", "male", "female"
-  ]);
-  const speakerUnresolved = combined.missing.filter(item =>
-    genericSpeakerLabels.has(normalizeDialogue(item.speaker)));
-  if (speakerUnresolved.length) {
-    combined.review.push(...speakerUnresolved.map(item => ({
-      ...item,
-      text: item.spokenText || item.text || (item.segments || []).map(x => x.spokenText).join(" … "),
-      reason: "Говорящий не определён достаточно уверенно; реплика оставлена на проверку, чтобы не назначить чужой голос."
+  const alignment = alignChapterToTranscript(chapter, transcript.words || []);
+  alignment.createdAt = new Date().toISOString();
+  alignment.jobId = job.id;
+  alignment.chunkCount = 1;
+
+  console.info("Deterministic monotonic chapter alignment completed", {
+    chatId,
+    method: alignment.method,
+    ...alignment.stats
+  });
+
+  // If the narration itself does not align well, fail closed: do not generate
+  // dialogue clips from uncertain timestamps.
+  if (Number(alignment.stats?.narrationCoverage || 0) < 0.85) {
+    alignment.review.push(...alignment.missing.map(item => ({
+      text: item.spokenText || item.text || "",
+      reason: "Низкая точность сопоставления авторского повествования с расшифровкой. Реплика оставлена на проверку."
     })));
-    const unresolvedKeys = new Set(speakerUnresolved.map(itemDialogueKey));
-    combined.missing = combined.missing.filter(item => !unresolvedKeys.has(itemDialogueKey(item)));
+    alignment.missing = [];
   }
-  // A second pass catches exact duplicate dialogue that chunk-level merging can miss:
-  // the same line may be assigned to different speakers, or survive as adjacent copies.
-  const normalizedSource = value => normalizeDialogue(value || "");
-  const genericSpeakerNames = new Set([
-    "мужчина", "женщина", "парень", "девушка", "неизвестный", "неизвестный мужчина",
-    "неизвестная женщина", "unknown", "male", "female"
-  ]);
-  const speakerSpecificity = value => {
-    const key = normalizeDialogue(value);
-    return !key || genericSpeakerNames.has(key) ? 0 : 1;
-  };
-  const duplicateQuality = value => {
-    const parts = Array.isArray(value.segments) && value.segments.length ? value.segments : [value];
-    const anchored = parts.filter(part => String(part.before || "").trim() && String(part.after || "").trim()).length;
-    return [speakerSpecificity(value.speaker), parts.length, anchored, Number(value.confidence || 0)];
-  };
-  const isBetterDuplicate = (candidate, current) => {
-    const a = duplicateQuality(candidate);
-    const b = duplicateQuality(current);
-    for (let i = 0; i < a.length; i++) {
-      if (a[i] !== b[i]) return a[i] > b[i];
-    }
-    return false;
-  };
-  const deduplicated = [];
-  for (const item of combined.missing) {
-    const key = itemDialogueKey(item);
-    const time = itemTimeMs(item);
-    const excerpt = normalizedSource(item.sourceExcerpt);
-    const duplicateIndex = deduplicated.findIndex(existing => {
-      if (itemDialogueKey(existing) !== key) return false;
-      const existingTime = itemTimeMs(existing);
-      const sameExcerpt = excerpt && excerpt === normalizedSource(existing.sourceExcerpt);
-      if (time !== null && existingTime !== null) {
-        return Math.abs(time - existingTime) <= 12000 && (sameExcerpt || Math.abs(time - existingTime) <= 1500);
-      }
-      return Boolean(sameExcerpt);
-    });
-    if (duplicateIndex < 0) deduplicated.push(item);
-    else if (isBetterDuplicate(item, deduplicated[duplicateIndex])) deduplicated[duplicateIndex] = item;
-  }
-  combined.missing = deduplicated;
-  const acceptedDialogueKeys = new Set(deduplicated.map(itemDialogueKey));
-  // Anchor validation appends rejected items after the chunk-level review merge.
-  // Deduplicate again here so repeated chunk excerpts do not appear twice in Telegram.
-  const seenReviewKeys = new Set();
-  combined.review = (combined.review || []).filter(entry => {
-    const key = normalizeDialogue(entry.text);
-    if (!key || acceptedDialogueKeys.has(key) || seenReviewKeys.has(key)) return false;
-    seenReviewKeys.add(key);
-    return true;
-  });
-  // Sort by the first inserted segment, not by the order returned from parallel chunk passes.
-  for (const item of combined.missing) {
-    if (Array.isArray(item.segments)) {
-      item.segments.sort((a, b) => Number(a.insertAtMs || 0) - Number(b.insertAtMs || 0));
-      if (item.segments.length) item.insertAtMs = itemTimeMs(item);
-    }
-  }
-  combined.missing.sort((a, b) => {
-    const at = itemTimeMs(a);
-    const bt = itemTimeMs(b);
-    return (at === null ? Number.MAX_SAFE_INTEGER : at) -
-      (bt === null ? Number.MAX_SAFE_INTEGER : bt);
-  });
-  // Reattach previously generated audio by exact normalized spoken text + speaker.
-  // Never synthesize again during /align; unmatched new/changed segments remain ungenerated.
+
+  rejectCollidingAlignmentItems(alignment, 80);
+
+  // Reattach generated MP3s only when both the exact spoken text and speaker match.
   if (previousAlignment && Array.isArray(previousAlignment.missing)) {
     const normAudioText = value => String(value || "").normalize("NFKC")
       .toLocaleLowerCase("ru-RU").replace(/ё/g, "е")
@@ -882,32 +998,31 @@ async function runAlignment(chatId) {
       }
     }
     const usedAudio = new Set();
-    for (const item of combined.missing) {
+    for (const item of alignment.missing) {
       const speaker = normAudioText(item.speaker);
       const parts = Array.isArray(item.segments) && item.segments.length ? item.segments : [item];
       for (const part of parts) {
         const spoken = normAudioText(part.spokenText);
         if (!spoken || part.audioKey) continue;
-        const match = previousSegments.find((oldPart, index) =>
+        const oldIndex = previousSegments.findIndex((oldPart, index) =>
           !usedAudio.has(index) && oldPart.speaker === speaker && oldPart.text === spoken);
-        if (match) {
-          const index = previousSegments.indexOf(match);
-          usedAudio.add(index);
-          part.audioKey = match.audioKey;
-          if (match.voiceTitle) part.voiceTitle = match.voiceTitle;
-          if (match.deliveryDirection && !part.deliveryDirection) part.deliveryDirection = match.deliveryDirection;
+        if (oldIndex >= 0) {
+          usedAudio.add(oldIndex);
+          part.audioKey = previousSegments[oldIndex].audioKey;
+          if (previousSegments[oldIndex].voiceTitle) part.voiceTitle = previousSegments[oldIndex].voiceTitle;
+          if (previousSegments[oldIndex].deliveryDirection && !part.deliveryDirection) {
+            part.deliveryDirection = previousSegments[oldIndex].deliveryDirection;
+          }
         }
       }
     }
   }
-  combined.createdAt = new Date().toISOString();
-  combined.jobId = job.id;
-  combined.chunkCount = chunks.length;
-  await saveJson("jobs/" + chatId + "/" + job.id + "-alignment.json", combined);
-  return combined;
+
+  await saveJson("jobs/" + chatId + "/" + job.id + "-alignment.json", alignment);
+  return alignment;
 }
 
-async function runAlignmentSingle(chatId, chapter, transcript, job) {
+async function runAlignmentSingle(chatId, chapter, transcript, job, retryDepth = 0) {
   if (!chapter || !transcript || !job) throw new Error("Не переданы данные для прохода сопоставления.");
   if ((transcript.timedText || transcript.text || "").length > 50000) {
     throw new Error("Расшифровка слишком длинная для одного прохода. Исходные данные сохранены.");
@@ -922,8 +1037,8 @@ async function runAlignmentSingle(chatId, chapter, transcript, job) {
     "Для каждого сегмента найди своё место по локальному сопоставлению слов полного текста с последовательностью timedText. Смотри не только на общий контекст реплики, но и на конкретные соседние слова транскрипта до и после каждого пропущенного сегмента. insertAtMs — время начала ближайшего следующего произнесённого слова из транскрипта; если сегмент должен идти после последнего слова транскрипта, используй endMs последнего слова. Если точную позицию между соседними словами установить нельзя, отправь на review, а не ставь всю реплику в начало.",
     "Если прямая речь разорвана авторской ремаркой, НЕ объединяй эти части для генерации. Верхнее spokenText может содержать объединённый текст только для контекста, но генерация и монтаж используют исключительно отдельные segments. Если между частями меняется говорящий, создай разные missing-элементы.",
     "Не включай в spokenText мысли персонажа, внутренний монолог, авторское повествование или косвенную речь. Репликой считается только явно произнесённая прямая речь, обозначенная кавычками/тире или однозначно подтверждённая контекстом.",
-    "Для каждой реплики дополнительно создай поле deliveryDirection — короткую, но конкретную режиссёрскую инструкцию для актёра на русском языке (1–2 предложения). Не ограничивайся названием эмоции: определи характер персонажа в этой сцене, его отношение к собеседнику, скрытое намерение, эмоциональную причину и изменение чувства внутри фразы. Опиши слышимую подачу: темп, высоту и окраску голоса, степень громкости, артикуляцию, паузы и слова для смыслового акцента. Не выдумывай черты характера, которых не подтверждает контекст главы; если данных мало, выбери сдержанную естественную подачу.",
-    "Пример для Мальсибера в реплике 'Грейнджер, неужели ты без своего надзирателя?': 'Он неожиданно замечает Гермиону; первое мгновение — узнавание и живое удивление, затем оно переходит в самоуверенную насмешку и лёгкий провокационный вызов. Имя «Грейнджер» произнеси протяжно, с приподнятой интонацией узнавания; вторую часть — чуть быстрее, с язвительной усмешкой, подчёркивая «надзирателя», но без крика.' Это инструкция, НЕ добавляй её слова в spokenText.",
+    "Для каждой реплики создай deliveryDirection на русском: одна короткая фраза о слышимой подаче (эмоция, темп и акцент). Не выдумывай детали; если данных мало, выбери естественную сдержанную подачу.",
+    "Пример подачи: имя «Грейнджер» — с узнающей интонацией, продолжение — быстрее и насмешливо. Это инструкция, НЕ добавляй её слова в spokenText.",
     "Учитывай индивидуальную манеру персонажа, его отношения и положение в сцене. Не делай всех персонажей одинаково театральными; эмоция должна быть выразительной, но правдоподобной. Если чувство меняется внутри фразы, укажи последовательность по частям.",
     "Для КАЖДОГО segments элемента укажи before и after как дословные непрерывные фрагменты именно из транскрипта, непосредственно окружающие место вставки. before — последние слова транскрипта ПЕРЕД вставкой, after — первые слова транскрипта ПОСЛЕ вставки; это могут быть слова авторской ремарки, а не только реплики персонажей. Если вставляемая реплика идёт после ремарки «протянул Мальсибер, подходя ближе», before обязан включать окончание ремарки «подходя ближе», а after — следующие реально произнесённые слова транскрипта. Не ставь before на «Мальсибер», если после него в транскрипте ещё звучит «подходя ближе». Таймкод будет пересчитан программно по началу первого слова after; если after отсутствует, используй endMs последнего слова before. Не угадывай якоря и не используй один общий таймкод для нескольких частей реплики.",
     "Для каждой реплики определи говорящего по контексту диалога и укажи speaker — имя персонажа так, как оно встречается в главе. Если говорящего нельзя определить уверенно, поставь speaker:null и добавь элемент в review.",
@@ -947,7 +1062,8 @@ async function runAlignmentSingle(chatId, chapter, transcript, job) {
       max_tokens: 8000,
       temperature: 0,
       stream: false,
-      messages: [{ role: "user", content: prompt }]
+      messages: [{ role: "user", content: prompt }],
+      response_format: { type: "json_object" }
     })
   });
   const data = await response.json().catch(() => ({}));
@@ -979,8 +1095,15 @@ async function runAlignmentSingle(chatId, chapter, transcript, job) {
     }
     return null;
   };
+  const initialChoice = data.choices?.[0] || {};
   let alignment = parseAlignmentJson(answer);
-  if (!alignment) {
+  if (!alignment) console.warn("YandexGPT returned invalid alignment JSON", {
+    chatId, finishReason: initialChoice.finish_reason || null,
+    answerChars: String(answer).length,
+    completionTokens: data.usage?.completion_tokens ?? null,
+    promptTokens: data.usage?.prompt_tokens ?? null
+  });
+  if (!alignment && initialChoice.finish_reason !== "content_filter") {
     // Ask the model to repair only its structured output; do not rerun the full chapter analysis.
     const repairResponse = await fetch(YANDEX_GPT, {
       method: "POST",
@@ -1001,7 +1124,8 @@ async function runAlignmentSingle(chatId, chapter, transcript, job) {
           "Если ответ обрезан и восстановить его нельзя, верни объект с пустым missing и одним review, объясняющим, что исходный ответ повреждён.",
           "ОТВЕТ ДЛЯ ИСПРАВЛЕНИЯ:",
           String(answer).slice(0, 24000)
-        ].join("\\n") }]
+        ].join("\n") }],
+        response_format: { type: "json_object" }
       })
     });
     const repairedData = await repairResponse.json().catch(() => ({}));
@@ -1010,7 +1134,45 @@ async function runAlignmentSingle(chatId, chapter, transcript, job) {
       alignment = parseAlignmentJson(answer);
     }
   }
-  if (!alignment) throw new Error("YandexGPT не смог вернуть полный JSON. Повтори «Поиск реплик»; исходные аудио и текст сохранены.");
+  const repairWasUnrecoverable = alignment && Array.isArray(alignment.review) &&
+    alignment.review.some(item => /поврежд|обрезан|неполный json/i.test(String(item.reason || item.text || "")));
+  if (repairWasUnrecoverable) alignment = null;
+  const normalized = String(chapter || "").trim();
+  if (!alignment && !shouldRetryAlignment(initialChoice.finish_reason)) {
+    console.warn("YandexGPT moderation blocked alignment fragment; leaving it for manual review", {
+      chatId, chapterChars: normalized.length
+    });
+    return makeModerationReview(normalized);
+  }
+  if (!alignment) {
+    // A long model response can be truncated even when the request itself succeeds.
+    // Split only the failing chapter fragment and retry each half independently.
+    const maxRetryDepth = 4;
+    if (retryDepth < maxRetryDepth && normalized.length > 500) {
+      const midpoint = Math.floor(normalized.length / 2);
+      let splitAt = normalized.lastIndexOf("\n", midpoint);
+      if (splitAt < normalized.length * 0.3 || splitAt > normalized.length * 0.7) {
+        splitAt = normalized.lastIndexOf(" ", midpoint);
+      }
+      if (splitAt < normalized.length * 0.3 || splitAt > normalized.length * 0.7) splitAt = midpoint;
+      const overlap = Math.min(180, Math.floor(normalized.length * 0.12));
+      const left = normalized.slice(0, Math.min(normalized.length, splitAt + overlap)).trim();
+      const right = normalized.slice(Math.max(0, splitAt - overlap)).trim();
+      if (left && right && left.length < normalized.length && right.length < normalized.length) {
+        console.warn("YandexGPT alignment JSON incomplete; retrying smaller chapter fragments", {
+          chatId, retryDepth, originalChars: normalized.length,
+          leftChars: left.length, rightChars: right.length
+        });
+        const leftResult = await runAlignmentSingle(chatId, left, transcript, job, retryDepth + 1);
+        const rightResult = await runAlignmentSingle(chatId, right, transcript, job, retryDepth + 1);
+        return {
+          missing: [...(leftResult.missing || []), ...(rightResult.missing || [])],
+          review: [...(leftResult.review || []), ...(rightResult.review || [])]
+        };
+      }
+    }
+    throw new Error("YandexGPT не смог вернуть полный JSON даже после автоматического дробления фрагмента. Исходные аудио и текст сохранены.");
+  }
   return alignment;
 }
 
@@ -1038,6 +1200,29 @@ function audioExtension(mimeType) {
     "audio/mp4": ".m4a", "audio/x-m4a": ".m4a", "audio/flac": ".flac" };
   return types[mimeType] || ".audio";
 }
+function orderClipsForAssembly(clips) {
+  const ordered = [...clips].sort((a, b) =>
+    a.insertAtMs - b.insertAtMs ||
+    Number(a.chapterOrder ?? a.index) - Number(b.chapterOrder ?? b.index) ||
+    a.index - b.index
+  );
+  for (let i = 1; i < ordered.length; i++) {
+    const previous = ordered[i - 1];
+    const current = ordered[i];
+    const previousAt = Number(previous.insertAtMs);
+    const currentAt = Number(current.insertAtMs);
+    const sameOrderedBoundary = previous.insertionGroupId && current.insertionGroupId &&
+      previous.insertionGroupId === current.insertionGroupId &&
+      Number(current.chapterOrder ?? current.index) > Number(previous.chapterOrder ?? previous.index);
+    if (Number.isFinite(previousAt) && Number.isFinite(currentAt) &&
+        currentAt - previousAt < 80 && !sameOrderedBoundary) {
+      throw new Error("Две реплики получили практически одинаковую точку вставки (" +
+        previous.index + " и " + current.index +
+        "). Сборка остановлена, чтобы не наложить реплики из разных точек главы.");
+    }
+  }
+  return ordered;
+}
 async function assembleAudioTrack(originalBytes, mimeType, clips) {
   if (!ffmpegPath) throw new Error("FFmpeg не найден в сборке. Проверь зависимость ffmpeg-static.");
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "audiobook-"));
@@ -1046,7 +1231,7 @@ async function assembleAudioTrack(originalBytes, mimeType, clips) {
     const outputPath = path.join(dir, "assembled.mp3");
     await fs.writeFile(originalPath, originalBytes);
     const originalDurationMs = await mediaDuration(originalPath);
-    const ordered = [...clips].sort((a, b) => a.insertAtMs - b.insertAtMs || a.index - b.index);
+    const ordered = orderClipsForAssembly(clips);
     const args = ["-hide_banner", "-y", "-i", originalPath];
     for (let i = 0; i < ordered.length; i++) {
       const clipPath = path.join(dir, "clip-" + i + ".mp3");
@@ -1156,6 +1341,8 @@ async function runAssembly(chatId) {
             replaceUntilMs: Number(segment.replaceUntilMs ?? timestamp),
             // Add one second only after the final segment of a complete dialogue item.
             pauseAfterMs: j === segments.length - 1 ? 1000 : 0,
+            insertionGroupId: segment.insertionGroupId || item.insertionGroupId || null,
+            chapterOrder: Number(segment.chapterOrder ?? item.chapterOrder ?? clipNumber),
             bytes
           });
         } catch (error) {
@@ -1216,6 +1403,7 @@ module.exports = async (req, res) => {
       "Прослушивание": "/listen",
       "Сборка": "/assemble",
       "Голоса": "/characters",
+      "Большое аудио": "/upload",
       "Помощь": "/help"
     };
     const text = buttonCommands[incomingText] || incomingText;
@@ -1223,9 +1411,14 @@ module.exports = async (req, res) => {
       await configureBotCommands();
       await send(chatId,
         "Привет! Я помощник для монтажа аудиокниг.\n\n" +
-        "Отправь аудиофайл до 20 МБ — я сохраню его и запущу распознавание через Yandex SpeechKit.\n" +
+        "Отправь аудио до 20 МБ прямо в чат. Для больших файлов используй /upload — откроется защищённая страница загрузки без ручной нарезки.\n" +
         "Затем отправь полный текст главы файлом .txt или сообщением. Основные шаги доступны кнопками внизу: проверка, расшифровка, поиск реплик, генерация, прослушивание и сборка.\n\n" +
-        "/test — проверить YandexGPT\n/storage_test — проверить хранилище");
+        "/upload — загрузить большое аудио\n/test — проверить YandexGPT\n/storage_test — проверить хранилище");
+      return res.status(200).send("ok");
+    }
+    if (text === "/upload") {
+      const uploadUrl = createLargeUploadUrl(chatId);
+      await send(chatId, "Загрузи часовую начитку через защищённую страницу. Выбери MP3/M4A/WAV — вручную делить файл не нужно. Ссылка действует 20 минут:\n" + uploadUrl);
       return res.status(200).send("ok");
     }
     if (/^\/redo(?:@\w+)?(?:\s|$)/i.test(text)) {
@@ -1308,7 +1501,7 @@ module.exports = async (req, res) => {
       const previousSpeaker = item.speaker || "не определён";
       item.speaker = voice.character || character;
       await saveJson(alignmentKey, alignment);
-      await send(chatId, "Говорящий исправлен для реплики " + itemNumber + ": «" + previousSpeaker + "» → «" + item.speaker + "».\\nТеперь нажми «Генерация», чтобы создать недостающий фрагмент голосом этого персонажа.");
+      await send(chatId, "Говорящий исправлен для реплики " + itemNumber + ": «" + previousSpeaker + "» → «" + item.speaker + "».\nТеперь нажми «Генерация», чтобы создать недостающий фрагмент голосом этого персонажа.");
       return res.status(200).send("ok");
     }
     if (/^\/acceptreview(?:@\w+)?(?:\s|$)/i.test(text)) {
@@ -1510,14 +1703,14 @@ module.exports = async (req, res) => {
         prepared.push({ speaker: item.speaker, text: segment.spokenText, audioKey });
       }
       await saveJson(alignmentKey, alignment);
-      let report = "Создано аудиофрагментов: " + prepared.length + ".\\n";
-      if (prepared.length) report += prepared.map(x => "• " + x.speaker + " — «" + String(x.text).slice(0, 90) + "»").join("\\n") + "\\n";
-      if (unresolved.length) report += "\\nНе назначен голос или не определён говорящий: " + [...new Set(unresolved)].slice(0, 8).join(", ");
-      if (excludedWithoutDialogue) report += "\\nБез отдельного текста произносимого фрагмента исключено из синтеза: " + excludedWithoutDialogue + ".";
-      if (blockedAuthorText) report += "\\nФрагментов, не прошедших строгую локальную проверку прямой речи (включая реплики без кавычек), оставлено без синтеза: " + blockedAuthorText + ".";
-      if (eligibleRemaining > prepared.length) report += "\\nОсталось ещё " + (eligibleRemaining - prepared.length) + " подходящих фрагм. Запусти /generate повторно.";
+      let report = "Создано аудиофрагментов: " + prepared.length + ".\n";
+      if (prepared.length) report += prepared.map(x => "• " + x.speaker + " — «" + String(x.text).slice(0, 90) + "»").join("\n") + "\n";
+      if (unresolved.length) report += "\nНе назначен голос или не определён говорящий: " + [...new Set(unresolved)].slice(0, 8).join(", ");
+      if (excludedWithoutDialogue) report += "\nБез отдельного текста произносимого фрагмента исключено из синтеза: " + excludedWithoutDialogue + ".";
+      if (blockedAuthorText) report += "\nФрагментов, не прошедших строгую локальную проверку прямой речи (включая реплики без кавычек), оставлено без синтеза: " + blockedAuthorText + ".";
+      if (eligibleRemaining > prepared.length) report += "\nОсталось ещё " + (eligibleRemaining - prepared.length) + " подходящих фрагм. Запусти /generate повторно.";
       if (!prepared.length && !unresolved.length) report += "Нет уверенных пропусков с определённым говорящим для синтеза.";
-      report += "\\n\\nКаждая часть, разделённая авторской ремаркой, сохраняется отдельным файлом и получает собственный таймкод.";
+      report += "\n\nКаждая часть, разделённая авторской ремаркой, сохраняется отдельным файлом и получает собственный таймкод.";
       await send(chatId, report.slice(0, 3900));
       return res.status(200).send("ok");
     }
@@ -1552,7 +1745,7 @@ module.exports = async (req, res) => {
       return res.status(200).send("ok");
     }
     if (text === "/help") {
-      await send(chatId, "Команды:\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты\n/generate — озвучить найденные реплики\n/redo номер[.часть] | инструкция — перегенерировать одну фразу с новой подачей\n/acceptreview номер | Персонаж — принять реплику из проверки с известным говорящим\n/listen — прослушать уже созданные фрагменты\n/assemble — проверить и собрать аудиокнигу\n/voices [поиск] — каталог голосов Fish Audio\n/setvoice Персонаж | ID | алиасы — назначить голос\n/characters — список назначений\n/unsetvoice Персонаж — сбросить назначение\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
+      await send(chatId, "Команды:\n/upload — загрузить большое аудио без нарезки\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты\n/generate — озвучить найденные реплики\n/redo номер[.часть] | инструкция — перегенерировать одну фразу с новой подачей\n/acceptreview номер | Персонаж — принять реплику из проверки с известным говорящим\n/listen — прослушать уже созданные фрагменты\n/assemble — проверить и собрать аудиокнигу\n/voices [поиск] — каталог голосов Fish Audio\n/setvoice Персонаж | ID | алиасы — назначить голос\n/characters — список назначений\n/unsetvoice Персонаж — сбросить назначение\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
       return res.status(200).send("ok");
     }
     if (text === "/status") {
@@ -1626,25 +1819,18 @@ module.exports = async (req, res) => {
       return res.status(200).send("ok");
     }
 
-    await send(chatId, "Получила аудио. Сохраняю файл и запускаю распознавание речи…");
-    const bytes = await downloadTelegramFile(audio.fileId);
-    const safeName = audio.name.replace(/[^\p{L}\p{N}._-]/gu, "_").slice(0, 100) || "audio";
-    const jobId = Date.now() + "-" + crypto.randomBytes(4).toString("hex");
-    const objectKey = "telegram/" + chatId + "/" + jobId + "-" + safeName;
-    await uploadToYandex(objectKey, bytes, audio.type);
-    const uploadedJob = { id: jobId, chatId, audioKey: objectKey, size: bytes.length, mimeType: audio.type,
-      status: "starting", createdAt: new Date().toISOString() };
+    let bytes;
     try {
-      const operation = await startSpeechRecognition(objectKey, audio.type);
-      uploadedJob.operationId = operation.id;
-      uploadedJob.status = "processing";
-      await saveJson("jobs/" + chatId + "/active.json", uploadedJob);
-      await send(chatId, "Аудио сохранено. SpeechKit начал распознавание. Когда закончится, отправь /status.");
-    } catch (sttError) {
-      uploadedJob.status = "failed"; uploadedJob.error = sttError.message || "неизвестная ошибка";
-      await saveJson("jobs/" + chatId + "/active.json", uploadedJob);
-      await send(chatId, "Аудио сохранено, но распознавание не запустилось: " + uploadedJob.error.slice(0, 700));
+      bytes = await downloadTelegramFile(audio.fileId);
+    } catch (downloadError) {
+      if (/20 MB download limit/i.test(String(downloadError.message || downloadError))) {
+        await send(chatId, "Этот файл больше лимита Telegram Bot API. Нажми ссылку ниже, чтобы загрузить его целиком без нарезки:\n" + createLargeUploadUrl(chatId));
+        return res.status(200).send("ok");
+      }
+      throw downloadError;
     }
+    await send(chatId, "Получила аудио. Сохраняю файл и запускаю распознавание речи…");
+    await processUploadedAudio(chatId, bytes, audio.name, audio.type);
     return res.status(200).send("ok");
   } catch (error) {
     console.error("Telegram webhook processing failed:", error);
@@ -1653,4 +1839,6 @@ module.exports = async (req, res) => {
   }
 };
 
+module.exports.processUploadedAudio = processUploadedAudio;
+module.exports.__test = { normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, shouldRetryAlignment, makeModerationReview, splitTimedTextLines, formatTimedWords, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath, alignChapterToTranscript };
 module.exports.config = { maxDuration: 300 };
