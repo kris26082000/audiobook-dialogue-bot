@@ -163,7 +163,7 @@ async function uploadToYandex(key, body, contentType) {
 }
 
 
-async function storageRequest(method, key, body, contentType) {
+async function storageRequest(method, key, body, contentType, query = "") {
   const bucket = process.env.YANDEX_STORAGE_BUCKET;
   const endpoint = (process.env.YANDEX_STORAGE_ENDPOINT || "https://storage.yandexcloud.net").replace(/\/$/, "");
   const region = process.env.YANDEX_STORAGE_REGION || "ru-central1";
@@ -171,7 +171,7 @@ async function storageRequest(method, key, body, contentType) {
   const secretKey = process.env.YANDEX_STORAGE_SECRET_ACCESS_KEY;
   if (!bucket || !accessKey || !secretKey) throw new Error("Yandex Object Storage credentials are missing");
   const host = new URL(endpoint).host;
-  const canonicalUri = "/" + awsEncode(bucket) + "/" + key.split("/").map(awsEncode).join("/");
+  const canonicalUri = "/" + awsEncode(bucket) + (key ? "/" + key.split("/").map(awsEncode).join("/") : "");
   const now = new Date();
   const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
   const dateStamp = amzDate.slice(0, 8);
@@ -179,7 +179,7 @@ async function storageRequest(method, key, body, contentType) {
   const canonicalHeaders = (contentType ? "content-type:" + contentType + "\n" : "") +
     "host:" + host + "\n" + "x-amz-content-sha256:" + payloadHash + "\n" + "x-amz-date:" + amzDate + "\n";
   const signedHeaders = (contentType ? "content-type;" : "") + "host;x-amz-content-sha256;x-amz-date";
-  const canonicalRequest = [method, canonicalUri, "", canonicalHeaders, signedHeaders, payloadHash].join("\n");
+  const canonicalRequest = [method, canonicalUri, query, canonicalHeaders, signedHeaders, payloadHash].join("\n");
   const scope = dateStamp + "/" + region + "/s3/aws4_request";
   const stringToSign = ["AWS4-HMAC-SHA256", amzDate, scope, sha256(canonicalRequest)].join("\n");
   const kDate = hmac("AWS4" + secretKey, dateStamp);
@@ -191,13 +191,77 @@ async function storageRequest(method, key, body, contentType) {
     ", SignedHeaders=" + signedHeaders + ", Signature=" + signature;
   const headers = { "x-amz-content-sha256": payloadHash, "x-amz-date": amzDate, authorization };
   if (contentType) headers["content-type"] = contentType;
-  const response = await fetch(endpoint + canonicalUri, { method, headers, body: method === "PUT" ? body : undefined });
+  const response = await fetch(endpoint + canonicalUri + (query ? "?" + query : ""), {
+    method, headers, body: method === "PUT" ? body : undefined
+  });
   if (!response.ok) {
     const detail = await response.text().catch(() => "");
-    if (method === "GET" && response.status === 404) return null;
+    if ((method === "GET" || method === "HEAD") && response.status === 404) return null;
     throw new Error("Yandex Object Storage " + method + " failed: " + response.status + " " + detail.slice(0, 250));
   }
-  return method === "GET" ? Buffer.from(await response.arrayBuffer()) : null;
+  if (method === "GET") return Buffer.from(await response.arrayBuffer());
+  if (method === "HEAD") return {
+    size: Number(response.headers.get("content-length") || 0),
+    contentType: response.headers.get("content-type") || ""
+  };
+  return null;
+}
+
+function createPresignedPutUrl(key, contentType, expiresSeconds = 3600) {
+  const bucket = process.env.YANDEX_STORAGE_BUCKET;
+  const endpoint = (process.env.YANDEX_STORAGE_ENDPOINT || "https://storage.yandexcloud.net").replace(/\/$/, "");
+  const region = process.env.YANDEX_STORAGE_REGION || "ru-central1";
+  const accessKey = process.env.YANDEX_STORAGE_ACCESS_KEY_ID;
+  const secretKey = process.env.YANDEX_STORAGE_SECRET_ACCESS_KEY;
+  if (!bucket || !accessKey || !secretKey) throw new Error("Yandex Object Storage credentials are missing");
+  const host = new URL(endpoint).host;
+  const canonicalUri = "/" + awsEncode(bucket) + "/" + key.split("/").map(awsEncode).join("/");
+  const now = new Date();
+  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
+  const dateStamp = amzDate.slice(0, 8);
+  const scope = dateStamp + "/" + region + "/s3/aws4_request";
+  const params = {
+    "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
+    "X-Amz-Credential": accessKey + "/" + scope,
+    "X-Amz-Date": amzDate,
+    "X-Amz-Expires": String(expiresSeconds),
+    "X-Amz-SignedHeaders": "content-type;host"
+  };
+  const canonicalQuery = Object.keys(params).sort().map(name => awsEncode(name) + "=" + awsEncode(params[name])).join("&");
+  const canonicalHeaders = "content-type:" + contentType + "\n" + "host:" + host + "\n";
+  const signedHeaders = "content-type;host";
+  const canonicalRequest = ["PUT", canonicalUri, canonicalQuery, canonicalHeaders, signedHeaders, "UNSIGNED-PAYLOAD"].join("\n");
+  const stringToSign = ["AWS4-HMAC-SHA256", amzDate, scope, sha256(canonicalRequest)].join("\n");
+  const kDate = hmac("AWS4" + secretKey, dateStamp);
+  const kRegion = hmac(kDate, region);
+  const kService = hmac(kRegion, "s3");
+  const kSigning = hmac(kService, "aws4_request");
+  const signature = hmac(kSigning, stringToSign, "hex");
+  return endpoint + canonicalUri + "?" + canonicalQuery + "&X-Amz-Signature=" + signature;
+}
+
+async function ensureUploadCors() {
+  const originHost = process.env.VERCEL_PROJECT_PRODUCTION_URL || "audiobook-dialogue-bot.vercel.app";
+  const origin = "https://" + originHost.replace(/^https?:\/\//i, "").replace(/\/$/, "");
+  const current = await storageRequest("GET", "", null, null, "cors=");
+  const xml = current ? current.toString("utf8") : "";
+  const rules = [...xml.matchAll(/<CORSRule\b[^>]*>[\s\S]*?<\/CORSRule>/giu)].map(match => match[0]);
+  const hasRule = rules.some(rule => rule.includes("<AllowedOrigin>" + origin + "</AllowedOrigin>") &&
+    /<AllowedMethod>PUT<\/AllowedMethod>/iu.test(rule) && /<AllowedHeader>\*<\/AllowedHeader>/iu.test(rule));
+  if (hasRule) return;
+  rules.push("<CORSRule><AllowedOrigin>" + origin + "</AllowedOrigin><AllowedMethod>PUT</AllowedMethod><AllowedMethod>HEAD</AllowedMethod><AllowedHeader>*</AllowedHeader><ExposeHeader>ETag</ExposeHeader><MaxAgeSeconds>3600</MaxAgeSeconds></CORSRule>");
+  const nextXml = "<CORSConfiguration>" + rules.join("") + "</CORSConfiguration>";
+  await storageRequest("PUT", "", Buffer.from(nextXml, "utf8"), "application/xml", "cors=");
+}
+
+async function createPresignedUpload(chatId, filename, mimeType) {
+  const safeName = String(filename || "audio.mp3").replace(/[^\p{L}\p{N}._-]/gu, "_").slice(0, 100) || "audio.mp3";
+  const contentType = String(mimeType || "audio/mpeg").split(";")[0].trim().toLowerCase();
+  if (!contentType.startsWith("audio/")) throw new Error("Поддерживаются только аудиофайлы.");
+  const jobId = Date.now() + "-" + crypto.randomBytes(4).toString("hex");
+  const objectKey = "telegram/" + chatId + "/" + jobId + "-" + safeName;
+  await ensureUploadCors();
+  return { uploadUrl: createPresignedPutUrl(objectKey, contentType), objectKey, jobId, contentType, expiresIn: 3600 };
 }
 
 async function saveJson(key, value) {
@@ -377,9 +441,52 @@ function getAudio(message) {
 }
 
 function createLargeUploadUrl(chatId) {
-  const host = process.env.RAILWAY_PUBLIC_DOMAIN || "audiobook-dialogue-bot-production.up.railway.app";
-  const token = createUploadToken(chatId, process.env.TELEGRAM_WEBHOOK_SECRET);
-  return "https://" + host + "/upload?token=" + encodeURIComponent(token);
+  const host = process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.RAILWAY_PUBLIC_DOMAIN ||
+    "audiobook-dialogue-bot.vercel.app";
+  const token = createUploadToken(chatId, process.env.TELEGRAM_WEBHOOK_SECRET, Date.now(), 60 * 60 * 1000);
+  return "https://" + host.replace(/^https?:\/\//i, "").replace(/\/$/, "") + "/upload?token=" + encodeURIComponent(token);
+}
+
+async function registerUploadedObject(chatId, objectKey, name, mimeType, size, jobId) {
+  const contentType = String(mimeType || "audio/mpeg").split(";")[0].trim().toLowerCase();
+  const existing = await readJson("jobs/" + chatId + "/active.json");
+  if (existing && existing.audioKey === objectKey && existing.status !== "failed") {
+    return { jobId: existing.id, status: existing.status, size: existing.size, alreadyRegistered: true };
+  }
+  const uploadedJob = { id: jobId, chatId, audioKey: objectKey, size, mimeType: contentType,
+    status: "starting", createdAt: new Date().toISOString() };
+  await saveJson("jobs/" + chatId + "/active.json", uploadedJob);
+  try {
+    const operation = await startSpeechRecognition(objectKey, contentType);
+    uploadedJob.operationId = operation.id;
+    uploadedJob.status = "processing";
+    await saveJson("jobs/" + chatId + "/active.json", uploadedJob);
+    await send(chatId, "Аудио сохранено (" + (size / 1024 / 1024).toFixed(1) +
+      " МБ). SpeechKit начал распознавание. Когда закончится, отправь /status.");
+  } catch (sttError) {
+    uploadedJob.status = "failed";
+    uploadedJob.error = sttError.message || "неизвестная ошибка";
+    await saveJson("jobs/" + chatId + "/active.json", uploadedJob);
+    await send(chatId, "Аудио сохранено, но распознавание не запустилось: " + uploadedJob.error.slice(0, 700));
+  }
+  return { jobId, status: uploadedJob.status, size };
+}
+
+async function completeLargeUpload(chatId, objectKey, name, mimeType, jobId) {
+  if (!/^\d+-[a-f0-9]{8}$/u.test(String(jobId || "")) ||
+      !String(objectKey || "").startsWith("telegram/" + chatId + "/" + jobId + "-")) {
+    throw new Error("Некорректная ссылка на загруженный файл.");
+  }
+  const metadata = await storageRequest("HEAD", objectKey);
+  if (!metadata || !Number.isFinite(metadata.size) || metadata.size <= 0) {
+    throw new Error("Загруженный аудиофайл не найден в хранилище.");
+  }
+  if (metadata.size > 250 * 1024 * 1024) throw new Error("Максимальный размер аудио — 250 МБ.");
+  const expectedType = String(mimeType || "audio/mpeg").split(";")[0].trim().toLowerCase();
+  if (metadata.contentType && metadata.contentType !== expectedType) {
+    throw new Error("Тип загруженного файла не совпадает с выбранным.");
+  }
+  return registerUploadedObject(chatId, objectKey, name, expectedType, metadata.size, jobId);
 }
 
 async function processUploadedAudio(chatId, bytes, name, mimeType) {
@@ -393,22 +500,7 @@ async function processUploadedAudio(chatId, bytes, name, mimeType) {
   const jobId = Date.now() + "-" + crypto.randomBytes(4).toString("hex");
   const objectKey = "telegram/" + chatId + "/" + jobId + "-" + safeName;
   await uploadToYandex(objectKey, bytes, contentType);
-  const uploadedJob = { id: jobId, chatId, audioKey: objectKey, size: bytes.length, mimeType: contentType,
-    status: "starting", createdAt: new Date().toISOString() };
-  try {
-    const operation = await startSpeechRecognition(objectKey, contentType);
-    uploadedJob.operationId = operation.id;
-    uploadedJob.status = "processing";
-    await saveJson("jobs/" + chatId + "/active.json", uploadedJob);
-    await send(chatId, "Аудио сохранено (" + (bytes.length / 1024 / 1024).toFixed(1) +
-      " МБ). SpeechKit начал распознавание. Когда закончится, отправь /status.");
-  } catch (sttError) {
-    uploadedJob.status = "failed";
-    uploadedJob.error = sttError.message || "неизвестная ошибка";
-    await saveJson("jobs/" + chatId + "/active.json", uploadedJob);
-    await send(chatId, "Аудио сохранено, но распознавание не запустилось: " + uploadedJob.error.slice(0, 700));
-  }
-  return { jobId, status: uploadedJob.status, size: bytes.length };
+  return registerUploadedObject(chatId, objectKey, safeName, contentType, bytes.length, jobId);
 }
 
 async function testYandexGPT(chatId) {
@@ -2558,6 +2650,8 @@ module.exports = async (req, res) => {
 };
 
 module.exports.processUploadedAudio = processUploadedAudio;
+module.exports.createPresignedUpload = createPresignedUpload;
+module.exports.completeLargeUpload = completeLargeUpload;
 module.exports.getAlignmentSnapshot = getAlignmentSnapshot;
 module.exports.previewDeterministicAlignment = previewDeterministicAlignment;
 module.exports.runAlignment = runAlignment;
