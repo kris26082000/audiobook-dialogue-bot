@@ -164,3 +164,32 @@ test("fails closed when the chapter narration does not align with the transcript
   assert.match(result.review[0].reason, /недостаточно точно совпадает/i);
 });
 
+
+
+test("finds a dialogue dash after narration wrapped onto the previous line", () => {
+  const parsed = extractChapterDialogue([
+    "Грейнджер резко повернула шею, услышав знакомый голос.",
+    "Ургхарта. — Так бережет"
+  ].join("\\n"));
+  assert.equal(parsed.segments.length, 1);
+  assert.equal(parsed.segments[0].spokenText, "Так бережет");
+  assert.equal(parsed.segments[0].speaker, "Ургхарт");
+});
+
+test("keeps a short spoken fragment before a speech-verb attribution", () => {
+  const parsed = extractChapterDialogue([
+    "— Годрик. Я не... — Империо, — рявкнул сидящий рядом мужчина громче, и её вновь будто подожгли"
+  ].join("\\n"));
+  assert.deepEqual(parsed.segments.map(item => item.spokenText), ["Годрик. Я не...", "Империо,"]);
+  assert.ok(parsed.tokens.some(token => token.kind === "narration" && token.raw === "рявкнул"));
+});
+
+test("uses the nearest following narration to resolve a generic male attribution", () => {
+  const parsed = extractChapterDialogue([
+    "— Вряд ли Тёмный Лорд поощряет особое отношение, — сказал Ургхарт.",
+    "— Тёмный Лорд точно не поощряет пустые речи, — отмахнулся мужчина, по-прежнему не спуская с неё глаз",
+    "Гермиона знала, что Ургхарта душила месть, но Мальсиберу хватило бы её."
+  ].join("\\n"));
+  assert.equal(parsed.segments[1].speaker, "Мальсибер");
+  assert.equal(parsed.segments[1].speakerSource, "following-narration-identification");
+});
