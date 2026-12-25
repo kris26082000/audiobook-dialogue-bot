@@ -48,34 +48,6 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (req.method === "GET" && req.url.startsWith("/api/internal/diagnostics")) {
-    const expected = String(process.env.AUDIOBOOK_INTERNAL_TEST_TOKEN || "");
-    const supplied = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
-    const a = Buffer.from(supplied);
-    const b = Buffer.from(expected);
-    if (!expected || a.length !== b.length || !require("node:crypto").timingSafeEqual(a, b)) {
-      res.writeHead(404, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-      res.end(JSON.stringify({ error: "Not found" }));
-      return;
-    }
-    const url = new URL(req.url, "http://localhost");
-    const chatId = url.searchParams.get("chatId");
-    if (chatId !== "603287477") {
-      res.writeHead(400, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-      res.end(JSON.stringify({ error: "Unsupported diagnostic target" }));
-      return;
-    }
-    try {
-      const result = await handler.getStoredDiagnostics(chatId);
-      res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
-      res.end(JSON.stringify(result));
-    } catch (error) {
-      res.writeHead(500, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-      res.end(JSON.stringify({ error: String(error.message || error).slice(0, 300) }));
-    }
-    return;
-  }
-
   if (req.method === "GET" && req.url.startsWith("/upload")) {
     res.writeHead(200, {
       "content-type": "text/html; charset=utf-8",

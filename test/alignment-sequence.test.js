@@ -34,6 +34,20 @@ test("colliding insertions are both sent to review, not silently reordered", () 
   assert.equal(alignment.review.length, 2);
 });
 
+test("consecutive dialogue turns at one narration boundary keep their chapter order", () => {
+  const alignment = { missing: [
+    { speaker: "Ургхарт", spokenText: "Не знаю", chapterOrder: 10, segments: [
+      { spokenText: "Не знаю", insertAtMs: 568686, insertionGroupId: "asr-boundary-90", chapterOrder: 10 }
+    ] },
+    { speaker: "Драко", spokenText: "У тебя есть шанс", chapterOrder: 11, segments: [
+      { spokenText: "У тебя есть шанс", insertAtMs: 568686, insertionGroupId: "asr-boundary-90", chapterOrder: 11 }
+    ] }
+  ], review: [] };
+  rejectCollidingAlignmentItems(alignment);
+  assert.equal(alignment.missing.length, 2);
+  assert.equal(alignment.review.length, 0);
+});
+
 test("same spoken phrase at distinct timestamps remains as separate occurrences", () => {
   const alignment = { missing: [
     { spokenText: "Вряд ли он подготовил подарок", segments: [{ spokenText: "Вряд ли он подготовил подарок", insertAtMs: 10000 }] },

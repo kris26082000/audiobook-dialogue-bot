@@ -100,6 +100,14 @@ test("keeps properly separated insertion points in chronological order", () => {
   assert.deepEqual(ordered.map(clip => clip.index), [1, 2]);
 });
 
+test("assembly order preserves multiple dialogue turns sharing one anchor boundary", () => {
+  const ordered = orderClipsForAssembly([
+    { index: 2, insertAtMs: 1200, insertionGroupId: "anchor-5", chapterOrder: 2 },
+    { index: 1, insertAtMs: 1200, insertionGroupId: "anchor-5", chapterOrder: 1 }
+  ]);
+  assert.deepEqual(ordered.map(clip => clip.index), [1, 2]);
+});
+
 test("assembles clips sequentially, shifts later narration, and preserves all source intervals", {
   timeout: 90000
 }, async t => {
