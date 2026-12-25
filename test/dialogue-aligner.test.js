@@ -231,3 +231,17 @@ test("resolves a heard voice from the following narration naming Urghart", () =>
   ].join("\n"));
   assert.equal(parsed.segments[0].speaker, "Ургхарт");
 });
+
+
+test("scans the entire long chapter and keeps dialogue candidates from its final section", () => {
+  const lines = [];
+  for (let index = 0; index < 80; index++) {
+    lines.push("Гермиона внимательно посмотрела на окно номер " + index + ".");
+    lines.push("— Реплика номер " + index + ", — сказала Гермиона.");
+  }
+  const parsed = extractChapterDialogue(lines.join("\\n"));
+  assert.equal(parsed.segments.length, 80);
+  assert.equal(parsed.segments[0].spokenText, "Реплика номер 0,");
+  assert.equal(parsed.segments.at(-1).spokenText, "Реплика номер 79,");
+  assert.equal(parsed.segments.at(-1).lineIndex, 159);
+});
