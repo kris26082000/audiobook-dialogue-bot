@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const { waitUntil } = require("@vercel/functions");
 const fs = require("fs/promises");
 const os = require("os");
 const path = require("path");
@@ -23,6 +24,17 @@ try {
 const TG = "https://api.telegram.org";
 const YANDEX_GPT = "https://ai.api.cloud.yandex.net/v1/chat/completions";
 const MAX_TELEGRAM_DOWNLOAD = 20 * 1024 * 1024;
+
+// Vercel may freeze a function as soon as the response is sent unless
+// post-response work is registered with waitUntil. On Railway the process
+// lifecycle already keeps the task alive, so a missing request context is safe.
+function registerBackgroundTask(task) {
+  try {
+    waitUntil(task);
+  } catch (error) {
+    console.warn("waitUntil is unavailable in this runtime; relying on host lifecycle:", error.message);
+  }
+}
 
 async function telegramCall(method, body) {
   const response = await fetch(TG + "/bot" + process.env.TELEGRAM_BOT_TOKEN + "/" + method, {
@@ -2412,8 +2424,7 @@ module.exports = async (req, res) => {
     if (text === "/align") {
       // A full chapter alignment can exceed Telegram's 60-second webhook deadline.
       // Acknowledge the update first, then continue independently and report via sendMessage.
-      res.status(200).send("ok");
-      void (async () => {
+      const alignmentTask = (async () => {
         try {
           await send(chatId, "Сопоставляю текст главы с распознанной начиткой…");
           const alignment = await runAlignment(chatId);
@@ -2447,6 +2458,8 @@ module.exports = async (req, res) => {
           await send(chatId, "Не удалось завершить поиск реплик: " + String(error.message || error).slice(0, 700)).catch(() => {});
         }
       })();
+      registerBackgroundTask(alignmentTask);
+      res.status(200).send("ok");
       return;
     }
     if (text === "/help") {
