@@ -287,3 +287,11 @@ test("switches speakers at the two attributed turns inside a long exchange", () 
     "Ургхарт", "Ургхарт", "Драко", "Драко"
   ]);
 });
+
+
+test("backfills an untagged opening utterance from the following explicit speaker tag", () => {
+  const parsed = extractChapterDialogue([
+    "— Но никто не знает, как она живёт в Мэноре, грязнокровку почти не видно, — они разговаривали о ней так, будто Гермиона здесь не присутствовала вообще. — Вряд ли Тёмный Лорд поощряет особое отношение, — сказал Ургхарт абсолютно неоднозначно"
+  ].join("\n"));
+  assert.deepEqual(parsed.segments.map(item => item.speaker), ["Ургхарт", "Ургхарт"]);
+});
