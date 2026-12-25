@@ -245,9 +245,9 @@ function extractChapterDialogue(chapterText) {
     const kinds = [];
     for (let partIndex = 0; partIndex < rawParts.length; partIndex++) {
       const rawPart = rawParts[partIndex].trim();
-      let isDialogue = startsWithDash ? partIndex % 2 === 0 : (partIndex % 2 === 1 || (partIndex === 0 && !narration));
       const attribution = isAttributionClause(rawPart);
       const narration = isNarrativeClause(rawPart);
+      let isDialogue = startsWithDash ? partIndex % 2 === 0 : (partIndex % 2 === 1 || (partIndex === 0 && !narration));
       if (attribution || narration) isDialogue = false;
       if (partIndex + 1 < rawParts.length &&
           isAttributionClause(rawParts[partIndex + 1]) && !narration) {
