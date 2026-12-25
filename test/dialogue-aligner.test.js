@@ -435,3 +435,30 @@ test("does not discard a multiword lowercase utterance after an opening dash", (
   assert.equal(parsed.segments.length, 1);
   assert.equal(parsed.segments[0].spokenText, "и ты ещё смеешь спорить сегодня?");
 });
+
+
+test("recovers opening dash-led utterances missed by the dialogue parser from the full transcript diff", () => {
+  const chapter = [
+    "— конечно.",
+    "— и правда?",
+    "— ну да.",
+    "Гермиона подошла к двери.",
+    "— Доброе утро, — сказала Гермиона."
+  ].join("\\n");
+  const transcript = words("Гермиона подошла к двери. Доброе утро сказала Гермиона.");
+  const result = alignChapterToTranscript(chapter, transcript, { minimumNarrationCoverage: 0.85 });
+
+  assert.deepEqual(result.missing.slice(0, 3).map(item => item.spokenText), [
+    "конечно.",
+    "и правда?",
+    "ну да."
+  ]);
+  assert.deepEqual(result.missing.slice(0, 3).map(item => item.speaker), [
+    "Гермиона",
+    "Гермиона",
+    "Гермиона"
+  ]);
+  assert.ok(result.missing[0].insertAtMs <= result.missing[1].insertAtMs);
+  assert.ok(result.missing[1].insertAtMs <= result.missing[2].insertAtMs);
+  assert.equal(result.stats.recoveredFromSourceDiff, 3);
+});
