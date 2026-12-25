@@ -177,8 +177,18 @@ function extractChapterDialogue(chapterText) {
   let previousNarration = [];
 
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
-    const line = lines[lineIndex];
+    let line = lines[lineIndex];
     if (!line.trim()) continue;
+
+    // Pages/PDF text extraction can put the opening em dash on its own line.
+    if (/^\s*[—–]\s*$/u.test(line)) {
+      let nextIndex = lineIndex + 1;
+      while (nextIndex < lines.length && !lines[nextIndex].trim()) nextIndex++;
+      if (nextIndex < lines.length) {
+        line = "— " + lines[nextIndex].trim();
+        lineIndex = nextIndex;
+      }
+    }
 
     if (!/^\s*[—–]/u.test(line)) {
       tokenizeSourceText(line, "narration", null, lineIndex, tokens);
