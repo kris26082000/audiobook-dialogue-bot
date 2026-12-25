@@ -2132,7 +2132,7 @@ module.exports = async (req, res) => {
       if (!dialogueReview || !Array.isArray(dialogueReview.missing)) throw new Error("Сначала отправь текст главы и выполни /dialogue.");
       const catalog = await readJson("voices/" + chatId + "/catalog.json") || [];
       const voiceIndex = Number(voiceSelector);
-      if (/^\\d+$/.test(voiceSelector) && (!Number.isInteger(voiceIndex) || voiceIndex < 1 || voiceIndex > catalog.length)) {
+      if (/^\d+$/.test(voiceSelector) && (!Number.isInteger(voiceIndex) || voiceIndex < 1 || voiceIndex > catalog.length)) {
         throw new Error("Такого номера нет в последнем каталоге /voices. Обнови каталог или укажи Fish Audio ID.");
       }
       const voice = Number.isInteger(voiceIndex) && voiceIndex >= 1 && voiceIndex <= catalog.length
