@@ -11,7 +11,9 @@ const SPEAKER_ALIASES = [
 ];
 
 const SPEECH_VERB = "(?:сказал[аи]?|ответил[аи]?|протянул[аи]?|прошептал[аи]?|усмехнул[аи]?|хмыкнул[аи]?|спросил[аи]?|крикнул[аи]?|рявкнул[аи]?|буркнул[аи]?|воскликнул[аи]?|добавил[аи]?|позвал[аи]?|бросил[аи]?|подал|отмахнул[аи]?|прыснул[аи]?|произн[её]с|прошипел[аи]?|выкрикнул[аи]?|засмеял[аи]?|хохотнул|предупредил[аи]?|огрызнул[аи]?|пожал)";
-const ATTRIBUTION_VERB = new RegExp("\\b" + SPEECH_VERB + "\\b", "iu");
+const WB = "(?<![\\p{L}\\p{N}])";
+const WE = "(?![\\p{L}\\p{N}])";
+const ATTRIBUTION_VERB = new RegExp(WB + SPEECH_VERB + WE, "iu");
 
 function normalizeToken(value) {
   return String(value || "").normalize("NFKC").toLocaleLowerCase("ru-RU")
@@ -44,7 +46,7 @@ function lastCharacterName(value) {
 
 function explicitSpeakerFromAttribution(value) {
   const text = normalizeToken(value);
-  const cue = new RegExp("\\b" + SPEECH_VERB + "\\s+(?:[а-я-]+\\s+){0,1}([а-я-]+)", "iu");
+  const cue = new RegExp(WB + SPEECH_VERB + WE + "\\s+([^,.;!?—]{1,60})", "iu");
   const cueMatch = text.match(cue);
   if (cueMatch) {
     const subject = characterNames(cueMatch[1]);
