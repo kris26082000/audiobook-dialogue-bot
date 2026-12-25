@@ -198,7 +198,7 @@ test("uses the nearest following narration to resolve a generic male attribution
 test("splits a trailing author sentence from a dialogue line without a closing dash", () => {
   const parsed = extractChapterDialogue([
     "— Где? Чёрт, его голос был способен перетереть в пепел вагон алмазов."
-  ].join("\\n"));
+  ].join("\n"));
   assert.equal(parsed.segments.length, 1);
   assert.equal(parsed.segments[0].spokenText, "Где?");
   assert.ok(parsed.tokens.some(token => token.kind === "narration" && token.raw === "Чёрт"));
@@ -207,7 +207,7 @@ test("splits a trailing author sentence from a dialogue line without a closing d
 test("does not absorb the narration after a complete spoken question", () => {
   const parsed = extractChapterDialogue([
     "— Грейнджер, — протянул Мальсибер, — неужели ты без своего надзирателя? Он не был мальчиком на побегушках вроде Флинта."
-  ].join("\\n"));
+  ].join("\n"));
   assert.deepEqual(parsed.segments.map(item => item.spokenText), [
     "Грейнджер,",
     "неужели ты без своего надзирателя?"
