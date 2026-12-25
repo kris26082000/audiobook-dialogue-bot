@@ -4,5 +4,15 @@
     "src/api/telegram.js": {
       "includeFiles": "**/node_modules/ffmpeg-static/**"
     }
-  }
+  },
+  "rewrites": [
+    {
+      "source": "/upload",
+      "destination": "/api/upload"
+    },
+    {
+      "source": "/health",
+      "destination": "/api/health"
+    }
+  ]
 }
