@@ -573,17 +573,54 @@ function rejectRepeatedDialogueCandidates(alignment) {
     if (/^(?:мальсибер|пожиратель смерти)$/.test(speaker)) return "мальсибер";
     return speaker;
   };
+  const getOccurrence = item => {
+    const parts = Array.isArray(item.segments) && item.segments.length ? item.segments : [item];
+    const times = parts.map(part => Number(part.insertAtMs)).filter(Number.isFinite);
+    const rawSourceStart = item.sourceStart ?? parts[0]?.sourceStart;
+    const sourceStart = rawSourceStart !== null && rawSourceStart !== undefined &&
+      Number.isFinite(Number(rawSourceStart)) ? Number(rawSourceStart) : null;
+    return {
+      sourceStart,
+      timestampMs: times.length ? Math.min(...times) : null,
+      sourceExcerpt: normalize(item.sourceExcerpt),
+      text: normalize(parts.map(part => part.spokenText || "").join(" "))
+    };
+  };
   const groups = new Map();
   (alignment.missing || []).forEach((item, index) => {
-    const parts = Array.isArray(item.segments) && item.segments.length ? item.segments : [item];
-    const text = normalize(parts.map(part => part.spokenText || "").join(" "));
-    if (!text) return;
-    const key = normalizeSpeaker(item.speaker) + "|" + text;
+    const occurrence = getOccurrence(item);
+    if (!occurrence.text) return;
+    const key = normalizeSpeaker(item.speaker) + "|" + occurrence.text;
     if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(index);
+    groups.get(key).push({ index, ...occurrence });
   });
   const rejected = new Set();
-  for (const indexes of groups.values()) if (indexes.length > 1) indexes.forEach(index => rejected.add(index));
+  for (const occurrences of groups.values()) {
+    for (let i = 0; i < occurrences.length; i++) {
+      for (let j = i + 1; j < occurrences.length; j++) {
+        const a = occurrences[i];
+        const b = occurrences[j];
+        // Exact source offsets distinguish genuine repeated lines in the book,
+        // even when both were omitted between the same two ASR words.
+        if (a.sourceStart !== null && b.sourceStart !== null) {
+          if (a.sourceStart === b.sourceStart) {
+            rejected.add(a.index);
+            rejected.add(b.index);
+          }
+          continue;
+        }
+        // Older/model-generated items may not carry offsets. Only flag those
+        // when they also share a near-identical timestamp and source excerpt.
+        const closeTime = a.timestampMs !== null && b.timestampMs !== null &&
+          Math.abs(a.timestampMs - b.timestampMs) <= 1500;
+        const sameExcerpt = a.sourceExcerpt && b.sourceExcerpt && a.sourceExcerpt === b.sourceExcerpt;
+        if (closeTime && (sameExcerpt || a.timestampMs === b.timestampMs)) {
+          rejected.add(a.index);
+          rejected.add(b.index);
+        }
+      }
+    }
+  }
   if (!rejected.size) return alignment;
   const kept = [];
   const review = [...(alignment.review || [])];
@@ -592,7 +629,7 @@ function rejectRepeatedDialogueCandidates(alignment) {
     const parts = Array.isArray(item.segments) && item.segments.length ? item.segments : [item];
     review.push({
       text: parts.map(part => part.spokenText || "").filter(Boolean).join(" … ") || item.text || "",
-      reason: "Одинаковая реплика сопоставлена с несколькими местами главы. Это может быть повтор в исходнике или ошибочное повторное сопоставление; обе версии отправлены на ручную проверку."
+      reason: "Одинаковая реплика сопоставлена с одной и той же позицией исходного текста. Повторное сопоставление отправлено на проверку."
     });
   });
   alignment.missing = kept;
