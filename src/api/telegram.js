@@ -1054,7 +1054,7 @@ function validateAndResolveAlignmentAnchors(alignment, transcript) {
   return alignment;
 }
 
-async function runAlignment(chatId) {
+async function runAlignmentLegacy(chatId) {
   // Keep existing generated MP3 references when refreshing text/timing alignment.
   const activeJobBefore = await readJson("jobs/" + chatId + "/active.json");
   const previousAlignmentKey = activeJobBefore
@@ -1657,30 +1657,128 @@ async function runAssembly(chatId) {
 
 
 
-async function previewDeterministicAlignment(chatId) {
+async function buildDeterministicAlignment(chatId) {
+  // Read the existing chapter and SpeechKit word timings. No LLM or speech
+  // synthesis provider is called by this pipeline.
+  const activeJobBefore = await readJson("jobs/" + chatId + "/active.json");
+  const previousAlignmentKey = activeJobBefore
+    ? "jobs/" + chatId + "/" + activeJobBefore.id + "-alignment.json" : null;
+  const previousAlignment = previousAlignmentKey ? await readJson(previousAlignmentKey) : null;
+  const chapterBytes = await storageRequest("GET", "projects/" + chatId + "/chapter.txt");
+  if (!chapterBytes) throw new Error("Сначала отправь полный текст главы файлом .txt или сообщением.");
   const job = await readJson("jobs/" + chatId + "/active.json");
   if (!job || job.status !== "done" || !job.id || !job.transcriptKey) {
-    throw new Error("Для чата нет завершённой расшифровки.");
+    throw new Error("Сначала дождись распознавания аудио: команда /status.");
   }
-  const [chapterBytes, transcriptBytes] = await Promise.all([
-    storageRequest("GET", "projects/" + chatId + "/chapter.txt"),
-    storageRequest("GET", job.transcriptKey)
-  ]);
-  if (!chapterBytes || !transcriptBytes) {
-    throw new Error("Не найден исходный текст главы или сохранённая расшифровка.");
-  }
+  const transcriptBytes = await storageRequest("GET", job.transcriptKey);
+  if (!transcriptBytes) throw new Error("Файл расшифровки не найден.");
   const chapter = chapterBytes.toString("utf8");
   const transcript = JSON.parse(transcriptBytes.toString("utf8"));
   const words = Array.isArray(transcript.words) ? transcript.words : [];
   if (!words.length) throw new Error("В сохранённой расшифровке нет слов с таймкодами.");
 
-  // This is a read-only, deterministic preview: it reads the existing TXT and
-  // SpeechKit word timestamps, performs no YandexGPT request, writes no files,
-  // and never calls Fish Audio.
+  const chapterWordCount = normalizeAnchorTokens(chapter).length;
+  const transcriptWordCount = words.length;
+  const chapterTranscriptRatio = chapterWordCount / Math.max(1, transcriptWordCount);
+  if (transcriptWordCount >= 1000 && chapterTranscriptRatio < 0.55) {
+    throw new Error(
+      "Похоже, загружен не весь текст главы: в TXT найдено " + chapterWordCount +
+      " слов, а в распознанной начитке — " + transcriptWordCount +
+      ". Поиск остановлен, чтобы не потерять вторую часть реплик. Аудио повторно загружать не нужно."
+    );
+  }
+
   const parsed = extractChapterDialogue(chapter);
   const alignment = alignChapterToTranscript(chapter, words, { maxCells: 50000000 });
   markOrderedInsertionGroups(alignment, chapter);
   rejectCollidingAlignmentItems(alignment, 80);
+  rejectRepeatedDialogueCandidates(alignment);
+  deduplicateReviewItems(alignment);
+
+  // The LCS aligner emits exact source offsets and timed ASR anchors. Keep
+  // source order as the tie-breaker when several utterances share one boundary.
+  for (const item of alignment.missing || []) {
+    if (Array.isArray(item.segments)) {
+      item.segments.sort((a, b) =>
+        (Number(a.insertAtMs || 0) - Number(b.insertAtMs || 0)) ||
+        (Number(a.chapterOrder || 0) - Number(b.chapterOrder || 0)));
+      if (item.segments.length) {
+        item.insertAtMs = Math.min(...item.segments.map(part => Number(part.insertAtMs)).filter(Number.isFinite));
+      }
+    }
+  }
+  alignment.missing.sort((a, b) => {
+    const at = Number(a.insertAtMs);
+    const bt = Number(b.insertAtMs);
+    const timeOrder = (Number.isFinite(at) ? at : Number.MAX_SAFE_INTEGER) -
+      (Number.isFinite(bt) ? bt : Number.MAX_SAFE_INTEGER);
+    return timeOrder || Number(a.chapterOrder || 0) - Number(b.chapterOrder || 0);
+  });
+
+  // Preserve already generated clips only when the exact text and speaker
+  // still match. Re-aligning must never trigger voice generation.
+  if (previousAlignment && Array.isArray(previousAlignment.missing)) {
+    const normAudioText = value => String(value || "").normalize("NFKC")
+      .toLocaleLowerCase("ru-RU").replace(/ё/g, "е")
+      .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    const previousSegments = [];
+    for (const oldItem of previousAlignment.missing) {
+      const oldSpeaker = normAudioText(oldItem.speaker);
+      const oldParts = Array.isArray(oldItem.segments) && oldItem.segments.length
+        ? oldItem.segments : [oldItem];
+      for (const oldPart of oldParts) {
+        if (oldPart.audioKey && normAudioText(oldPart.spokenText)) {
+          previousSegments.push({
+            speaker: oldSpeaker,
+            text: normAudioText(oldPart.spokenText),
+            audioKey: oldPart.audioKey,
+            voiceTitle: oldPart.voiceTitle,
+            deliveryDirection: oldPart.deliveryDirection
+          });
+        }
+      }
+    }
+    const usedAudio = new Set();
+    for (const item of alignment.missing) {
+      const speaker = normAudioText(item.speaker);
+      const parts = Array.isArray(item.segments) && item.segments.length ? item.segments : [item];
+      for (const part of parts) {
+        const spoken = normAudioText(part.spokenText);
+        if (!spoken || part.audioKey) continue;
+        const matchIndex = previousSegments.findIndex((oldPart, index) =>
+          !usedAudio.has(index) && oldPart.speaker === speaker && oldPart.text === spoken);
+        if (matchIndex >= 0) {
+          const match = previousSegments[matchIndex];
+          usedAudio.add(matchIndex);
+          part.audioKey = match.audioKey;
+          if (match.voiceTitle) part.voiceTitle = match.voiceTitle;
+          if (match.deliveryDirection && !part.deliveryDirection) part.deliveryDirection = match.deliveryDirection;
+        }
+      }
+    }
+  }
+
+  alignment.method = "deterministic-lcs-v1";
+  alignment.stats = {
+    ...alignment.stats,
+    sourceTextWords: chapterWordCount,
+    transcriptWords: transcriptWordCount,
+    chapterTranscriptRatio: Number(chapterTranscriptRatio.toFixed(3))
+  };
+  alignment.createdAt = new Date().toISOString();
+  alignment.jobId = job.id;
+  alignment.chunkCount = 1;
+  return { job, chapter, transcript, parsed, alignment };
+}
+
+async function runAlignment(chatId) {
+  const result = await buildDeterministicAlignment(chatId);
+  await saveJson("jobs/" + chatId + "/" + result.job.id + "-alignment.json", result.alignment);
+  return result.alignment;
+}
+
+async function previewDeterministicAlignment(chatId) {
+  const { job, chapter, transcript, parsed, alignment } = await buildDeterministicAlignment(chatId);
   const normalize = value => String(value || "").normalize("NFKC")
     .toLocaleLowerCase("ru-RU").replace(/ё/g, "е")
     .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -1699,6 +1797,7 @@ async function previewDeterministicAlignment(chatId) {
     timestampMs: item.insertAtMs ?? null,
     text: item.spokenText || item.text || "",
     sourceExcerpt: item.sourceExcerpt || "",
+    sourceStart: item.sourceStart ?? null,
     anchor: {
       before: item.segments?.[0]?.before || "",
       after: item.segments?.[0]?.after || "",
@@ -1715,11 +1814,11 @@ async function previewDeterministicAlignment(chatId) {
   const unresolved = candidates.filter(item => !item.speaker || !item.speakerConfidence || item.speakerConfidence < 0.85);
   const hash = crypto.createHash("sha256").update(chapter).digest("hex");
   return {
-    mode: "read-only-deterministic-preview-no-yandexgpt-no-fish-audio",
+    mode: "deterministic-lcs-v1-no-yandexgpt-no-fish-audio",
     jobId: job.id,
     chapterSha256: hash,
     chapterChars: chapter.length,
-    transcriptWords: words.length,
+    transcriptWords: transcript.words.length,
     parser: {
       dialogueSegments: parsed.segments.length,
       unclassifiedFragments: (parsed.unclassifiedSource || []).length,
@@ -1729,6 +1828,7 @@ async function previewDeterministicAlignment(chatId) {
     candidateCount: candidates.length,
     reviewCount: review.length,
     timingConflicts: alignment.timingConflicts || 0,
+    repeatedDialogueConflicts: alignment.repeatedDialogueConflicts || 0,
     unresolvedSpeakerCount: unresolved.length,
     candidates,
     review,
