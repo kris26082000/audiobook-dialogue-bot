@@ -312,7 +312,7 @@ test("does not turn narration fragments into spoken dialogue candidates", () => 
     "— указательный жест. И поворот головы за плечо дал ей увидеть, что показывал он на ширму.",
     "— он контролировал себя. Пока что. Но Драко чувствовал, как эта грань растворялась. Две стороны одного галлеона, который вертелся на столе.",
     "— она должна быть хорошенькой, чтобы ему понравиться, ну а потом всё становилось неважным."
-  ].join("\\n"));
+  ].join("\n"));
   assert.equal(parsed.segments.length, 0, JSON.stringify(parsed.segments.map(item => item.spokenText)));
   assert.ok(parsed.tokens.every(token => token.kind === "narration"));
 });
