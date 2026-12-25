@@ -6,6 +6,7 @@ const { execFile } = require("child_process");
 const { promisify } = require("util");
 const { createUploadToken } = require("../upload-auth");
 const { alignChapterToTranscript } = require("../dialogue-aligner");
+const { parseSelectionSpec, applySelection, setAllSelection, resetSelection } = require("../dialogue-selection");
 const execFileAsync = promisify(execFile);
 let ffmpegPath = null;
 try {
@@ -952,7 +953,19 @@ async function runAlignment(chatId) {
 
   const chapter = chapterBytes.toString("utf8");
   const transcript = JSON.parse(transcriptBytes.toString("utf8"));
+  const chapterWordCount = normalizeAnchorTokens(chapter).length;
+  const transcriptWordCount = Array.isArray(transcript.words) ? transcript.words.length : 0;
+  const chapterTranscriptRatio = chapterWordCount / Math.max(1, transcriptWordCount);
+  if (transcriptWordCount >= 1000 && chapterTranscriptRatio < 0.55) {
+    throw new Error(
+      "Похоже, загружен не весь текст главы: в TXT найдено " + chapterWordCount +
+      " слов, а в распознанной начитке — " + transcriptWordCount +
+      ". Поиск остановлен, чтобы не потерять вторую часть реплик. Отправь полный TXT ещё раз; аудио повторно загружать не нужно."
+    );
+  }
   const alignment = alignChapterToTranscript(chapter, transcript.words || []);
+  alignment.stats.sourceTextWords = chapterWordCount;
+  alignment.stats.chapterTranscriptRatio = Number(chapterTranscriptRatio.toFixed(3));
   alignment.createdAt = new Date().toISOString();
   alignment.jobId = job.id;
   alignment.chunkCount = 1;
@@ -1478,6 +1491,53 @@ module.exports = async (req, res) => {
       await sendAudio(chatId, audioKey, "Перегенерация — реплика " + match[1] + (segments.length > 1 ? "." + (segmentIndex + 1) : ""), item.speaker || "Персонаж");
       return res.status(200).send("ok");
     }
+    if (/^\/(?:select|deselect)(?:@\w+)?(?:\s|$)/i.test(text)) {
+      const match = text.match(/^\/(select|deselect)(?:@\w+)?\s*(.*)$/i);
+      const mode = match[1].toLowerCase();
+      const raw = match[2].trim();
+      const job = await readJson("jobs/" + chatId + "/active.json");
+      if (!job) throw new Error("Сначала загрузи аудио и выполни /align.");
+      const alignmentKey = "jobs/" + chatId + "/" + job.id + "-alignment.json";
+      const alignment = await readJson(alignmentKey);
+      if (!alignment) throw new Error("Сначала выполни /align.");
+      const numbers = parseSelectionSpec(raw, alignment.missing.length);
+      const replace = mode === "select" && alignment.selectionMode !== true;
+      const selectedCount = applySelection(alignment, numbers, mode === "select", replace);
+      await saveJson(alignmentKey, alignment);
+      await send(chatId, (mode === "select" ? "Выбрано" : "Снята отметка") +
+        " у реплик: " + numbers.join(", ") + ".\nОтмечено для генерации: " + selectedCount +
+        " из " + alignment.missing.length + ". Команда /selection покажет список.");
+      return res.status(200).send("ok");
+    }
+    if (/^\/(?:selectall|deselectall|resetselection|selection)(?:@\w+)?(?:\s|$)/i.test(text)) {
+      const command = text.split(/\s+/)[0].replace(/@\w+$/, "").toLowerCase();
+      const job = await readJson("jobs/" + chatId + "/active.json");
+      if (!job) throw new Error("Сначала загрузи аудио и выполни /align.");
+      const alignmentKey = "jobs/" + chatId + "/" + job.id + "-alignment.json";
+      const alignment = await readJson(alignmentKey);
+      if (!alignment) throw new Error("Сначала выполни /align.");
+      if (command === "/selectall") {
+        const count = setAllSelection(alignment, true);
+        await saveJson(alignmentKey, alignment);
+        await send(chatId, "Для генерации выбраны все реплики: " + count + ".");
+      } else if (command === "/deselectall") {
+        setAllSelection(alignment, false);
+        await saveJson(alignmentKey, alignment);
+        await send(chatId, "Снята отметка со всех реплик. Ничего не будет синтезировано, пока не выберешь реплики.");
+      } else if (command === "/resetselection") {
+        const count = resetSelection(alignment);
+        await saveJson(alignmentKey, alignment);
+        await send(chatId, "Режим выборочной генерации выключен. Снова доступны все " + count + " найденных реплик.");
+      } else {
+        const chosen = alignment.selectionMode === true
+          ? alignment.missing.map((item, index) => item.selectedForGeneration ? index + 1 : null).filter(Boolean)
+          : alignment.missing.map((_, index) => index + 1);
+        await send(chatId, "Отмечено для генерации: " + chosen.length + " из " + alignment.missing.length +
+          (alignment.selectionMode ? " (выборочный режим)." : " (по умолчанию доступны все найденные).") +
+          (chosen.length ? "\nНомера: " + chosen.join(", ") : "\nНи одна реплика не выбрана."));
+      }
+      return res.status(200).send("ok");
+    }
     if (/^\/setspeaker(?:@\w+)?(?:\s|$)/i.test(text)) {
       const raw = text.replace(/^\/setspeaker(?:@\w+)?\s*/i, "");
       const parts = raw.split("|").map(x => x.trim());
@@ -1633,11 +1693,17 @@ module.exports = async (req, res) => {
       const alignment = await readJson(alignmentKey);
       if (!alignment) throw new Error("Сначала выполни /align.");
       const assignments = await getVoiceAssignments(chatId);
+      const selectedCount = alignment.selectionMode === true ? alignment.missing.filter(item => item.selectedForGeneration === true).length : alignment.missing.length;
+      if (alignment.selectionMode === true && selectedCount === 0) {
+        await send(chatId, "Ни одна реплика не выбрана. Используй /select 1,3-5 или /selectall.");
+        return res.status(200).send("ok");
+      }
       const candidates = [];
       let excludedWithoutDialogue = 0;
       const unresolved = [];
       for (let itemIndex = 0; itemIndex < (alignment.missing || []).length; itemIndex++) {
         const item = alignment.missing[itemIndex];
+        if (alignment.selectionMode === true && item.selectedForGeneration !== true) continue;
         const segments = Array.isArray(item.segments) ? item.segments : [];
         if (!segments.length) { excludedWithoutDialogue++; continue; }
         const voice = findCharacterVoice(assignments, item.speaker);
@@ -1745,7 +1811,7 @@ module.exports = async (req, res) => {
       return res.status(200).send("ok");
     }
     if (text === "/help") {
-      await send(chatId, "Команды:\n/upload — загрузить большое аудио без нарезки\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты\n/generate — озвучить найденные реплики\n/redo номер[.часть] | инструкция — перегенерировать одну фразу с новой подачей\n/acceptreview номер | Персонаж — принять реплику из проверки с известным говорящим\n/listen — прослушать уже созданные фрагменты\n/assemble — проверить и собрать аудиокнигу\n/voices [поиск] — каталог голосов Fish Audio\n/setvoice Персонаж | ID | алиасы — назначить голос\n/characters — список назначений\n/unsetvoice Персонаж — сбросить назначение\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
+      await send(chatId, "Команды:\n/upload — загрузить большое аудио без нарезки\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты\n/select 1,3-5 — выбрать реплики для генерации\n/deselect 2,4 — снять выбор\n/selectall — выбрать все\n/deselectall — снять выбор со всех\n/selection — показать выбранные\n/resetselection — вернуть генерацию всех найденных\n/generate — озвучить выбранные реплики\n/redo номер[.часть] | инструкция — перегенерировать одну фразу с новой подачей\n/acceptreview номер | Персонаж — принять реплику из проверки с известным говорящим\n/listen — прослушать уже созданные фрагменты\n/assemble — проверить и собрать аудиокнигу\n/voices [поиск] — каталог голосов Fish Audio\n/setvoice Персонаж | ID | алиасы — назначить голос\n/characters — список назначений\n/unsetvoice Персонаж — сбросить назначение\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
       return res.status(200).send("ok");
     }
     if (text === "/status") {
