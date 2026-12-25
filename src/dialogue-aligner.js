@@ -63,7 +63,7 @@ function explicitSpeakerFromAttribution(value) {
     }
   }
 
-  const raised = text.match(/\b(?:поднял[аи]?|качнул[аи]?)\s+(?:брови|голову)\s+([а-я-]+)/iu);
+  const raised = text.match(/(?<![\p{L}\p{N}])(?:поднял[аи]?|качнул[аи]?)\s+(?:брови|голову)\s+([а-я-]+)/iu);
   if (raised) {
     const subject = characterNames(raised[1]);
     if (subject.length === 1) return subject[0];
@@ -88,17 +88,17 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero) {
     }
   }
 
-  if (/\b(?:сказала|ответила|прошептала|крикнула|рявкнула|позвала|усмехнулась)\s+она\b/iu.test(asideText)) {
+  if (new RegExp(WB + "(?:сказала|ответила|прошептала|крикнула|рявкнула|позвала|усмехнулась)" + WE + "\\s+она" + WE, "iu").test(asideText)) {
     return { speaker: "Гермиона", confidence: 0.9, source: "female-pronoun-attribution" };
   }
 
   const contextSpeaker = lastCharacterName(context);
-  if ((/\b(?:сказал|ответил|прошептал|крикнул|рявкнул|позвал|усмехнулся|хмыкнул)\s+он\b/iu.test(asideText) ||
-       /\bон\s+(?:коснулся|провел|провёл|дотронулся|обнял|поднял|качнул)\b/iu.test(asideText)) && contextSpeaker) {
+  if ((new RegExp(WB + "(?:сказал|ответил|прошептал|крикнул|рявкнул|позвал|усмехнулся|хмыкнул)" + WE + "\\s+он" + WE, "iu").test(asideText) ||
+       new RegExp(WB + "он" + WE + "\\s+(?:коснулся|провел|провёл|дотронулся|обнял|поднял|качнул)" + WE, "iu").test(asideText)) && contextSpeaker) {
     return { speaker: contextSpeaker, confidence: 0.88, source: "male-pronoun-context" };
   }
 
-  if (/\b(?:мужчина|парень)\b/iu.test(asideText)) {
+  if (new RegExp(WB + "(?:мужчина|парень)" + WE, "iu").test(asideText)) {
     if (lastSpeaker === "Гермиона" && lastNonHero) {
       return { speaker: lastNonHero, confidence: 0.86, source: "dialogue-continuity" };
     }
@@ -108,7 +108,7 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero) {
     if (lastNonHero) return { speaker: lastNonHero, confidence: 0.8, source: "scene-continuity" };
   }
 
-  if (/\b(?:услышала|услышал|послышался)\b/iu.test(asideText) && (contextSpeaker || lastNonHero)) {
+  if (new RegExp(WB + "(?:услышала|услышал|послышался)" + WE, "iu").test(asideText) && (contextSpeaker || lastNonHero)) {
     return { speaker: contextSpeaker || lastNonHero, confidence: 0.86, source: "heard-voice" };
   }
 
@@ -116,7 +116,7 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero) {
     return { speaker: contextSpeaker, confidence: 0.87, source: "adjacent-narration" };
   }
 
-  if ((/\b(?:сказал|ответил|прошептал|крикнул|рявкнул|позвал|усмехнулся|хмыкнул)\s+он\b/iu.test(asideText)) && lastNonHero) {
+  if ((new RegExp(WB + "(?:сказал|ответил|прошептал|крикнул|рявкнул|позвал|усмехнулся|хмыкнул)" + WE + "\\s+он" + WE, "iu").test(asideText)) && lastNonHero) {
     return { speaker: lastNonHero, confidence: 0.8, source: "male-pronoun-attribution" };
   }
 
