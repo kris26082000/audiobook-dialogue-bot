@@ -7,6 +7,7 @@ const { promisify } = require("util");
 const { createUploadToken } = require("../upload-auth");
 const { alignChapterToTranscript, extractChapterDialogue } = require("../dialogue-aligner");
 const { buildChapterChunks } = require("../chapter-chunks");
+const { markOrderedInsertionGroups } = require("../insertion-groups");
 const { buildTranscriptAnchorIndex, findTranscriptWindow } = require("../transcript-window");
 const { parseSelectionSpec, applySelection, setAllSelection, resetSelection } = require("../dialogue-selection");
 const { parseSpeakerCorrections, applySpeakerCorrections } = require("../speaker-corrections");
@@ -539,8 +540,18 @@ function rejectCollidingAlignmentItems(alignment, minimumGapMs = 80) {
   const review = [...(alignment.review || [])];
   (alignment.missing || []).forEach((item, index) => {
     if (!rejected.has(index)) { kept.push(item); return; }
+    const parts = Array.isArray(item.segments) && item.segments.length ? item.segments : [item];
     review.push({
-      text: item.spokenText || item.text || (item.segments || []).map(part => part.spokenText).join(" … "),
+      text: item.spokenText || item.text || parts.map(part => part.spokenText).join(" … "),
+      speaker: item.speaker || null,
+      segments: parts.map(part => ({
+        spokenText: part.spokenText || "",
+        insertAtMs: Number.isFinite(Number(part.insertAtMs)) ? Number(part.insertAtMs) : null,
+        before: String(part.before || ""),
+        after: String(part.after || ""),
+        chapterOrder: Number.isFinite(Number(part.chapterOrder)) ? Number(part.chapterOrder) : null,
+        insertionGroupId: part.insertionGroupId || null
+      })),
       reason: "Конфликт таймкодов: реплики имеют слишком близкие точки вставки, но не относятся к одной подтверждённой последовательной группе. Нужна проверка."
     });
   });
@@ -1123,7 +1134,9 @@ async function runAlignment(chatId) {
       const parsedDialogue = fullChapterDialogueSpans
         .filter(span => span.start >= sourceChunk.start && span.end <= sourceChunk.end)
         .map(span => span.text);
-      for (const item of (part.missing || [])) {
+      for (let itemIndex = 0; itemIndex < (part.missing || []).length; itemIndex++) {
+        const item = part.missing[itemIndex];
+        item.sourceOrderFallback = sourceChunk.start + itemIndex;
         const proposedSegments = Array.isArray(item.segments) && item.segments.length ? item.segments : [item];
         const unverified = proposedSegments.filter(segment => {
           const phrase = normalizeDialogue(segment.spokenText || "");
@@ -1179,6 +1192,7 @@ async function runAlignment(chatId) {
   }
   // Recalculate insertion points against exact neighboring SpeechKit word timestamps.
   validateAndResolveAlignmentAnchors(combined, transcript);
+  markOrderedInsertionGroups(combined, chapter);
   rejectCollidingAlignmentItems(combined, 80);
   rejectRepeatedDialogueCandidates(combined);
   deduplicateReviewItems(combined);
@@ -1235,8 +1249,9 @@ async function runAlignment(chatId) {
   combined.missing.sort((a, b) => {
     const at = itemTimeMs(a);
     const bt = itemTimeMs(b);
-    return (at === null ? Number.MAX_SAFE_INTEGER : at) -
+    const timeOrder = (at === null ? Number.MAX_SAFE_INTEGER : at) -
       (bt === null ? Number.MAX_SAFE_INTEGER : bt);
+    return timeOrder || Number(a.chapterOrder || 0) - Number(b.chapterOrder || 0);
   });
   // Reattach previously generated audio by exact normalized spoken text + speaker.
   // Never synthesize again during /align; unmatched new/changed segments remain ungenerated.
@@ -1738,7 +1753,15 @@ async function getAlignmentSnapshot(chatId) {
       speaker: item.speaker || null,
       text: String(item.text || item.spokenText || "").slice(0, 500),
       reason: String(item.reason || "").slice(0, 400),
-      sourceContext: findSourceContext(item.text || item.spokenText || "")
+      sourceContext: findSourceContext(item.text || item.spokenText || ""),
+      segments: (Array.isArray(item.segments) ? item.segments : []).map(part => ({
+        text: String(part.spokenText || ""),
+        timestampMs: Number.isFinite(Number(part.insertAtMs)) ? Number(part.insertAtMs) : null,
+        before: String(part.before || "").slice(-120),
+        after: String(part.after || "").slice(0, 120),
+        chapterOrder: Number.isFinite(Number(part.chapterOrder)) ? Number(part.chapterOrder) : null,
+        insertionGroupId: part.insertionGroupId || null
+      }))
     }))
   };
 }
@@ -2302,5 +2325,5 @@ module.exports = async (req, res) => {
 module.exports.processUploadedAudio = processUploadedAudio;
 module.exports.getAlignmentSnapshot = getAlignmentSnapshot;
 module.exports.runAlignment = runAlignment;
-module.exports.__test = { buildChapterChunks, normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, rejectRepeatedDialogueCandidates, deduplicateReviewItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, shouldRetryAlignment, makeModerationReview, splitTimedTextLines, formatTimedWords, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath, alignChapterToTranscript, calculateInsertionPauses, validateAssemblyClips };
+module.exports.__test = { markOrderedInsertionGroups, buildChapterChunks, normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, rejectRepeatedDialogueCandidates, deduplicateReviewItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, shouldRetryAlignment, makeModerationReview, splitTimedTextLines, formatTimedWords, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath, alignChapterToTranscript, calculateInsertionPauses, validateAssemblyClips };
 module.exports.config = { maxDuration: 300 };
