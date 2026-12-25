@@ -220,7 +220,7 @@ test("keeps the previous male speaker when an attribution only says he touched h
   const parsed = extractChapterDialogue([
     "— Грейнджер, — протянул Мальсибер, подходя ближе, — неужели ты без своего надзирателя?",
     "— О, перестань, ты сегодня такая ослепительная, девочка, — он коснулся её плеча."
-  ].join("\\n"));
+  ].join("\n"));
   assert.equal(parsed.segments[0].speaker, "Мальсибер");
   assert.equal(parsed.segments[1].speaker, "Мальсибер");
   assert.equal(parsed.segments[1].speakerSource, "male-pronoun-dialogue-continuity");
