@@ -200,7 +200,8 @@ function extractChapterDialogue(chapterText) {
     const line = lines[lineIndex];
     if (!line.trim()) continue;
     const startsWithDash = /^\s*[—–]/u.test(line);
-    const parts = line.split(/\s*[—–]\s*/u);
+    const dialogueSource = startsWithDash ? line.replace(/^\s*[—–]\s*/u, "") : line;
+    const parts = dialogueSource.split(/\s*[—–]\s*/u);
     if (parts.length === 1) {
       tokenizeSourceText(line, "narration", null, lineIndex, tokens);
       previousNarration.push(line);
