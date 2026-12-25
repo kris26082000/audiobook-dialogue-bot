@@ -15,7 +15,7 @@ function transcriptFromNarration(parsed) {
   });
 }
 
-test("real Hermione–Malsiber excerpt: extracts all five utterances around inline asides", () => {
+test("real Hermione–Malsiber excerpt: preserves both speech fragments split by an author aside", () => {
   const parsed = extractChapterDialogue(chapter);
   assert.deepEqual(parsed.segments.map(item => item.spokenText), [
     "Грейнджер,",
@@ -25,6 +25,11 @@ test("real Hermione–Malsiber excerpt: extracts all five utterances around inli
     "Не нравится?",
     "Или ты просто не привыкла к нежности? Судя по тому, чья ты, для тебя это должно быть в новинку,"
   ]);
+  assert.deepEqual(parsed.segments.slice(0, 2).map(item => item.spokenText), [
+    "Грейнджер,",
+    "неужели ты без своего надзирателя?"
+  ]);
+  assert.deepEqual(parsed.segments.slice(0, 2).map(item => item.speaker), ["Мальсибер", "Мальсибер"]);
   assert.deepEqual(parsed.segments.map(item => item.speaker), [
     "Мальсибер", "Мальсибер", "Мальсибер", "Гермиона", "Мальсибер", "Мальсибер"
   ]);
