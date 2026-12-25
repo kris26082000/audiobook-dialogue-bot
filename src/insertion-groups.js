@@ -11,13 +11,17 @@ function markOrderedInsertionGroups(alignment, chapterText) {
   (alignment.missing || []).forEach((item, itemIndex) => {
     const excerpt = String(item.sourceExcerpt || "").trim();
     const spoken = String(item.spokenText || item.text || "").trim();
-    let sourceOrder = excerpt ? chapter.indexOf(excerpt) : -1;
+    let sourceOrder = item.sourceStart !== null && item.sourceStart !== undefined &&
+      Number.isFinite(Number(item.sourceStart)) ? Number(item.sourceStart) : -1;
+    if (sourceOrder < 0) sourceOrder = excerpt ? chapter.indexOf(excerpt) : -1;
     if (sourceOrder < 0 && spoken) sourceOrder = chapter.indexOf(spoken);
     if (sourceOrder < 0) sourceOrder = Number(item.sourceOrderFallback ?? itemIndex);
     item.chapterOrder = sourceOrder * 100;
     const parts = Array.isArray(item.segments) && item.segments.length ? item.segments : [item];
     parts.forEach((part, partIndex) => {
-      part.chapterOrder = item.chapterOrder + partIndex;
+      const partSourceOrder = part.sourceStart !== null && part.sourceStart !== undefined &&
+        Number.isFinite(Number(part.sourceStart)) ? Number(part.sourceStart) : sourceOrder + partIndex / 100;
+      part.chapterOrder = partSourceOrder * 100;
       const before = normalizeAnchor(part.before);
       const after = normalizeAnchor(part.after);
       if (before && after) {
