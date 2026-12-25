@@ -17,7 +17,7 @@ test("first selection replaces the default all-candidates mode; later selection 
   const alignment = { missing: [{}, {}, {}, {}] };
   assert.equal(applySelection(alignment, [2,4], true, true), 2);
   assert.equal(applySelection(alignment, [1], true, false), 3);
-  assert.deepEqual(alignment.missing.map(x => x.selectedForGeneration), [true,false,true,true]);
+  assert.deepEqual(alignment.missing.map(x => x.selectedForGeneration), [true,true,false,true]);
 });
 
 test("deselect, select all and reset work predictably", () => {
