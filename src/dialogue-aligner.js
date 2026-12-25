@@ -194,6 +194,7 @@ function extractChapterDialogue(chapterText) {
   let lastSpeaker = null;
   let lastNonHero = null;
   let previousNarration = [];
+  let pendingStandaloneDash = false;
 
   const isAttributionClause = value => {
     const text = normalizeToken(value);
@@ -219,13 +220,18 @@ function extractChapterDialogue(chapterText) {
   };
 
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
-    const line = lines[lineIndex];
+    let line = lines[lineIndex];
     if (!line.trim()) continue;
-    const startsWithDash = /^\s*[—–]/u.test(line);
-    const dialogueSource = startsWithDash ? line.replace(/^\s*[—–]\s*/u, "") : line;
-    const rawParts = startsWithDash
-      ? dialogueSource.split(/\s*[—–]\s*/u)
-      : dialogueSource.split(/(?<=[.!?…])\s*[—–]\s*/u);
+    const standaloneDash = /^\s*[—–]\s*$/u.test(line);
+    if (standaloneDash) {
+      pendingStandaloneDash = true;
+      continue;
+    }
+    const startsWithDash = /^\s*[—–]/u.test(line) || pendingStandaloneDash;
+    pendingStandaloneDash = false;
+    if (/^\s*[—–]/u.test(line)) line = line.replace(/^\s*[—–]\s*/u, "");
+    const dialogueSource = line;
+    const rawParts = dialogueSource.split(/\s*[—–]\s*/u);
     if (rawParts.length === 1 && !startsWithDash) {
       tokenizeSourceText(line, "narration", null, lineIndex, tokens);
       previousNarration.push(line);
@@ -239,7 +245,7 @@ function extractChapterDialogue(chapterText) {
     const kinds = [];
     for (let partIndex = 0; partIndex < rawParts.length; partIndex++) {
       const rawPart = rawParts[partIndex].trim();
-      let isDialogue = startsWithDash ? partIndex % 2 === 0 : partIndex % 2 === 1;
+      let isDialogue = startsWithDash ? partIndex % 2 === 0 : (partIndex % 2 === 1 || (partIndex === 0 && !narration));
       const attribution = isAttributionClause(rawPart);
       const narration = isNarrativeClause(rawPart);
       if (attribution || narration) isDialogue = false;
