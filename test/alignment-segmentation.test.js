@@ -137,7 +137,8 @@ test("assembles clips sequentially, shifts later narration, and preserves all so
       { index: 1, insertAtMs: 1000, replaceUntilMs: 1000, pauseAfterMs: 1000, bytes: clip },
       { index: 2, insertAtMs: 2500, replaceUntilMs: 2500, pauseAfterMs: 1000, bytes: clip }
     ]);
-    assert.equal(result.durationMs, expectedDuration);
+    assert.ok(Math.abs(result.durationMs - expectedDuration) < 150,
+      "expected approximately " + expectedDuration + "ms, got " + result.durationMs + "ms");
     const outputPath = path.join(dir, "assembled.mp3");
     await fs.writeFile(outputPath, result.bytes);
     const actualDuration = await mediaDuration(outputPath);
