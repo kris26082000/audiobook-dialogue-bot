@@ -52,8 +52,10 @@ test("real excerpt: every source token survives inventory and every omitted utte
     "Мальсибер", "Мальсибер", "Мальсибер", "Гермиона", "Мальсибер", "Мальсибер"
   ]);
   assert.deepEqual(result.review, []);
-  assert.equal(result.missing[0].insertionGroupId, result.missing[1].insertionGroupId);
-  assert.equal(result.missing[0].insertAtMs, result.missing[1].insertAtMs);
+  // The author attribution is narrated between these two speech fragments,
+  // so they must keep separate anchors while preserving their source order.
+  assert.notEqual(result.missing[0].insertionGroupId, result.missing[1].insertionGroupId);
+  assert.ok(result.missing[0].insertAtMs <= result.missing[1].insertAtMs);
   assert.deepEqual(result.missing.slice(0, 2).map(item => item.chapterOrder), [0, 1]);
   for (let i = 1; i < result.missing.length; i++) {
     assert.ok(result.missing[i - 1].insertAtMs <= result.missing[i].insertAtMs);
