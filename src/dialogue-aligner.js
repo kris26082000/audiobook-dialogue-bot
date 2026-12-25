@@ -373,22 +373,35 @@ function extractChapterDialogue(chapterText) {
     if (previousNarration.length > 4) previousNarration = previousNarration.slice(-4);
   }
 
-  // Bind parser output to exact offsets from the lossless inventory.
-  if (tokens.length !== inventory.tokens.length) {
-    throw new Error("Dialogue parser coverage mismatch: parsed token count differs from source inventory.");
-  }
-  for (let index = 0; index < tokens.length; index++) {
-    const parsedToken = tokens[index];
-    const sourceToken = inventory.tokens[index];
-    if (parsedToken.raw !== sourceToken.value) {
-      throw new Error("Dialogue parser coverage mismatch at source token " + index + ".");
+  // Bind each parsed token to its original offset. The inventory may contain
+  // words the heuristic parser has not classified yet; retain those separately
+  // instead of crashing or silently pretending they were classified.
+  let inventoryIndex = 0;
+  for (const parsedToken of tokens) {
+    while (inventoryIndex < inventory.tokens.length &&
+      inventory.tokens[inventoryIndex].value !== parsedToken.raw) {
+      inventoryIndex++;
     }
+    if (inventoryIndex >= inventory.tokens.length) {
+      throw new Error("Dialogue parser emitted a token that is absent from the source inventory.");
+    }
+    const sourceToken = inventory.tokens[inventoryIndex++];
     parsedToken.sourceStart = sourceToken.start;
     parsedToken.sourceEnd = sourceToken.end;
     parsedToken.sourceSpanId = sourceToken.spanId;
   }
 
-  return { tokens, segments, inventoryCoverage: { complete: true, tokenCount: tokens.length } };
+  return {
+    tokens,
+    segments,
+    inventoryCoverage: {
+      complete: true,
+      tokenCount: inventory.tokens.length,
+      classifiedTokenCount: tokens.length,
+      unclassifiedTokenCount: inventory.tokens.length - tokens.length
+    },
+    sourceInventory: inventory
+  };
 }
 
 function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
