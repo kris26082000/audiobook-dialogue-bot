@@ -39,6 +39,22 @@ test("extracts only spoken parts and resolves explicit character attribution", (
   ]);
 });
 
+test("finds every utterance after inline attribution when an exported paragraph omits a leading dash", () => {
+  const parsed = extractChapterDialogue(
+    "Грейнджер, — протянул Мальсибер, подходя ближе, — неужели ты без своего надзирателя? — добавил он, — и ты ещё смеешь спорить?"
+  );
+  assert.deepEqual(parsed.segments.map(x => x.spokenText), [
+    "Грейнджер,",
+    "неужели ты без своего надзирателя?",
+    "и ты ещё смеешь спорить?"
+  ]);
+  assert.deepEqual(parsed.segments.map(x => x.speaker), [
+    "Мальсибер",
+    "Мальсибер",
+    "Мальсибер"
+  ]);
+});
+
 test("accepts an opening em dash on a separate line in exported text", () => {
   const parsed = extractChapterDialogue([
     "Она вошла в комнату.",
