@@ -5,7 +5,7 @@ const path = require("path");
 const { execFile } = require("child_process");
 const { promisify } = require("util");
 const { createUploadToken } = require("../upload-auth");
-const { alignChapterToTranscript } = require("../dialogue-aligner");
+const { alignChapterToTranscript, extractChapterDialogue } = require("../dialogue-aligner");
 const { buildTranscriptAnchorIndex, findTranscriptWindow } = require("../transcript-window");
 const { parseSelectionSpec, applySelection, setAllSelection, resetSelection } = require("../dialogue-selection");
 const { parseSpeakerCorrections, applySpeakerCorrections } = require("../speaker-corrections");
@@ -554,12 +554,19 @@ function rejectRepeatedDialogueCandidates(alignment) {
   const normalize = value => String(value || "").normalize("NFKC")
     .toLocaleLowerCase("ru-RU").replace(/ё/g, "е")
     .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const normalizeSpeaker = value => {
+    const speaker = normalize(value);
+    if (/^(?:драко|малфой)$/.test(speaker)) return "драко";
+    if (/^(?:гермиона|грейнджер)$/.test(speaker)) return "гермиона";
+    if (/^(?:мальсибер|пожиратель смерти)$/.test(speaker)) return "мальсибер";
+    return speaker;
+  };
   const groups = new Map();
   (alignment.missing || []).forEach((item, index) => {
     const parts = Array.isArray(item.segments) && item.segments.length ? item.segments : [item];
     const text = normalize(parts.map(part => part.spokenText || "").join(" "));
     if (!text) return;
-    const key = normalize(item.speaker) + "|" + text;
+    const key = normalizeSpeaker(item.speaker) + "|" + text;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(index);
   });
@@ -1102,8 +1109,27 @@ async function runAlignment(chatId) {
         };
       }
     }));
-    for (const part of results) {
+    for (let resultIndex = 0; resultIndex < results.length; resultIndex++) {
+      const part = results[resultIndex];
+      const sourceChunk = batch[resultIndex].text;
+      // The model may mistake narration for dialogue even when its JSON is valid.
+      // Independently require every proposed spoken segment to occur inside a
+      // dialogue span parsed from the original chapter text, never just sourceExcerpt.
+      const parsedSource = extractChapterDialogue(sourceChunk);
+      const parsedDialogue = parsedSource.segments.map(segment => normalizeDialogue(segment.spokenText)).filter(Boolean);
       for (const item of (part.missing || [])) {
+        const proposedSegments = Array.isArray(item.segments) && item.segments.length ? item.segments : [item];
+        const unverified = proposedSegments.filter(segment => {
+          const phrase = normalizeDialogue(segment.spokenText || "");
+          return !phrase || !parsedDialogue.some(dialogue => (" " + dialogue + " ").includes(" " + phrase + " "));
+        });
+        if (unverified.length) {
+          combined.review.push({
+            text: proposedSegments.map(segment => segment.spokenText || "").filter(Boolean).join(" … ") || item.text || "",
+            reason: "Фрагмент не подтверждён независимым разбором прямой речи в исходном тексте главы. Возможно, модель приняла повествование или авторскую ремарку за реплику; автоматическая озвучка заблокирована."
+          });
+          continue;
+        }
         const dialogueKey = itemDialogueKey(item);
         if (!dialogueKey) continue;
         const speakerKey = normalizeDialogue(item.speaker);
