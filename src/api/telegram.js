@@ -46,6 +46,11 @@ const BOT_COMMANDS = [
   { command: "upload", description: "Загрузить аудио больше 20 МБ" },
   { command: "transcript", description: "Показать текст и таймкоды" },
   { command: "align", description: "Найти пропущенные реплики" },
+  { command: "select", description: "Выбрать реплики для генерации" },
+  { command: "deselect", description: "Снять выбор с реплик" },
+  { command: "selectall", description: "Выбрать все реплики" },
+  { command: "deselectall", description: "Снять выбор со всех" },
+  { command: "selection", description: "Показать выбранные реплики" },
   { command: "generate", description: "Сгенерировать реплики" },
   { command: "redo", description: "Перегенерировать одну реплику с новой подачей" },
   { command: "listen", description: "Прослушать готовые фрагменты" },
@@ -1501,7 +1506,9 @@ module.exports = async (req, res) => {
       const alignment = await readJson(alignmentKey);
       if (!alignment) throw new Error("Сначала выполни /align.");
       const numbers = parseSelectionSpec(raw, alignment.missing.length);
-      const replace = mode === "select" && alignment.selectionMode !== true;
+      const firstSelection = alignment.selectionMode !== true;
+      if (firstSelection && mode === "deselect") setAllSelection(alignment, true);
+      const replace = mode === "select" && firstSelection;
       const selectedCount = applySelection(alignment, numbers, mode === "select", replace);
       await saveJson(alignmentKey, alignment);
       await send(chatId, (mode === "select" ? "Выбрано" : "Снята отметка") +
@@ -1592,7 +1599,8 @@ module.exports = async (req, res) => {
       }
       const reviewText = candidate.spokenText || candidate.text ||
         (Array.isArray(candidate.segments) ? candidate.segments.map(segment => segment.spokenText || "").join(" … ") : "");
-      const item = { ...candidate, speaker: voice.character || character, confidence: 1, manualApproval: true };
+      const item = { ...candidate, speaker: voice.character || character, confidence: 1, manualApproval: true,
+        selectedForGeneration: alignment.selectionMode === true ? true : undefined };
       delete item.reason;
       delete item.text;
       item.spokenText = reviewText;
