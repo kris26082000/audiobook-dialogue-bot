@@ -66,3 +66,12 @@ test("real excerpt: every source token survives inventory and every omitted utte
     assert.ok(result.missing[i - 1].insertAtMs <= result.missing[i].insertAtMs);
   }
 });
+
+test("surfaces a short lowercase dash-led utterance that the heuristic parser classifies as narration", () => {
+  const parsed = extractChapterDialogue("— я больше не хочу.");
+  assert.equal(parsed.segments.length, 0);
+  assert.ok(parsed.unclassifiedSource.some(fragment => fragment.text.includes("я больше не хочу")));
+  const transcript = [{ text: "Автор", startMs: 1000, endMs: 1200 }];
+  const result = alignChapterToTranscript("— я больше не хочу.", transcript);
+  assert.ok(result.review.some(item => item.text.includes("я больше не хочу")));
+});
