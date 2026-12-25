@@ -1616,7 +1616,7 @@ async function assembleDialogueOnlyClips(chatId, dialogueReview) {
       await fs.writeFile(clipPath, bytes);
       list.push("file '" + clipPath.replace(/'/g, "'\\''") + "'");
     }
-    await fs.writeFile(listPath, list.join("\\n") + "\\n", "utf8");
+    await fs.writeFile(listPath, list.join("\n") + "\n", "utf8");
     await execFileAsync(ffmpegPath, ["-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", listPath, "-c", "copy", outputPath]);
     const output = await fs.readFile(outputPath);
     const key = "dialogue-only/" + chatId + "/assembled-" + Date.now() + ".mp3";
