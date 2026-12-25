@@ -274,7 +274,7 @@ function extractChapterDialogue(chapterText) {
         /^[А-ЯЁ][а-яё-]+[.!?…]$/u.test(rawPart) &&
         /(?:голос|шепот|шёпот|услышал|услышала|послышал|знаком)/iu.test(previousNarration.slice(-2).join(" "));
       const shortNarrativeContinuation = startsWithDash && partIndex === 0 &&
-        /^[а-яё]/u.test(rawPart) && rawPart.split(/\\s+/u).length <= 4 && /[.!…]$/u.test(rawPart);
+        /^[а-яё]/u.test(rawPart) && rawPart.split(/\s+/u).length <= 4 && /[.!…]$/u.test(rawPart);
       let isDialogue = startsWithDash ? partIndex % 2 === 0 : (partIndex % 2 === 1 || (partIndex === 0 && !narration));
       const previousIsAttribution = partIndex > 0 &&
         isAttributionClause(rawParts[partIndex - 1]);
