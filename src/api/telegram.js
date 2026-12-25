@@ -549,6 +549,52 @@ function rejectCollidingAlignmentItems(alignment, minimumGapMs = 80) {
   return alignment;
 }
 
+
+function rejectRepeatedDialogueCandidates(alignment) {
+  const normalize = value => String(value || "").normalize("NFKC")
+    .toLocaleLowerCase("ru-RU").replace(/ё/g, "е")
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const groups = new Map();
+  (alignment.missing || []).forEach((item, index) => {
+    const parts = Array.isArray(item.segments) && item.segments.length ? item.segments : [item];
+    const text = normalize(parts.map(part => part.spokenText || "").join(" "));
+    if (!text) return;
+    const key = normalize(item.speaker) + "|" + text;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(index);
+  });
+  const rejected = new Set();
+  for (const indexes of groups.values()) if (indexes.length > 1) indexes.forEach(index => rejected.add(index));
+  if (!rejected.size) return alignment;
+  const kept = [];
+  const review = [...(alignment.review || [])];
+  (alignment.missing || []).forEach((item, index) => {
+    if (!rejected.has(index)) { kept.push(item); return; }
+    const parts = Array.isArray(item.segments) && item.segments.length ? item.segments : [item];
+    review.push({
+      text: parts.map(part => part.spokenText || "").filter(Boolean).join(" … ") || item.text || "",
+      reason: "Одинаковая реплика сопоставлена с несколькими местами главы. Это может быть повтор в исходнике или ошибочное повторное сопоставление; обе версии отправлены на ручную проверку."
+    });
+  });
+  alignment.missing = kept;
+  alignment.review = review;
+  alignment.repeatedDialogueConflicts = rejected.size;
+  return alignment;
+}
+
+function deduplicateReviewItems(alignment) {
+  const normalize = value => String(value || "").normalize("NFKC")
+    .toLocaleLowerCase("ru-RU").replace(/ё/g, "е")
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const seen = new Set();
+  alignment.review = (alignment.review || []).filter(item => {
+    const key = normalize(item.text) + "|" + normalize(item.reason);
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return alignment;
+}
 function tokenizeWithOffsets(value) {
   const text = String(value || "");
   const regex = /[\p{L}\p{N}]+/gu;
@@ -1102,6 +1148,8 @@ async function runAlignment(chatId) {
   // Recalculate insertion points against exact neighboring SpeechKit word timestamps.
   validateAndResolveAlignmentAnchors(combined, transcript);
   rejectCollidingAlignmentItems(combined, 80);
+  rejectRepeatedDialogueCandidates(combined);
+  deduplicateReviewItems(combined);
   combined.stats = { sourceTextWords: chapterWordCount, transcriptWords: transcriptWordCount, chapterTranscriptRatio: Number(chapterTranscriptRatio.toFixed(3)) };
   // A second pass catches exact duplicate dialogue that chunk-level merging can miss:
   // the same line may be assigned to different speakers, or survive as adjacent copies.
@@ -1230,6 +1278,7 @@ async function runAlignmentSingle(chatId, chapter, transcript, job) {
     "Если нельзя уверенно отделить слова персонажа от авторского текста, не угадывай: отправь фрагмент в review и не включай его в missing.",
     "Каждый missing обязан иметь segments — массив непрерывных отсутствующих фрагментов, и каждый сегмент должен содержать только реально пропущенные произносимые слова. Верхние text/spokenText могут объединять фрагменты только для контекста; их НЕЛЬЗЯ синтезировать напрямую. sourceExcerpt — полный исходный фрагмент только для контекста, не для озвучивания.",
     "Если место, сам пропуск или говорящий неуверенные, добавь в review, не выдавай это за подтверждённый пропуск.",
+    "Поле confidence — оценка уверенности от 0 до 1, а не формальная метка. Не копируй 0.95 из примера и не ставь одинаковое значение всем репликам. Используй 0.95 только при однозначном дословном сопоставлении с надёжными якорями; при сомнениях снижай оценку или отправляй в review.",
     "Верни только JSON: {\"missing\":[{\"text\":\"контекст прямой речи\",\"spokenText\":\"текст только для контекста\",\"sourceExcerpt\":\"исходный фрагмент с ремарками\",\"speaker\":\"...\",\"insertAtMs\":12345,\"confidence\":0.95,\"reason\":\"...\",\"deliveryDirection\":\"...\",\"segments\":[{\"spokenText\":\"один непрерывный пропущенный фрагмент\",\"before\":\"дословные слова транскрипта перед вставкой\",\"after\":\"дословные слова транскрипта после вставки\",\"insertAtMs\":12345,\"confidence\":0.95,\"deliveryDirection\":\"...\"}]}],\"review\":[{\"text\":\"...\",\"reason\":\"...\"}]}. Для непрерывной обычной реплики тоже создай один segments элемент.",
     "\nИСХОДНАЯ ГЛАВА:\n" + chapter,
     "\nТРАНСКРИПТ С ТАЙМКОДАМИ:\n" + (transcript.timedText || transcript.text)
@@ -1960,7 +2009,7 @@ module.exports = async (req, res) => {
             const stampValue = Number(item.insertAtMs || (item.segments && item.segments[0] && item.segments[0].insertAtMs));
             const stamp = Number.isFinite(stampValue) ? " около " + (stampValue / 1000).toFixed(1) + " сек." : "";
             const fragments = Array.isArray(item.segments) ? item.segments.map(x => String(x.spokenText || "")).filter(Boolean).join(" … ") : String(item.spokenText || item.text || "");
-            reportLines.push((i + 1) + ". " + Math.round((Number(item.confidence) || 0) * 100) + "%" + stamp + "\n" +
+            reportLines.push((i + 1) + "." + stamp + "\n" +
               String(item.speaker || "Говорящий не определён") + ": " + fragments.slice(0, 420));
           }
           for (let i = 0; i < review.length; i++) {
@@ -2079,5 +2128,5 @@ module.exports = async (req, res) => {
 };
 
 module.exports.processUploadedAudio = processUploadedAudio;
-module.exports.__test = { normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, shouldRetryAlignment, makeModerationReview, splitTimedTextLines, formatTimedWords, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath, alignChapterToTranscript, calculateInsertionPauses, validateAssemblyClips };
+module.exports.__test = { normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, rejectRepeatedDialogueCandidates, deduplicateReviewItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, shouldRetryAlignment, makeModerationReview, splitTimedTextLines, formatTimedWords, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath, alignChapterToTranscript, calculateInsertionPauses, validateAssemblyClips };
 module.exports.config = { maxDuration: 300 };
