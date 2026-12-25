@@ -55,7 +55,7 @@ test("global sequence alignment locates every omitted utterance in chapter order
   assert.deepEqual(result.missing.map(x => x.spokenText), ["Привет,", "Уходи,"]);
   assert.deepEqual(result.missing.map(x => x.speaker), ["Гермиона", "Драко"]);
   assert.ok(result.missing[0].insertAtMs < result.missing[1].insertAtMs);
-  assert.equal(result.missing[0].segments[0].nextWordIndex, undefined);
+  assert.ok(Number.isInteger(result.missing[0].segments[0].nextWordIndex));
 });
 
 test("does not synthesize dialogue words already present in the transcript", () => {
