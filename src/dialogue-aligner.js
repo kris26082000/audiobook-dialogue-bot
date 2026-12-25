@@ -10,7 +10,7 @@ const SPEAKER_ALIASES = [
   { label: "Флинт", pattern: /флинт|маркус/giu }
 ];
 
-const SPEECH_VERB = "(?:сказал[аи]?|ответил[аи]?|протянул[аи]?|прошептал[аи]?|усмехнул[аи]?|хмыкнул[аи]?|спросил[аи]?|крикнул[аи]?|рявкнул[аи]?|буркнул[аи]?|воскликнул[аи]?|добавил[аи]?|позвал[аи]?|бросил[аи]?|подал|отмахнул[аи]?|прыснул[аи]?|произн[её]с|прошипел[аи]?|выкрикнул[аи]?|засмеял[аи]?|хохотнул|предупредил[аи]?|огрызнул[аи]?|пожал)";
+const SPEECH_VERB = "(?:сказал[аи]?|ответил[аи]?|протянул[аи]?|прошептал[аи]?|усмехнул(?:ся|ась|а|и)?|хмыкнул(?:ся|ась|а|и)?|спросил[аи]?|крикнул[аи]?|рявкнул[аи]?|буркнул[аи]?|воскликнул[аи]?|добавил[аи]?|позвал[аи]?|бросил[аи]?|подал|отмахнул(?:ся|ась|а|и)?|прыснул[аи]?|произн[её]с|прошипел[аи]?|выкрикнул[аи]?|засмеял(?:ся|ась|а|и)?|хохотнул|предупредил[аи]?|огрызнул[аи]?|пожал)";
 const WB = "(?<![\\p{L}\\p{N}])";
 const WE = "(?![\\p{L}\\p{N}])";
 const ATTRIBUTION_VERB = new RegExp(WB + SPEECH_VERB + WE, "iu");
@@ -83,7 +83,7 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
   // A following author sentence can identify the otherwise generic "man".
   // In this chapter the sentence immediately after "отмахнулся мужчина"
   // names Malsiber as the person whose reaction is being described.
-  if (/отмахнул[аи]?\\s+мужчина/iu.test(asideText) && followingNarration.length) {
+  if (/отмахнул(?:ся|ась|а|и)?\\s+мужчина/iu.test(asideText) && followingNarration.length) {
     const nearby = lastCharacterName(followingNarration[0]);
     if (nearby) return { speaker: nearby, confidence: 0.91, source: "following-narration-identification" };
   }
