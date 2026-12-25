@@ -1,0 +1,414 @@
+"use strict";
+
+const SPEAKER_ALIASES = [
+  { label: "Мальсибер", pattern: /мальсибер|пожирател/giu },
+  { label: "Ургхарт", pattern: /ургхарт/giu },
+  { label: "Гермиона", pattern: /гермион|грейнджер/giu },
+  { label: "Драко", pattern: /драко|малфой/giu },
+  { label: "Толганай", pattern: /толганай/giu },
+  { label: "Эсма", pattern: /эсма/giu },
+  { label: "Флинт", pattern: /флинт|маркус/giu }
+];
+
+const SPEECH_VERB = "(?:сказал[аи]?|ответил[аи]?|протянул[аи]?|прошептал[аи]?|усмехнул[аи]?|хмыкнул[аи]?|спросил[аи]?|крикнул[аи]?|рявкнул[аи]?|буркнул[аи]?|воскликнул[аи]?|добавил[аи]?|позвал[аи]?|бросил[аи]?|подал|отмахнул[аи]?|прыснул[аи]?|произн[её]с|прошипел[аи]?|выкрикнул[аи]?|засмеял[аи]?|хохотнул|предупредил[аи]?|огрызнул[аи]?|пожал)";
+const ATTRIBUTION_VERB = new RegExp("\\b" + SPEECH_VERB + "\\b", "iu");
+
+function normalizeToken(value) {
+  return String(value || "").normalize("NFKC").toLocaleLowerCase("ru-RU")
+    .replace(/ё/g, "е");
+}
+
+function characterNames(value) {
+  const text = normalizeToken(value);
+  const found = [];
+  for (const entry of SPEAKER_ALIASES) {
+    entry.pattern.lastIndex = 0;
+    if (entry.pattern.test(text)) found.push(entry.label);
+  }
+  return found;
+}
+
+function lastCharacterName(value) {
+  const text = normalizeToken(value);
+  let best = null;
+  for (const entry of SPEAKER_ALIASES) {
+    entry.pattern.lastIndex = 0;
+    let match;
+    while ((match = entry.pattern.exec(text)) !== null) {
+      if (!best || match.index > best.index) best = { label: entry.label, index: match.index };
+      if (!match[0].length) entry.pattern.lastIndex++;
+    }
+  }
+  return best?.label || null;
+}
+
+function explicitSpeakerFromAttribution(value) {
+  const text = normalizeToken(value);
+  const cue = new RegExp("\\b" + SPEECH_VERB + "\\s+(?:[а-я-]+\\s+){0,1}([а-я-]+)", "iu");
+  const cueMatch = text.match(cue);
+  if (cueMatch) {
+    const subject = characterNames(cueMatch[1]);
+    if (subject.length === 1) return subject[0];
+  }
+
+  for (const entry of SPEAKER_ALIASES) {
+    entry.pattern.lastIndex = 0;
+    const aliasMatch = entry.pattern.exec(text);
+    if (!aliasMatch) continue;
+    const tail = text.slice(aliasMatch.index + aliasMatch[0].length);
+    if (new RegExp("^\\s+(?:[а-я-]+\\s+){0,2}" + SPEECH_VERB, "iu").test(tail)) {
+      return entry.label;
+    }
+  }
+
+  const unique = characterNames(text);
+  return unique.length === 1 ? unique[0] : null;
+}
+
+function inferSpeaker(asides, context, lastSpeaker, lastNonHero) {
+  const asideText = asides.join(" ");
+  const explicit = explicitSpeakerFromAttribution(asideText);
+  if (explicit) return { speaker: explicit, confidence: 0.99, source: "explicit-attribution" };
+
+  const seen = asideText.match(/(?:увидел[аи]?|заметил[аи]?|узнал[аи]?|обернул[аи]?)[^.!?]{0,100}/iu);
+  if (seen) {
+    const seenNames = characterNames(seen[0]);
+    if (seenNames.length === 1) {
+      return { speaker: seenNames[0], confidence: 0.91, source: "identified-voice" };
+    }
+  }
+
+  const contextSpeaker = lastCharacterName(context);
+  if (contextSpeaker) {
+    return { speaker: contextSpeaker, confidence: 0.87, source: "adjacent-narration" };
+  }
+
+  if (/\b(?:сказала|ответила|прошептала|крикнула|рявкнула|позвала|усмехнулась)\s+она\b/iu.test(asideText)) {
+    return { speaker: "Гермиона", confidence: 0.9, source: "female-pronoun-attribution" };
+  }
+
+  if (/\b(?:сказал|ответил|прошептал|крикнул|рявкнул|позвал|усмехнулся|хмыкнул)\s+он\b/iu.test(asideText) && lastNonHero) {
+    return { speaker: lastNonHero, confidence: 0.86, source: "male-pronoun-attribution" };
+  }
+
+  if (/\b(?:мужчина|парень)\b/iu.test(asideText) && lastNonHero) {
+    return { speaker: lastNonHero, confidence: 0.85, source: "scene-continuity" };
+  }
+
+  if (/\b(?:услышала|услышал|послышался)\b/iu.test(asideText) && lastNonHero) {
+    return { speaker: lastNonHero, confidence: 0.86, source: "heard-voice" };
+  }
+
+  if (!asideText && lastSpeaker === "Гермиона" && lastNonHero) {
+    return { speaker: lastNonHero, confidence: 0.72, source: "dialogue-alternation" };
+  }
+  if (!asideText && lastSpeaker && lastSpeaker !== "Гермиона") {
+    return { speaker: "Гермиона", confidence: 0.72, source: "dialogue-alternation" };
+  }
+
+  return { speaker: null, confidence: 0, source: "unresolved" };
+}
+
+function inferDeliveryDirection(asides) {
+  const text = normalizeToken(asides.join(" "));
+  if (/прошептал|прошептала|шепотом|шепча/.test(text)) return "Тихо, шёпотом, сдержанно.";
+  if (/рявкнул|рявкнула|крикнул|крикнула|выкрикнул|выкрикнула|воскликнул|воскликнула/.test(text)) {
+    return "Громко и резко, с выраженной эмоцией.";
+  }
+  if (/усмехнул|усмехнула|хмыкнул|хмыкнула|с иронией|язвительно|насмеш/.test(text)) {
+    return "С лёгкой насмешкой и иронией.";
+  }
+  if (/протянул|протянула/.test(text)) return "Слегка растягивая слова.";
+  if (/буркнул|буркнула|сквозь зубы/.test(text)) return "Низко и недовольно, сквозь зубы.";
+  if (/спокойно|ровно|сдержанно/.test(text)) return "Спокойно и ровно, без лишней театральности.";
+  return "Естественно и разговорно, без излишней театральности.";
+}
+
+function tokenizeSourceText(value, kind, segment, lineIndex, output) {
+  const text = String(value || "");
+  const regex = /[\p{L}\p{N}]+/gu;
+  let match;
+  while ((match = regex.exec(text)) !== null) {
+    const token = {
+      raw: match[0],
+      token: normalizeToken(match[0]),
+      kind,
+      lineIndex
+    };
+    if (segment) {
+      token.segmentId = segment.id;
+      segment.tokenIndices.push(output.length);
+    }
+    output.push(token);
+  }
+}
+
+function extractChapterDialogue(chapterText) {
+  const lines = String(chapterText || "").split(/\r?\n/);
+  const tokens = [];
+  const segments = [];
+  let lastSpeaker = null;
+  let lastNonHero = null;
+  let previousNarration = [];
+
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+    const line = lines[lineIndex];
+    if (!line.trim()) continue;
+
+    if (!/^\s*[—–]/u.test(line)) {
+      tokenizeSourceText(line, "narration", null, lineIndex, tokens);
+      previousNarration.push(line);
+      if (previousNarration.length > 4) previousNarration.shift();
+      continue;
+    }
+
+    const body = line.replace(/^\s*[—–]\s*/u, "");
+    const parts = body.split(/\s*[—–]\s*/u);
+    const asides = parts.filter((_, index) => index % 2 === 1);
+    const context = previousNarration.join(" ");
+    const resolved = inferSpeaker(asides, context, lastSpeaker, lastNonHero);
+    const deliveryDirection = inferDeliveryDirection(asides);
+
+    if (resolved.speaker) {
+      lastSpeaker = resolved.speaker;
+      if (resolved.speaker !== "Гермиона") lastNonHero = resolved.speaker;
+    }
+
+    for (let partIndex = 0; partIndex < parts.length; partIndex++) {
+      const part = parts[partIndex].trim();
+      if (!part) continue;
+      if (partIndex % 2 === 1) {
+        tokenizeSourceText(part, "narration", null, lineIndex, tokens);
+        continue;
+      }
+      const segment = {
+        id: segments.length,
+        lineIndex,
+        sourceLine: line,
+        spokenText: part,
+        speaker: resolved.speaker,
+        speakerConfidence: resolved.confidence,
+        speakerSource: resolved.source,
+        deliveryDirection,
+        tokenIndices: []
+      };
+      segments.push(segment);
+      tokenizeSourceText(part, "dialogue", segment, lineIndex, tokens);
+    }
+
+    previousNarration = [];
+  }
+
+  return { tokens, segments };
+}
+
+function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
+  const words = Array.isArray(transcriptWords) ? transcriptWords : [];
+  if (!words.length) {
+    throw new Error("Для точного сопоставления нужны слова SpeechKit с таймкодами.");
+  }
+
+  const parsed = extractChapterDialogue(chapterText);
+  const sourceTokens = parsed.tokens;
+  const asrTokens = words.map(word => normalizeToken(word.text));
+  const n = sourceTokens.length;
+  const m = asrTokens.length;
+  const width = m + 1;
+  const maxCells = Number(options.maxCells || 50000000);
+  const cells = (n + 1) * (m + 1);
+
+  if (cells > maxCells) {
+    return {
+      missing: [],
+      review: parsed.segments.map(segment => ({
+        text: segment.spokenText,
+        reason: "Глава слишком велика для безопасного полного сопоставления в памяти; требуется разбить её на последовательные блоки."
+      })),
+      stats: {
+        chapterTokens: n,
+        transcriptWords: m,
+        dpCells: cells,
+        reason: "matrix-limit"
+      }
+    };
+  }
+
+  const dp = new Uint16Array(cells);
+  for (let i = n - 1; i >= 0; i--) {
+    const row = i * width;
+    const nextRow = (i + 1) * width;
+    for (let j = m - 1; j >= 0; j--) {
+      const index = row + j;
+      const sourceToken = sourceTokens[i].token;
+      dp[index] = sourceToken && sourceToken === asrTokens[j]
+        ? dp[nextRow + j + 1] + 1
+        : Math.max(dp[nextRow + j], dp[index + 1]);
+    }
+  }
+
+  const matched = new Int32Array(n);
+  matched.fill(-1);
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    const sourceToken = sourceTokens[i].token;
+    if (sourceToken && sourceToken === asrTokens[j]) {
+      matched[i] = j;
+      i++;
+      j++;
+    } else if (dp[(i + 1) * width + j] > dp[i * width + j + 1]) {
+      i++;
+    } else {
+      j++;
+    }
+  }
+
+  const narrationTokens = sourceTokens.filter(token => token.kind === "narration").length;
+  const narrationMatched = sourceTokens.reduce((sum, token, index) =>
+    sum + (token.kind === "narration" && matched[index] >= 0 ? 1 : 0), 0);
+  const dialogueTokens = sourceTokens.length - narrationTokens;
+  const dialogueMatched = sourceTokens.reduce((sum, token, index) =>
+    sum + (token.kind === "dialogue" && matched[index] >= 0 ? 1 : 0), 0);
+  const narrationCoverage = narrationMatched / Math.max(1, narrationTokens);
+  const dialogueCoverage = dialogueMatched / Math.max(1, dialogueTokens);
+
+  const missing = [];
+  const review = [];
+  const reliableTranscript = narrationCoverage >= Number(options.minimumNarrationCoverage || 0.85);
+
+  for (const segment of parsed.segments) {
+    const indices = segment.tokenIndices;
+    if (!indices.length) continue;
+    const matchedCount = indices.reduce((sum, index) => sum + (matched[index] >= 0 ? 1 : 0), 0);
+    const ratio = matchedCount / indices.length;
+
+    if (ratio >= 0.72) continue;
+
+    if (!reliableTranscript) {
+      review.push({
+        text: segment.spokenText,
+        reason: "Расшифровка недостаточно точно совпадает с авторским повествованием; таймкод реплики нельзя назначить автоматически."
+      });
+      continue;
+    }
+
+    if (ratio > 0.22) {
+      review.push({
+        text: segment.spokenText,
+        speaker: segment.speaker,
+        reason: "Часть слов реплики уже совпала с расшифровкой. Нужна проверка, чтобы не продублировать услышанные слова."
+      });
+      continue;
+    }
+
+    let previousSourceIndex = -1;
+    let nextSourceIndex = -1;
+    for (let k = indices[0] - 1; k >= 0; k--) {
+      if (matched[k] >= 0) { previousSourceIndex = k; break; }
+    }
+    for (let k = indices[indices.length - 1] + 1; k < n; k++) {
+      if (matched[k] >= 0) { nextSourceIndex = k; break; }
+    }
+
+    const previousWordIndex = previousSourceIndex >= 0 ? matched[previousSourceIndex] : -1;
+    const nextWordIndex = nextSourceIndex >= 0 ? matched[nextSourceIndex] : -1;
+    const insertAtMs = nextWordIndex >= 0
+      ? Number(words[nextWordIndex].startMs)
+      : Number(words[words.length - 1].endMs);
+    const previousEndMs = previousWordIndex >= 0 ? Number(words[previousWordIndex].endMs) : null;
+    const nextStartMs = nextWordIndex >= 0 ? Number(words[nextWordIndex].startMs) : null;
+    const gapMs = previousEndMs !== null && nextStartMs !== null
+      ? nextStartMs - previousEndMs : null;
+
+    const anchorConfidence = previousWordIndex >= 0 && nextWordIndex >= 0
+      ? (gapMs <= 60000 ? 0.97 : gapMs <= 120000 ? 0.9 : 0.78)
+      : 0.68;
+    const confidence = Math.min(anchorConfidence, segment.speakerConfidence || 0);
+    const before = previousWordIndex >= 0
+      ? words.slice(Math.max(0, previousWordIndex - 5), previousWordIndex + 1).map(word => word.text).join(" ")
+      : "";
+    const after = nextWordIndex >= 0
+      ? words.slice(nextWordIndex, Math.min(words.length, nextWordIndex + 6)).map(word => word.text).join(" ")
+      : "";
+    const anchorWordIndex = nextWordIndex >= 0 ? nextWordIndex : words.length;
+    const insertionGroupId = "asr-boundary-" + anchorWordIndex;
+
+    const part = {
+      spokenText: segment.spokenText,
+      insertAtMs: Number.isFinite(insertAtMs) ? Math.max(0, Math.round(insertAtMs)) : null,
+      before,
+      after,
+      confidence,
+      deliveryDirection: segment.deliveryDirection,
+      anchorWordIndex,
+      insertionGroupId,
+      chapterOrder: segment.id,
+      previousWordIndex,
+      nextWordIndex
+    };
+
+    if (!segment.speaker || segment.speakerConfidence < 0.85) {
+      review.push({
+        text: segment.spokenText,
+        speaker: segment.speaker,
+        reason: "Говорящий не определён достаточно уверенно; реплика оставлена на проверку, чтобы не назначить чужой голос."
+      });
+      continue;
+    }
+
+    if (!Number.isFinite(part.insertAtMs) || (!before && !after)) {
+      review.push({
+        text: segment.spokenText,
+        speaker: segment.speaker,
+        reason: "Не удалось получить надёжные слова-якоря до и после реплики."
+      });
+      continue;
+    }
+
+    missing.push({
+      text: segment.spokenText,
+      spokenText: segment.spokenText,
+      sourceExcerpt: segment.sourceLine,
+      speaker: segment.speaker,
+      speakerConfidence: segment.speakerConfidence,
+      speakerSource: segment.speakerSource,
+      insertAtMs: part.insertAtMs,
+      confidence,
+      deliveryDirection: segment.deliveryDirection,
+      anchorWordIndex,
+      insertionGroupId,
+      chapterOrder: segment.id,
+      segments: [part]
+    });
+  }
+
+  return {
+    missing,
+    review,
+    timingConflicts: 0,
+    method: "monotonic-lcs-v1",
+    stats: {
+      chapterTokens: n,
+      transcriptWords: m,
+      lcsMatches: dp[0],
+      narrationTokens,
+      narrationMatched,
+      narrationCoverage: Number(narrationCoverage.toFixed(4)),
+      dialogueTokens,
+      dialogueMatched,
+      dialogueCoverage: Number(dialogueCoverage.toFixed(4)),
+      dialogueSegments: parsed.segments.length,
+      missingCount: missing.length,
+      reviewCount: review.length,
+      dpCells: cells
+    }
+  };
+}
+
+module.exports = {
+  normalizeToken,
+  extractChapterDialogue,
+  alignChapterToTranscript,
+  explicitSpeakerFromAttribution,
+  inferDeliveryDirection
+};
