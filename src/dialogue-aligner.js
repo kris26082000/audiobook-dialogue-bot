@@ -83,7 +83,7 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
   // A following author sentence can identify the otherwise generic "man".
   // In this chapter the sentence immediately after "отмахнулся мужчина"
   // names Malsiber as the person whose reaction is being described.
-  if (/отмахнул(?:ся|ась|а|и)?\\s+мужчина/iu.test(asideText) && followingNarration.length) {
+  if (/отмахнул(?:ся|ась|а|и)?\s+мужчина/iu.test(asideText) && followingNarration.length) {
     const nearby = lastCharacterName(followingNarration[0]);
     if (nearby) return { speaker: nearby, confidence: 0.91, source: "following-narration-identification" };
   }
@@ -138,7 +138,7 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
     if (lastNonHero) return { speaker: lastNonHero, confidence: 0.8, source: "scene-continuity" };
   }
 
-  if (new RegExp(WB + "(?:услышала|услышал|услышав|послышался)" + WE, "iu").test(asideText) && (lastNonHero || contextSpeaker || followingNarration.length)) {
+  if (new RegExp(WB + "(?:услышала|услышал|услышав|послышался)" + WE, "iu").test(asideText + " " + context) && (lastNonHero || contextSpeaker || followingNarration.length)) {
     const heardSpeaker = (followingNarration.length && lastCharacterName(followingNarration[0])) || lastNonHero || contextSpeaker;
     if (heardSpeaker) return { speaker: heardSpeaker, confidence: 0.89, source: "heard-voice-following-identification" };
   }
