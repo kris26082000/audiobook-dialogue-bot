@@ -520,6 +520,71 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
     }
   }
 
+  // Recover omitted utterances directly from the full source-vs-ASR diff.
+  // The parser is useful for speaker/style context, but it must not be the
+  // gate that decides whether an unmatched source utterance exists.
+  const sourceInventory = parsed.sourceInventory;
+  const sourceIndexByOffset = new Map(sourceTokens.map((token, index) => [token.sourceStart, index]));
+  const knownDialogueTokenIndexes = new Set(
+    parsed.segments.flatMap(segment => segment.tokenIndices)
+  );
+  const recoveredSpans = [];
+  for (const span of sourceInventory.spans) {
+    if (!span.boundaryBefore) continue;
+    const spanInventoryTokens = sourceInventory.tokens.filter(token => token.spanId === span.id);
+    if (!spanInventoryTokens.length) continue;
+    const indexes = spanInventoryTokens
+      .map(token => sourceIndexByOffset.get(token.start))
+      .filter(index => Number.isInteger(index));
+    if (!indexes.length || indexes.some(index => knownDialogueTokenIndexes.has(index))) continue;
+    const unmatched = indexes.filter(index => matched[index] < 0);
+    if (!unmatched.length) continue;
+
+    const raw = String(span.text || "").replace(/^[—–]\s*/u, "").trim();
+    const normalized = normalizeToken(raw);
+    // Attribution clauses and unmistakable action/narration fragments are
+    // context, not utterances. Keep the heuristic deliberately conservative.
+    const attributionOnly = ATTRIBUTION_VERB.test(normalized) &&
+      /(?:он|она|мужчина|парень|девушка|мальсибер|ургхарт|драко|гермион|флинт|малфой)/iu.test(normalized);
+    const obviousNarration = /^(?:(?:и|но|а)\s+)?(?:он|она|они|его|ее|её|гермиона|драко|малфой|мальсибер|ургхарт|флинт|эсма|толганай|пожирател|девушка|мужчина|парень|губы|взгляд|брови|шея|рука|руки|плечи|глаза|голос|платье|указательный\s+жест|поворот\s+головы)\b[\s\S]{0,180}\b(?:был[аио]?|знал[аи]?|видел[аи]?|увидел[аи]?|услышал[аи]?|чувствовал[аи]?|повернул[аи]?|посмотрел[аи]?|взглянул[аи]?|кивнул[аи]?|вздохнул[аи]?|выдохнул[аи]?|отступил[аи]?|сжал[аи]?|сделал[аи]?|начал[аи]?|перестал[аи]?|контролировал|растворял[аи]?|вертелся|становилось|дал[аи]?\s+ей\s+увидеть)\b/iu.test(normalized);
+    const shortActionFragment = /^(?:мог|могла|могли|был|была|были|указательный\s+жест|поворот\s+головы)\s*[.!?…]*$/iu.test(normalized);
+    if (attributionOnly || obviousNarration || shortActionFragment) continue;
+
+    const first = indexes[0];
+    const last = indexes[indexes.length - 1];
+    const line = sourceInventory.lines[span.lineIndex]?.text || span.text;
+    const contextBefore = sourceInventory.lines
+      .filter(item => item.lineIndex < span.lineIndex && item.text.trim())
+      .slice(-3).map(item => item.text);
+    const contextAfter = sourceInventory.lines
+      .filter(item => item.lineIndex > span.lineIndex && item.text.trim())
+      .slice(0, 3).map(item => item.text);
+    const localContext = contextBefore.concat([line], contextAfter).join(" ");
+    const resolved = inferSpeaker([], localContext, null, null, contextAfter);
+    const segment = {
+      id: parsed.segments.length,
+      lineIndex: span.lineIndex,
+      sourceLine: line,
+      spokenText: raw,
+      speaker: resolved.speaker,
+      speakerConfidence: resolved.confidence,
+      speakerSource: "recovered-from-unmatched-source-span:" + resolved.source,
+      deliveryDirection: inferDeliveryDirection([localContext]),
+      tokenIndices: indexes,
+      recoveredFromSourceDiff: true
+    };
+    parsed.segments.push(segment);
+    for (const index of indexes) {
+      sourceTokens[index].kind = "dialogue";
+      sourceTokens[index].segmentId = segment.id;
+      segment.tokenIndices.includes(index) || segment.tokenIndices.push(index);
+    }
+    recoveredSpans.push({ spanId: span.id, tokenCount: indexes.length, unmatchedCount: unmatched.length });
+  }
+
+  parsed.segments.sort((a, b) => a.lineIndex - b.lineIndex ||
+    (a.tokenIndices[0] ?? 0) - (b.tokenIndices[0] ?? 0));
+
   const narrationTokens = sourceTokens.filter(token => token.kind === "narration").length;
   const narrationMatched = sourceTokens.reduce((sum, token, index) =>
     sum + (token.kind === "narration" && matched[index] >= 0 ? 1 : 0), 0);
@@ -671,6 +736,7 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
       dialogueMatched,
       dialogueCoverage: Number(dialogueCoverage.toFixed(4)),
       dialogueSegments: parsed.segments.length,
+      recoveredFromSourceDiff: recoveredSpans.length,
       missingCount: missing.length,
       reviewCount: review.length,
       dpCells: cells
