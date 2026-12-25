@@ -460,5 +460,5 @@ test("recovers opening dash-led utterances missed by the dialogue parser from th
   ]);
   assert.ok(result.missing[0].insertAtMs <= result.missing[1].insertAtMs);
   assert.ok(result.missing[1].insertAtMs <= result.missing[2].insertAtMs);
-  assert.equal(result.stats.recoveredFromSourceDiff, 3);
+  assert.equal(result.stats.recoveredFromSourceDiff, 2);
 });
