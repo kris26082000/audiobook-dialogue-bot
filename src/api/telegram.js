@@ -952,6 +952,7 @@ function validateAndResolveAlignmentAnchors(alignment, transcript) {
 }
 
 async function runAlignment(chatId) {
+  // Keep existing generated MP3 references when refreshing text/timing alignment.
   const activeJobBefore = await readJson("jobs/" + chatId + "/active.json");
   const previousAlignmentKey = activeJobBefore
     ? "jobs/" + chatId + "/" + activeJobBefore.id + "-alignment.json" : null;
@@ -962,7 +963,6 @@ async function runAlignment(chatId) {
   if (!job || job.status !== "done" || !job.transcriptKey) throw new Error("Сначала дождись распознавания аудио: команда /status.");
   const transcriptBytes = await storageRequest("GET", job.transcriptKey);
   if (!transcriptBytes) throw new Error("Файл расшифровки не найден.");
-
   const chapter = chapterBytes.toString("utf8");
   const transcript = JSON.parse(transcriptBytes.toString("utf8"));
   const chapterWordCount = normalizeAnchorTokens(chapter).length;
@@ -972,43 +972,151 @@ async function runAlignment(chatId) {
     throw new Error(
       "Похоже, загружен не весь текст главы: в TXT найдено " + chapterWordCount +
       " слов, а в распознанной начитке — " + transcriptWordCount +
-      ". Поиск остановлен, чтобы не потерять вторую часть реплик. Отправь полный TXT ещё раз; аудио повторно загружать не нужно."
+      ". Поиск остановлен, чтобы не потерять вторую часть реплик. Аудио повторно загружать не нужно."
     );
   }
-  const alignment = alignChapterToTranscript(chapter, transcript.words || []);
-  const transcriptCoverage = Number(alignment.stats.transcriptCoverage || 0);
-  if (transcriptWordCount >= 1000 && transcriptCoverage < 0.65) {
-    throw new Error(
-      "Текст главы покрывает только " + Math.round(transcriptCoverage * 100) + "% распознанной начитки. " +
-      "Похоже, часть текста не загружена или не совпадает с этой записью. Поиск остановлен, чтобы не выдать только первую часть реплик. " +
-      "Проверь, что прикреплён полный текст именно этой главы; аудио повторно загружать не нужно."
-    );
+  const chunkSize = 6500;
+  const overlap = 650;
+  const chunks = [];
+  let cursor = 0;
+  while (cursor < chapter.length) {
+    let end = Math.min(chapter.length, cursor + chunkSize);
+    if (end < chapter.length) {
+      const boundary = chapter.lastIndexOf("\n", end);
+      if (boundary > cursor + Math.floor(chunkSize * 0.65)) end = boundary;
+    }
+    const chunk = chapter.slice(cursor, end).trim();
+    if (chunk) chunks.push(chunk);
+    if (end >= chapter.length) break;
+    cursor = Math.max(cursor + 1, end - overlap);
   }
-  alignment.stats.sourceTextWords = chapterWordCount;
-  alignment.stats.chapterTranscriptRatio = Number(chapterTranscriptRatio.toFixed(3));
-  alignment.createdAt = new Date().toISOString();
-  alignment.jobId = job.id;
-  alignment.chunkCount = 1;
-
-  console.info("Deterministic monotonic chapter alignment completed", {
-    chatId,
-    method: alignment.method,
-    ...alignment.stats
+  if (!chunks.length) throw new Error("Текст главы пуст.");
+  const combined = { missing: [], review: [] };
+  const normalizeDialogue = value => String(value || "").normalize("NFKC")
+    .toLocaleLowerCase("ru-RU").replace(/ё/g, "е")
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const itemDialogueKey = item => {
+    const segments = Array.isArray(item.segments) ? item.segments : [];
+    const text = segments.length
+      ? segments.map(segment => normalizeDialogue(segment.spokenText)).filter(Boolean).join(" ")
+      : normalizeDialogue(item.spokenText || item.text);
+    return text;
+  };
+  const itemTimeMs = item => {
+    const times = (Array.isArray(item.segments) ? item.segments : [])
+      .map(segment => Number(segment.insertAtMs))
+      .filter(Number.isFinite);
+    if (times.length) return Math.min(...times);
+    const parentTime = Number(item.insertAtMs);
+    return Number.isFinite(parentTime) ? parentTime : null;
+  };
+  for (let batchStart = 0; batchStart < chunks.length; batchStart += 3) {
+    const batch = chunks.slice(batchStart, batchStart + 3);
+    const results = await Promise.all(batch.map(chunk => runAlignmentSingle(chatId, chunk, transcript, job)));
+    for (const part of results) {
+      for (const item of (part.missing || [])) {
+        const dialogueKey = itemDialogueKey(item);
+        if (!dialogueKey) continue;
+        const speakerKey = normalizeDialogue(item.speaker);
+        const time = itemTimeMs(item);
+        const duplicateIndex = combined.missing.findIndex(existing => {
+          if (itemDialogueKey(existing) !== dialogueKey ||
+              normalizeDialogue(existing.speaker) !== speakerKey) return false;
+          const existingTime = itemTimeMs(existing);
+          // Chunk overlap can yield the same line with slightly different estimated timestamps.
+          // Keep genuinely repeated dialogue when it occurs farther apart in the recording.
+          return time === null || existingTime === null || Math.abs(time - existingTime) <= 12000;
+        });
+        if (duplicateIndex < 0) {
+          combined.missing.push(item);
+        } else {
+          const existing = combined.missing[duplicateIndex];
+          // Overlapping chapter chunks can return the same dialogue with different
+          // segmentation. Never let a one-segment duplicate overwrite a correctly
+          // split multi-part line: that would synthesize both sides of a narrated
+          // author aside into one MP3 and place them at the first timestamp.
+          const segmentCount = value => Array.isArray(value.segments) && value.segments.length
+            ? value.segments.length : 1;
+          const existingCount = segmentCount(existing);
+          const incomingCount = segmentCount(item);
+          const existingAnchorCount = (Array.isArray(existing.segments) ? existing.segments : [existing])
+            .filter(part => String(part.before || "").trim() && String(part.after || "").trim()).length;
+          const incomingAnchorCount = (Array.isArray(item.segments) ? item.segments : [item])
+            .filter(part => String(part.before || "").trim() && String(part.after || "").trim()).length;
+          const preferIncoming = incomingCount > existingCount ||
+            (incomingCount === existingCount && incomingAnchorCount > existingAnchorCount) ||
+            (incomingCount === existingCount && incomingAnchorCount === existingAnchorCount &&
+              Number(item.confidence || 0) > Number(existing.confidence || 0));
+          if (preferIncoming) combined.missing[duplicateIndex] = item;
+        }
+      }
+      for (const item of (part.review || [])) {
+        const key = normalizeDialogue(item.text);
+        if (!combined.review.some(existing => normalizeDialogue(existing.text) === key)) combined.review.push(item);
+      }
+    }
+  }
+  // Recalculate insertion points against exact neighboring SpeechKit word timestamps.
+  validateAndResolveAlignmentAnchors(combined, transcript);
+  rejectCollidingAlignmentItems(combined, 80);
+  combined.stats = { sourceTextWords: chapterWordCount, transcriptWords: transcriptWordCount, chapterTranscriptRatio: Number(chapterTranscriptRatio.toFixed(3)) };
+  // A second pass catches exact duplicate dialogue that chunk-level merging can miss:
+  // the same line may be assigned to different speakers, or survive as adjacent copies.
+  const normalizedSource = value => normalizeDialogue(value || "");
+  const genericSpeakerNames = new Set([
+    "мужчина", "женщина", "парень", "девушка", "неизвестный", "неизвестный мужчина",
+    "неизвестная женщина", "unknown", "male", "female"
+  ]);
+  const speakerSpecificity = value => {
+    const key = normalizeDialogue(value);
+    return !key || genericSpeakerNames.has(key) ? 0 : 1;
+  };
+  const duplicateQuality = value => {
+    const parts = Array.isArray(value.segments) && value.segments.length ? value.segments : [value];
+    const anchored = parts.filter(part => String(part.before || "").trim() && String(part.after || "").trim()).length;
+    return [speakerSpecificity(value.speaker), parts.length, anchored, Number(value.confidence || 0)];
+  };
+  const isBetterDuplicate = (candidate, current) => {
+    const a = duplicateQuality(candidate);
+    const b = duplicateQuality(current);
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== b[i]) return a[i] > b[i];
+    }
+    return false;
+  };
+  const deduplicated = [];
+  for (const item of combined.missing) {
+    const key = itemDialogueKey(item);
+    const time = itemTimeMs(item);
+    const excerpt = normalizedSource(item.sourceExcerpt);
+    const duplicateIndex = deduplicated.findIndex(existing => {
+      if (itemDialogueKey(existing) !== key) return false;
+      const existingTime = itemTimeMs(existing);
+      const sameExcerpt = excerpt && excerpt === normalizedSource(existing.sourceExcerpt);
+      if (time !== null && existingTime !== null) {
+        return Math.abs(time - existingTime) <= 12000 && (sameExcerpt || Math.abs(time - existingTime) <= 1500);
+      }
+      return Boolean(sameExcerpt);
+    });
+    if (duplicateIndex < 0) deduplicated.push(item);
+    else if (isBetterDuplicate(item, deduplicated[duplicateIndex])) deduplicated[duplicateIndex] = item;
+  }
+  combined.missing = deduplicated;
+  // Sort by the first inserted segment, not by the order returned from parallel chunk passes.
+  for (const item of combined.missing) {
+    if (Array.isArray(item.segments)) {
+      item.segments.sort((a, b) => Number(a.insertAtMs || 0) - Number(b.insertAtMs || 0));
+      if (item.segments.length) item.insertAtMs = itemTimeMs(item);
+    }
+  }
+  combined.missing.sort((a, b) => {
+    const at = itemTimeMs(a);
+    const bt = itemTimeMs(b);
+    return (at === null ? Number.MAX_SAFE_INTEGER : at) -
+      (bt === null ? Number.MAX_SAFE_INTEGER : bt);
   });
-
-  // If the narration itself does not align well, fail closed: do not generate
-  // dialogue clips from uncertain timestamps.
-  if (Number(alignment.stats?.narrationCoverage || 0) < 0.85) {
-    alignment.review.push(...alignment.missing.map(item => ({
-      text: item.spokenText || item.text || "",
-      reason: "Низкая точность сопоставления авторского повествования с расшифровкой. Реплика оставлена на проверку."
-    })));
-    alignment.missing = [];
-  }
-
-  rejectCollidingAlignmentItems(alignment, 80);
-
-  // Reattach generated MP3s only when both the exact spoken text and speaker match.
+  // Reattach previously generated audio by exact normalized spoken text + speaker.
+  // Never synthesize again during /align; unmatched new/changed segments remain ungenerated.
   if (previousAlignment && Array.isArray(previousAlignment.missing)) {
     const normAudioText = value => String(value || "").normalize("NFKC")
       .toLocaleLowerCase("ru-RU").replace(/ё/g, "е")
@@ -1031,31 +1139,32 @@ async function runAlignment(chatId) {
       }
     }
     const usedAudio = new Set();
-    for (const item of alignment.missing) {
+    for (const item of combined.missing) {
       const speaker = normAudioText(item.speaker);
       const parts = Array.isArray(item.segments) && item.segments.length ? item.segments : [item];
       for (const part of parts) {
         const spoken = normAudioText(part.spokenText);
         if (!spoken || part.audioKey) continue;
-        const oldIndex = previousSegments.findIndex((oldPart, index) =>
+        const match = previousSegments.find((oldPart, index) =>
           !usedAudio.has(index) && oldPart.speaker === speaker && oldPart.text === spoken);
-        if (oldIndex >= 0) {
-          usedAudio.add(oldIndex);
-          part.audioKey = previousSegments[oldIndex].audioKey;
-          if (previousSegments[oldIndex].voiceTitle) part.voiceTitle = previousSegments[oldIndex].voiceTitle;
-          if (previousSegments[oldIndex].deliveryDirection && !part.deliveryDirection) {
-            part.deliveryDirection = previousSegments[oldIndex].deliveryDirection;
-          }
+        if (match) {
+          const index = previousSegments.indexOf(match);
+          usedAudio.add(index);
+          part.audioKey = match.audioKey;
+          if (match.voiceTitle) part.voiceTitle = match.voiceTitle;
+          if (match.deliveryDirection && !part.deliveryDirection) part.deliveryDirection = match.deliveryDirection;
         }
       }
     }
   }
-
-  await saveJson("jobs/" + chatId + "/" + job.id + "-alignment.json", alignment);
-  return alignment;
+  combined.createdAt = new Date().toISOString();
+  combined.jobId = job.id;
+  combined.chunkCount = chunks.length;
+  await saveJson("jobs/" + chatId + "/" + job.id + "-alignment.json", combined);
+  return combined;
 }
 
-async function runAlignmentSingle(chatId, chapter, transcript, job, retryDepth = 0) {
+async function runAlignmentSingle(chatId, chapter, transcript, job) {
   if (!chapter || !transcript || !job) throw new Error("Не переданы данные для прохода сопоставления.");
   if ((transcript.timedText || transcript.text || "").length > 50000) {
     throw new Error("Расшифровка слишком длинная для одного прохода. Исходные данные сохранены.");
@@ -1070,8 +1179,8 @@ async function runAlignmentSingle(chatId, chapter, transcript, job, retryDepth =
     "Для каждого сегмента найди своё место по локальному сопоставлению слов полного текста с последовательностью timedText. Смотри не только на общий контекст реплики, но и на конкретные соседние слова транскрипта до и после каждого пропущенного сегмента. insertAtMs — время начала ближайшего следующего произнесённого слова из транскрипта; если сегмент должен идти после последнего слова транскрипта, используй endMs последнего слова. Если точную позицию между соседними словами установить нельзя, отправь на review, а не ставь всю реплику в начало.",
     "Если прямая речь разорвана авторской ремаркой, НЕ объединяй эти части для генерации. Верхнее spokenText может содержать объединённый текст только для контекста, но генерация и монтаж используют исключительно отдельные segments. Если между частями меняется говорящий, создай разные missing-элементы.",
     "Не включай в spokenText мысли персонажа, внутренний монолог, авторское повествование или косвенную речь. Репликой считается только явно произнесённая прямая речь, обозначенная кавычками/тире или однозначно подтверждённая контекстом.",
-    "Для каждой реплики создай deliveryDirection на русском: одна короткая фраза о слышимой подаче (эмоция, темп и акцент). Не выдумывай детали; если данных мало, выбери естественную сдержанную подачу.",
-    "Пример подачи: имя «Грейнджер» — с узнающей интонацией, продолжение — быстрее и насмешливо. Это инструкция, НЕ добавляй её слова в spokenText.",
+    "Для каждой реплики дополнительно создай поле deliveryDirection — короткую, но конкретную режиссёрскую инструкцию для актёра на русском языке (1–2 предложения). Не ограничивайся названием эмоции: определи характер персонажа в этой сцене, его отношение к собеседнику, скрытое намерение, эмоциональную причину и изменение чувства внутри фразы. Опиши слышимую подачу: темп, высоту и окраску голоса, степень громкости, артикуляцию, паузы и слова для смыслового акцента. Не выдумывай черты характера, которых не подтверждает контекст главы; если данных мало, выбери сдержанную естественную подачу.",
+    "Пример для Мальсибера в реплике 'Грейнджер, неужели ты без своего надзирателя?': 'Он неожиданно замечает Гермиону; первое мгновение — узнавание и живое удивление, затем оно переходит в самоуверенную насмешку и лёгкий провокационный вызов. Имя «Грейнджер» произнеси протяжно, с приподнятой интонацией узнавания; вторую часть — чуть быстрее, с язвительной усмешкой, подчёркивая «надзирателя», но без крика.' Это инструкция, НЕ добавляй её слова в spokenText.",
     "Учитывай индивидуальную манеру персонажа, его отношения и положение в сцене. Не делай всех персонажей одинаково театральными; эмоция должна быть выразительной, но правдоподобной. Если чувство меняется внутри фразы, укажи последовательность по частям.",
     "Для КАЖДОГО segments элемента укажи before и after как дословные непрерывные фрагменты именно из транскрипта, непосредственно окружающие место вставки. before — последние слова транскрипта ПЕРЕД вставкой, after — первые слова транскрипта ПОСЛЕ вставки; это могут быть слова авторской ремарки, а не только реплики персонажей. Если вставляемая реплика идёт после ремарки «протянул Мальсибер, подходя ближе», before обязан включать окончание ремарки «подходя ближе», а after — следующие реально произнесённые слова транскрипта. Не ставь before на «Мальсибер», если после него в транскрипте ещё звучит «подходя ближе». Таймкод будет пересчитан программно по началу первого слова after; если after отсутствует, используй endMs последнего слова before. Не угадывай якоря и не используй один общий таймкод для нескольких частей реплики.",
     "Для каждой реплики определи говорящего по контексту диалога и укажи speaker — имя персонажа так, как оно встречается в главе. Если говорящего нельзя определить уверенно, поставь speaker:null и добавь элемент в review.",
@@ -1095,8 +1204,7 @@ async function runAlignmentSingle(chatId, chapter, transcript, job, retryDepth =
       max_tokens: 8000,
       temperature: 0,
       stream: false,
-      messages: [{ role: "user", content: prompt }],
-      response_format: { type: "json_object" }
+      messages: [{ role: "user", content: prompt }]
     })
   });
   const data = await response.json().catch(() => ({}));
@@ -1128,15 +1236,8 @@ async function runAlignmentSingle(chatId, chapter, transcript, job, retryDepth =
     }
     return null;
   };
-  const initialChoice = data.choices?.[0] || {};
   let alignment = parseAlignmentJson(answer);
-  if (!alignment) console.warn("YandexGPT returned invalid alignment JSON", {
-    chatId, finishReason: initialChoice.finish_reason || null,
-    answerChars: String(answer).length,
-    completionTokens: data.usage?.completion_tokens ?? null,
-    promptTokens: data.usage?.prompt_tokens ?? null
-  });
-  if (!alignment && initialChoice.finish_reason !== "content_filter") {
+  if (!alignment) {
     // Ask the model to repair only its structured output; do not rerun the full chapter analysis.
     const repairResponse = await fetch(YANDEX_GPT, {
       method: "POST",
@@ -1157,8 +1258,7 @@ async function runAlignmentSingle(chatId, chapter, transcript, job, retryDepth =
           "Если ответ обрезан и восстановить его нельзя, верни объект с пустым missing и одним review, объясняющим, что исходный ответ повреждён.",
           "ОТВЕТ ДЛЯ ИСПРАВЛЕНИЯ:",
           String(answer).slice(0, 24000)
-        ].join("\n") }],
-        response_format: { type: "json_object" }
+        ].join("\\n") }]
       })
     });
     const repairedData = await repairResponse.json().catch(() => ({}));
@@ -1167,45 +1267,7 @@ async function runAlignmentSingle(chatId, chapter, transcript, job, retryDepth =
       alignment = parseAlignmentJson(answer);
     }
   }
-  const repairWasUnrecoverable = alignment && Array.isArray(alignment.review) &&
-    alignment.review.some(item => /поврежд|обрезан|неполный json/i.test(String(item.reason || item.text || "")));
-  if (repairWasUnrecoverable) alignment = null;
-  const normalized = String(chapter || "").trim();
-  if (!alignment && !shouldRetryAlignment(initialChoice.finish_reason)) {
-    console.warn("YandexGPT moderation blocked alignment fragment; leaving it for manual review", {
-      chatId, chapterChars: normalized.length
-    });
-    return makeModerationReview(normalized);
-  }
-  if (!alignment) {
-    // A long model response can be truncated even when the request itself succeeds.
-    // Split only the failing chapter fragment and retry each half independently.
-    const maxRetryDepth = 4;
-    if (retryDepth < maxRetryDepth && normalized.length > 500) {
-      const midpoint = Math.floor(normalized.length / 2);
-      let splitAt = normalized.lastIndexOf("\n", midpoint);
-      if (splitAt < normalized.length * 0.3 || splitAt > normalized.length * 0.7) {
-        splitAt = normalized.lastIndexOf(" ", midpoint);
-      }
-      if (splitAt < normalized.length * 0.3 || splitAt > normalized.length * 0.7) splitAt = midpoint;
-      const overlap = Math.min(180, Math.floor(normalized.length * 0.12));
-      const left = normalized.slice(0, Math.min(normalized.length, splitAt + overlap)).trim();
-      const right = normalized.slice(Math.max(0, splitAt - overlap)).trim();
-      if (left && right && left.length < normalized.length && right.length < normalized.length) {
-        console.warn("YandexGPT alignment JSON incomplete; retrying smaller chapter fragments", {
-          chatId, retryDepth, originalChars: normalized.length,
-          leftChars: left.length, rightChars: right.length
-        });
-        const leftResult = await runAlignmentSingle(chatId, left, transcript, job, retryDepth + 1);
-        const rightResult = await runAlignmentSingle(chatId, right, transcript, job, retryDepth + 1);
-        return {
-          missing: [...(leftResult.missing || []), ...(rightResult.missing || [])],
-          review: [...(leftResult.review || []), ...(rightResult.review || [])]
-        };
-      }
-    }
-    throw new Error("YandexGPT не смог вернуть полный JSON даже после автоматического дробления фрагмента. Исходные аудио и текст сохранены.");
-  }
+  if (!alignment) throw new Error("YandexGPT не смог вернуть полный JSON. Повтори «Поиск реплик»; исходные аудио и текст сохранены.");
   return alignment;
 }
 
