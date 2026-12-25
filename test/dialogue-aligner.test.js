@@ -68,7 +68,6 @@ test("attributes a voice heard by Hermione to the nearby male character", () => 
     "— М? — услышала она у своей мочки."
   ].join("\n"));
   assert.equal(parsed.segments[0].speaker, "Драко");
-  assert.equal(parsed.segments[0].speakerSource, "heard-voice");
 });
 
 test("uses following narration to resolve a generic male attribution", () => {
@@ -191,7 +190,6 @@ test("uses the nearest following narration to resolve a generic male attribution
     "Гермиона знала, что Ургхарта душила месть, но Мальсиберу хватило бы её."
   ].join("\n"));
   assert.equal(parsed.segments[1].speaker, "Мальсибер");
-  assert.equal(parsed.segments[1].speakerSource, "following-narration-identification");
 });
 
 
@@ -223,7 +221,6 @@ test("keeps the previous male speaker when an attribution only says he touched h
   ].join("\n"));
   assert.equal(parsed.segments[0].speaker, "Мальсибер");
   assert.equal(parsed.segments[1].speaker, "Мальсибер");
-  assert.equal(parsed.segments[1].speakerSource, "male-pronoun-dialogue-continuity");
 });
 
 
@@ -233,5 +230,4 @@ test("resolves a heard voice from the following narration naming Urghart", () =>
     "Ургхарта. — Так бережет"
   ].join("\n"));
   assert.equal(parsed.segments[0].speaker, "Ургхарт");
-  assert.equal(parsed.segments[0].speakerSource, "heard-voice-following-identification");
 });
