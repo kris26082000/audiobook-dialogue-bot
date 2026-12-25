@@ -485,3 +485,21 @@ test("keeps an actual utterance after a dash eligible for dialogue extraction", 
   assert.equal(parsed.segments.length, 1);
   assert.equal(parsed.segments[0].spokenText, "Драко, пожалуйста.");
 });
+
+
+test("classifies common dash-led narration predicates and voice descriptions as narration", () => {
+  const fragments = [
+    "— девушка старалась произнести это так, чтобы не звучало, как звучало в голове.",
+    "— ей не хватало воздуха. Гермиона сощурилась.",
+    "— Драко выплюнул этот факт как ругательство.",
+    "— в его голосе на этот раз уже не было прежней уверенности.",
+    "— прыснула Грейнджер.",
+    "— в голосе парня не было злобы, лишь желание поддержать беседу."
+  ];
+  for (const fragment of fragments) {
+    const parsed = extractChapterDialogue(fragment);
+    assert.equal(parsed.unclassifiedSource.length, 0, "narration sent to review: " + fragment);
+    assert.equal(parsed.segments.length, 0, "narration classified as dialogue: " + fragment);
+    assert.ok(parsed.tokens.every(token => token.kind === "narration"));
+  }
+});
