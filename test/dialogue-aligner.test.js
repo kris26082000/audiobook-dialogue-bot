@@ -225,3 +225,13 @@ test("keeps the previous male speaker when an attribution only says he touched h
   assert.equal(parsed.segments[1].speaker, "Мальсибер");
   assert.equal(parsed.segments[1].speakerSource, "male-pronoun-dialogue-continuity");
 });
+
+
+test("resolves a heard voice from the following narration naming Urghart", () => {
+  const parsed = extractChapterDialogue([
+    "— Такое ощущение, будто Малфой её вовсе не трогает, — Грейнджер повернула шею, услышав уже знакомый голос",
+    "Ургхарта. — Так бережет"
+  ].join("\\n"));
+  assert.equal(parsed.segments[0].speaker, "Ургхарт");
+  assert.equal(parsed.segments[0].speakerSource, "heard-voice-following-identification");
+});
