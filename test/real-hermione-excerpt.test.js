@@ -30,6 +30,8 @@ test("real Hermione–Malsiber excerpt: preserves both speech fragments split by
     "неужели ты без своего надзирателя?"
   ]);
   assert.deepEqual(parsed.segments.slice(0, 2).map(item => item.speaker), ["Мальсибер", "Мальсибер"]);
+  assert.ok(parsed.tokens.some(token => token.kind === "narration" && token.raw === "протянул"));
+  assert.ok(!parsed.segments.some(item => item.spokenText.includes("протянул Мальсибер")));
   assert.deepEqual(parsed.segments.map(item => item.speaker), [
     "Мальсибер", "Мальсибер", "Мальсибер", "Гермиона", "Мальсибер", "Мальсибер"
   ]);
