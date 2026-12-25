@@ -377,6 +377,7 @@ function extractChapterDialogue(chapterText) {
   // words the heuristic parser has not classified yet; retain those separately
   // instead of crashing or silently pretending they were classified.
   let inventoryIndex = 0;
+  const classifiedInventoryIndices = new Set();
   for (const parsedToken of tokens) {
     while (inventoryIndex < inventory.tokens.length &&
       inventory.tokens[inventoryIndex].value !== parsedToken.raw) {
@@ -385,20 +386,47 @@ function extractChapterDialogue(chapterText) {
     if (inventoryIndex >= inventory.tokens.length) {
       throw new Error("Dialogue parser emitted a token that is absent from the source inventory.");
     }
-    const sourceToken = inventory.tokens[inventoryIndex++];
+    const sourceToken = inventory.tokens[inventoryIndex];
+    classifiedInventoryIndices.add(inventoryIndex);
+    inventoryIndex++;
     parsedToken.sourceStart = sourceToken.start;
     parsedToken.sourceEnd = sourceToken.end;
     parsedToken.sourceSpanId = sourceToken.spanId;
   }
 
+  // Any source words not consumed by the heuristic parser are surfaced as
+  // review fragments later; they must never disappear from both result lists.
+  const unclassifiedSource = [];
+  for (let index = 0; index < inventory.tokens.length;) {
+    if (classifiedInventoryIndices.has(index)) { index++; continue; }
+    const first = inventory.tokens[index];
+    let last = first;
+    let next = index + 1;
+    while (next < inventory.tokens.length &&
+      !classifiedInventoryIndices.has(next) &&
+      inventory.tokens[next].spanId === first.spanId) {
+      last = inventory.tokens[next];
+      next++;
+    }
+    unclassifiedSource.push({
+      text: sourceText.slice(first.start, last.end),
+      start: first.start,
+      end: last.end,
+      lineIndex: first.lineIndex,
+      spanId: first.spanId
+    });
+    index = next;
+  }
+
   return {
     tokens,
     segments,
+    unclassifiedSource,
     inventoryCoverage: {
       complete: true,
       tokenCount: inventory.tokens.length,
-      classifiedTokenCount: tokens.length,
-      unclassifiedTokenCount: inventory.tokens.length - tokens.length
+      classifiedTokenCount: classifiedInventoryIndices.size,
+      unclassifiedTokenCount: inventory.tokens.length - classifiedInventoryIndices.size
     },
     sourceInventory: inventory
   };
@@ -475,7 +503,12 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
   const dialogueCoverage = dialogueMatched / Math.max(1, dialogueTokens);
 
   const missing = [];
-  const review = [];
+  const review = (parsed.unclassifiedSource || []).map(fragment => ({
+    text: fragment.text,
+    reason: "Фрагмент исходного текста не классифицирован автоматически. Проверьте, не является ли он пропущенной репликой.",
+    sourceStart: fragment.start,
+    sourceEnd: fragment.end
+  }));
   const reliableTranscript = narrationCoverage >= Number(options.minimumNarrationCoverage || 0.85);
 
   for (const segment of parsed.segments) {
