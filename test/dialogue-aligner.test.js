@@ -324,3 +324,21 @@ test("preserves explicitly named secondary characters as distinct speakers", () 
   assert.equal(parsed.segments.length, 1);
   assert.equal(parsed.segments[0].speaker, "Лавиния");
 });
+
+test("keeps Malsiber as speaker when a continuation is tagged with a generic masculine speech verb", () => {
+  const parsed = extractChapterDialogue([
+    "— Не нравится? — спросил Мальсибер.",
+    "Гермиона молчала, глядя на него.",
+    "— Или ты просто не привыкла к нежности? Судя по тому, чья ты, для тебя это должно быть в новинку, — продолжил он."
+  ].join("\\n"));
+  assert.deepEqual(parsed.segments.map(item => item.speaker), ["Мальсибер", "Мальсибер"]);
+});
+
+test("does not let a nearby mention of Hermione override an explicit male speaker continuation", () => {
+  const parsed = extractChapterDialogue([
+    "— Не нравится? — спросил Мальсибер.",
+    "Гермиона отвернулась.",
+    "— Я заметил, что ты молчишь, — добавил он."
+  ].join("\\n"));
+  assert.deepEqual(parsed.segments.map(item => item.speaker), ["Мальсибер", "Мальсибер"]);
+});
