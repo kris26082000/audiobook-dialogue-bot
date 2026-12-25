@@ -61,6 +61,7 @@ const BOT_COMMANDS = [
   { command: "generate", description: "Сгенерировать реплики" },
   { command: "redo", description: "Перегенерировать одну реплику с новой подачей" },
   { command: "listen", description: "Прослушать готовые фрагменты" },
+  { command: "exportdialogue", description: "Собрать все готовые реплики в один MP3" },
   { command: "assemble", description: "Проверить и собрать главу" },
   { command: "characters", description: "Посмотреть назначенные голоса" },
   { command: "help", description: "Показать справку" }
@@ -91,6 +92,20 @@ async function sendAudio(chatId, audioKey, title, performer) {
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok || !data.ok) throw new Error("Telegram sendAudio failed: " + response.status);
+  return data.result;
+}
+
+async function sendDocument(chatId, bytes, filename, caption) {
+  const form = new FormData();
+  form.append("chat_id", String(chatId));
+  form.append("document", new Blob([bytes], { type: "text/plain" }), filename);
+  if (caption) form.append("caption", String(caption).slice(0, 900));
+  const response = await fetch(TG + "/bot" + process.env.TELEGRAM_BOT_TOKEN + "/sendDocument", {
+    method: "POST",
+    body: form
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.ok) throw new Error("Telegram sendDocument failed: " + response.status);
   return data.result;
 }
 
@@ -1585,6 +1600,102 @@ async function assembleAudioTrack(originalBytes, mimeType, clips) {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 }
+async function exportDialoguePack(chatId) {
+  const job = await readJson("jobs/" + chatId + "/active.json");
+  if (!job || job.status !== "done" || !job.id) {
+    throw new Error("Сначала дождись завершения распознавания аудио.");
+  }
+  const alignment = await readJson("jobs/" + chatId + "/" + job.id + "-alignment.json");
+  if (!alignment || !Array.isArray(alignment.missing)) {
+    throw new Error("Сначала выполни /align и /generate.");
+  }
+
+  const entries = [];
+  for (let itemIndex = 0; itemIndex < alignment.missing.length; itemIndex++) {
+    const item = alignment.missing[itemIndex] || {};
+    const parts = Array.isArray(item.segments) && item.segments.length
+      ? item.segments : [{ spokenText: item.spokenText || item.text, audioKey: item.audioKey,
+        sourceStart: item.sourceStart, chapterOrder: item.chapterOrder }];
+    for (let partIndex = 0; partIndex < parts.length; partIndex++) {
+      const part = parts[partIndex] || {};
+      if (!part.audioKey) continue;
+      entries.push({
+        itemIndex, partIndex,
+        sourceStart: Number(part.sourceStart ?? item.sourceStart),
+        chapterOrder: Number(part.chapterOrder ?? item.chapterOrder),
+        speaker: String(item.speaker || "ГОВОРЯЩИЙ НЕ ОПРЕДЕЛЁН"),
+        text: String(part.spokenText || item.spokenText || item.text || "").trim(),
+        audioKey: part.audioKey
+      });
+    }
+  }
+  if (!entries.length) {
+    throw new Error("Пока нет сгенерированных реплик. Сначала назначь голоса и выполни /generate.");
+  }
+  entries.sort((a, b) => {
+    const aOrder = Number.isFinite(a.chapterOrder) ? a.chapterOrder : a.itemIndex;
+    const bOrder = Number.isFinite(b.chapterOrder) ? b.chapterOrder : b.itemIndex;
+    return aOrder - bOrder || a.itemIndex - b.itemIndex || a.partIndex - b.partIndex;
+  });
+  if (!ffmpegPath) throw new Error("FFmpeg недоступен: не могу собрать единый MP3.");
+
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "dialogue-pack-"));
+  try {
+    const args = ["-hide_banner", "-y"];
+    const filters = [];
+    const sequence = [];
+    const manifest = [
+      "ПОРЯДОК ФРАГМЕНТОВ В ОБЩЕМ MP3",
+      "Каждая реплика идёт в отдельном блоке; между блоками добавлена пауза 0,8 секунды.",
+      "Номер соответствует порядку звучания в файле.",
+      ""
+    ];
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      const bytes = await storageRequest("GET", entry.audioKey);
+      if (!bytes || !bytes.length) {
+        throw new Error("Не найден аудиофайл для фрагмента " + (i + 1) + ". Экспорт остановлен.");
+      }
+      const clipPath = path.join(dir, "clip-" + i + ".mp3");
+      await fs.writeFile(clipPath, bytes);
+      args.push("-i", clipPath);
+      const label = "voice" + i;
+      filters.push("[" + i + ":a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS[" + label + "]");
+      sequence.push("[" + label + "]");
+      if (i < entries.length - 1) {
+        const pause = "pause" + i;
+        filters.push("anullsrc=r=44100:cl=stereo,atrim=duration=0.8,asetpts=PTS-STARTPTS[" + pause + "]");
+        sequence.push("[" + pause + "]");
+      }
+      manifest.push(
+        String(i + 1).padStart(3, "0") + ". " + entry.speaker + " — " + (entry.text || "(текст не сохранён)")
+      );
+    }
+    filters.push(sequence.join("") + "concat=n=" + sequence.length + ":v=0:a=1[out]");
+    const outputPath = path.join(dir, "dialogue-pack.mp3");
+    args.push("-filter_complex", filters.join(";"), "-map", "[out]",
+      "-c:a", "libmp3lame", "-b:a", "128k", "-ar", "44100", outputPath);
+    try {
+      await execFileAsync(ffmpegPath, args, { timeout: 240000, maxBuffer: 8 * 1024 * 1024 });
+    } catch (error) {
+      throw new Error("Не удалось объединить реплики через FFmpeg: " +
+        String(error.stderr || error.message || error).slice(-500));
+    }
+    const audio = await fs.readFile(outputPath);
+    if (!audio.length) throw new Error("FFmpeg создал пустой файл.");
+    const audioKey = "jobs/" + chatId + "/" + job.id + "-dialogue-pack.mp3";
+    const manifestKey = "jobs/" + chatId + "/" + job.id + "-dialogue-pack.txt";
+    await uploadToYandex(audioKey, audio, "audio/mpeg");
+    const manifestBytes = Buffer.from(manifest.join("\n"), "utf8");
+    await uploadToYandex(manifestKey, manifestBytes, "text/plain; charset=utf-8");
+    await send(chatId, "Собрала " + entries.length + " готовых реплик в один файл. Порядок в MP3 — по порядку текста главы; между репликами пауза 0,8 секунды. Следом отправлю аудио и текстовый список с теми же номерами.");
+    await sendAudio(chatId, audioKey, "Все сгенерированные реплики", "Audiobook Dialogue Bot");
+    await sendDocument(chatId, manifestBytes, "dialogue-pack.txt", "Список реплик в том же порядке, что и общий аудиофайл.");
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 async function runAssembly(chatId) {
   const job = await readJson("jobs/" + chatId + "/active.json");
   if (!job || job.status !== "done" || !job.audioKey) {
@@ -2309,6 +2420,10 @@ module.exports = async (req, res) => {
         sent++;
       }
       await send(chatId, "Готово: отправлено аудиофрагментов — " + sent + ". Прослушай их и отметь, где нужно поправить голос или подачу.");
+      return res.status(200).send("ok");
+    }
+    if (text === "/exportdialogue") {
+      await exportDialoguePack(chatId);
       return res.status(200).send("ok");
     }
     if (text === "/assemble") {
