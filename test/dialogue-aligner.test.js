@@ -39,6 +39,18 @@ test("extracts only spoken parts and resolves explicit character attribution", (
   ]);
 });
 
+test("accepts an opening em dash on a separate line in exported text", () => {
+  const parsed = extractChapterDialogue([
+    "Она вошла в комнату.",
+    "—",
+    "Привет, — сказала Гермиона.",
+    "Она закрыла дверь."
+  ].join("\n"));
+  assert.equal(parsed.segments.length, 1);
+  assert.equal(parsed.segments[0].spokenText, "Привет,");
+  assert.equal(parsed.segments[0].speaker, "Гермиона");
+});
+
 test("global sequence alignment locates every omitted utterance in chapter order", () => {
   const chapter = [
     "Она вошла в комнату.",
