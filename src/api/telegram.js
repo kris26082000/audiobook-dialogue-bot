@@ -1342,7 +1342,7 @@ async function assembleAudioTrack(originalBytes, mimeType, clips) {
       throw new Error("Контроль сборки не пройден: длительность итогового файла отличается от расчётной на " +
         Math.round(Math.abs(actualDurationMs - expectedDurationMs)) + " мс. Файл не отправлен.");
     }
-    return { bytes: output, durationMs: actualDurationMs, expectedDurationMs };
+    return { bytes: output, durationMs: expectedDurationMs, actualDurationMs, expectedDurationMs };
   } finally {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
