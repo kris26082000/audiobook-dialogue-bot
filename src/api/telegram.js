@@ -6,6 +6,7 @@ const { execFile } = require("child_process");
 const { promisify } = require("util");
 const { createUploadToken } = require("../upload-auth");
 const { alignChapterToTranscript, extractChapterDialogue } = require("../dialogue-aligner");
+const { buildChapterChunks } = require("../chapter-chunks");
 const { buildTranscriptAnchorIndex, findTranscriptWindow } = require("../transcript-window");
 const { parseSelectionSpec, applySelection, setAllSelection, resetSelection } = require("../dialogue-selection");
 const { parseSpeakerCorrections, applySpeakerCorrections } = require("../speaker-corrections");
