@@ -2,11 +2,11 @@
 
 function normalizeAnchorWord(value) {
   return String(value || "").normalize("NFKC").toLocaleLowerCase("ru-RU")
-    .replace(/ё/g, "е").replace(/[^\\p{L}\\p{N}]/gu, "");
+    .replace(/ё/g, "е").replace(/[^\p{L}\p{N}]/gu, "");
 }
 
 function tokensFromText(value) {
-  return (String(value || "").match(/[\\p{L}\\p{N}]+/gu) || []).map(normalizeAnchorWord).filter(Boolean);
+  return (String(value || "").match(/[\p{L}\p{N}]+/gu) || []).map(normalizeAnchorWord).filter(Boolean);
 }
 
 function buildTranscriptAnchorIndex(words, ngramSize = 4, maxOccurrences = 12) {
