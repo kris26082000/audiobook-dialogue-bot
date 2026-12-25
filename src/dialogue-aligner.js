@@ -306,10 +306,20 @@ function extractChapterDialogue(chapterText) {
       const nextAsideIdentifiesSpeaker = nextAside && (isAttributionClause(nextAside) ||
         /(?:услышал|услышала|услышав|послышался)/iu.test(nextAside));
       const continuesAttributedTurn = previousAside && ATTRIBUTION_VERB.test(normalizeToken(previousAside)) && !nextAsideIdentifiesSpeaker;
+      const nextDialogueIndex = parts.findIndex((_, index) => index > partIndex && kinds[index] === "dialogue");
+      const futureAside = nextDialogueIndex >= 0 && nextDialogueIndex + 1 < parts.length && kinds[nextDialogueIndex + 1] === "narration"
+        ? parts[nextDialogueIndex + 1] : "";
+      const futureExplicitSpeaker = futureAside ? explicitSpeakerFromAttribution(futureAside) : null;
+      const interveningAttribution = nextDialogueIndex >= 0 && parts.slice(partIndex + 1, nextDialogueIndex)
+        .some((candidate, offset) => kinds[partIndex + 1 + offset] === "narration" && isAttributionClause(candidate));
+      const inheritFutureSpeaker = !continuesAttributedTurn && !nextAsideIdentifiesSpeaker &&
+        futureExplicitSpeaker && !interveningAttribution;
       const localAsides = nextAside && !continuesAttributedTurn ? [nextAside] : [];
       const resolved = continuesAttributedTurn && lastSpeaker
         ? { speaker: lastSpeaker, confidence: 0.92, source: "same-speaker-after-attribution" }
-        : inferSpeaker(localAsides, context, lastSpeaker, lastNonHero, followingNarration);
+        : inheritFutureSpeaker
+          ? { speaker: futureExplicitSpeaker, confidence: 0.9, source: "following-turn-explicit-attribution" }
+          : inferSpeaker(localAsides, context, lastSpeaker, lastNonHero, followingNarration);
       const deliveryDirection = inferDeliveryDirection(localAsides);
       if (resolved.speaker && resolved.confidence >= 0.85) {
         lastSpeaker = resolved.speaker;
