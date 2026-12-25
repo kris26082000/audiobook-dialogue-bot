@@ -97,7 +97,7 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero) {
   }
 
   const contextSpeaker = lastCharacterName(context);
-  const addressed = context.match(/(?:повернулся|обратился|кивнул|посмотрел|обратил взгляд)[^.!?]{0,100}\\s+к\\s+([а-яё-]+)/iu);
+  const addressed = context.match(/(?:повернулся|обратился|кивнул|посмотрел|обратил взгляд)[^.!?]{0,100}\s+к\s+([а-яё-]+)/iu);
   if (addressed && new RegExp(WB + "(?:пожал|ответил|сказал|мужчина)" + WE, "iu").test(asideText)) {
     const target = characterNames(addressed[1]);
     if (target.length === 1) return { speaker: target[0], confidence: 0.9, source: "reply-to-addressed-character" };
@@ -209,7 +209,7 @@ function extractChapterDialogue(chapterText) {
     const followingNarration = [];
     for (let nextIndex = lineIndex + 1; nextIndex < lines.length; nextIndex++) {
       const nextLine = lines[nextIndex];
-      if (/^\\s*[—–]/u.test(nextLine)) break;
+      if (/^\s*[—–]/u.test(nextLine)) break;
       if (nextLine.trim()) followingNarration.push(nextLine);
       if (followingNarration.length >= 3) break;
     }
