@@ -90,6 +90,7 @@ test("global sequence alignment locates every omitted utterance in chapter order
 
   const result = alignChapterToTranscript(chapter, transcript);
   assert.equal(result.stats.narrationCoverage, 1);
+  assert.equal(result.stats.transcriptCoverage, 1);
   assert.equal(result.missing.length, 2);
   assert.deepEqual(result.missing.map(x => x.spokenText), ["Привет,", "Уходи,"]);
   assert.deepEqual(result.missing.map(x => x.speaker), ["Гермиона", "Драко"]);
@@ -294,4 +295,13 @@ test("backfills an untagged opening utterance from the following explicit speake
     "— Но никто не знает, как она живёт в Мэноре, грязнокровку почти не видно, — они разговаривали о ней так, будто Гермиона здесь не присутствовала вообще. — Вряд ли Тёмный Лорд поощряет особое отношение, — сказал Ургхарт абсолютно неоднозначно"
   ].join("\n"));
   assert.deepEqual(parsed.segments.map(item => item.speaker), ["Ургхарт", "Ургхарт"]);
+});
+
+
+test("detects when a short chapter text covers only the beginning of a long recording", () => {
+  const chapter = "Она вошла в комнату. Он повернулся к окну.";
+  const transcript = words("Она вошла в комнату. Он повернулся к окну. Она закрыла дверь. Потом погас свет. Утром начался дождь.");
+  const result = alignChapterToTranscript(chapter, transcript);
+  assert.equal(result.stats.narrationCoverage, 1);
+  assert.ok(result.stats.transcriptCoverage < 0.6);
 });
