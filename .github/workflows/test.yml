@@ -2,7 +2,7 @@ name: Tests
 
 on:
   push:
-    branches: ["main", "stabilize-audio-pipeline", "fix/monotonic-dialogue-alignment"]
+    branches: ["main", "stabilize-audio-pipeline", "fix/monotonic-dialogue-alignment", "deterministic-sequence-alignment"]
   pull_request:
 
 jobs:
@@ -14,5 +14,5 @@ jobs:
         with:
           node-version: 22
       - run: npm install
-      - run: node --check server.js && node --check src/api/telegram.js && node --check src/upload-auth.js
+      - run: node --check server.js && node --check src/api/telegram.js && node --check src/dialogue-aligner.js && node --check src/upload-auth.js
       - run: npm test
