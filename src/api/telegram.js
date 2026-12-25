@@ -1010,7 +1010,7 @@ async function runAlignment(chatId) {
       text: words.map(word => word.text).join(" "),
       timedText: words.map(word =>
         "[" + (Number(word.startMs) / 1000).toFixed(3) + "s] " + word.text
-      ).join("\\n")
+      ).join("\n")
     };
   };
   const combined = { missing: [], review: [] };
