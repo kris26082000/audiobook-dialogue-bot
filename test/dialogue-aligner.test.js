@@ -444,7 +444,7 @@ test("recovers opening dash-led utterances missed by the dialogue parser from th
     "— ну да.",
     "Гермиона подошла к двери.",
     "— Доброе утро, — сказала Гермиона."
-  ].join("\\n");
+  ].join("\n");
   const transcript = words("Гермиона подошла к двери. Доброе утро сказала Гермиона.");
   const result = alignChapterToTranscript(chapter, transcript, { minimumNarrationCoverage: 0.85 });
 
