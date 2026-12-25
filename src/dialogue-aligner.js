@@ -61,8 +61,12 @@ function explicitSpeakerFromAttribution(value) {
     }
   }
 
-  const unique = characterNames(text);
-  return unique.length === 1 ? unique[0] : null;
+  const raised = text.match(/\b(?:поднял[аи]?|качнул[аи]?)\s+(?:брови|голову)\s+([а-я-]+)/iu);
+  if (raised) {
+    const subject = characterNames(raised[1]);
+    if (subject.length === 1) return subject[0];
+  }
+  return null;
 }
 
 function inferSpeaker(asides, context, lastSpeaker, lastNonHero) {
@@ -70,9 +74,13 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero) {
   const explicit = explicitSpeakerFromAttribution(asideText);
   if (explicit) return { speaker: explicit, confidence: 0.99, source: "explicit-attribution" };
 
-  const seen = asideText.match(/(?:увидел[аи]?|заметил[аи]?|узнал[аи]?|обернул[аи]?)[^.!?]{0,100}/iu);
+  const seen = asideText.match(/(?:увидел[аи]?|заметил[аи]?|узнал[аи]?)[^.!?]{0,100}/iu);
   if (seen) {
     const seenNames = characterNames(seen[0]);
+    const lastSeen = lastCharacterName(seen[0]);
+    if (lastSeen && /(?:увидел[аи]?|заметил[аи]?|узнал[аи]?)/iu.test(seen[0])) {
+      return { speaker: lastSeen, confidence: 0.91, source: "identified-voice" };
+    }
     if (seenNames.length === 1) {
       return { speaker: seenNames[0], confidence: 0.91, source: "identified-voice" };
     }
@@ -87,7 +95,8 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero) {
     return { speaker: "Гермиона", confidence: 0.9, source: "female-pronoun-attribution" };
   }
 
-  if (/\b(?:сказал|ответил|прошептал|крикнул|рявкнул|позвал|усмехнулся|хмыкнул)\s+он\b/iu.test(asideText) && lastNonHero) {
+  if ((/\b(?:сказал|ответил|прошептал|крикнул|рявкнул|позвал|усмехнулся|хмыкнул)\s+он\b/iu.test(asideText) ||
+       /\bон\s+(?:коснулся|провел|провёл|дотронулся|обнял|поднял|качнул)\b/iu.test(asideText)) && lastNonHero) {
     return { speaker: lastNonHero, confidence: 0.86, source: "male-pronoun-attribution" };
   }
 
@@ -196,7 +205,8 @@ function extractChapterDialogue(chapterText) {
       tokenizeSourceText(part, "dialogue", segment, lineIndex, tokens);
     }
 
-    previousNarration = [];
+    previousNarration.push(...asides);
+    if (previousNarration.length > 4) previousNarration = previousNarration.slice(-4);
   }
 
   return { tokens, segments };
