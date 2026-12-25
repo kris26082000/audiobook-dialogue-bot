@@ -1242,7 +1242,7 @@ async function runAlignment(chatId) {
   // Sort by the first inserted segment, not by the order returned from parallel chunk passes.
   for (const item of combined.missing) {
     if (Array.isArray(item.segments)) {
-      item.segments.sort((a, b) => Number(a.insertAtMs || 0) - Number(b.insertAtMs || 0));
+      item.segments.sort((a, b) => (Number(a.insertAtMs || 0) - Number(b.insertAtMs || 0)) || (Number(a.chapterOrder || 0) - Number(b.chapterOrder || 0)));
       if (item.segments.length) item.insertAtMs = itemTimeMs(item);
     }
   }
