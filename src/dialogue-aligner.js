@@ -378,6 +378,7 @@ function extractChapterDialogue(chapterText) {
   // instead of crashing or silently pretending they were classified.
   let inventoryIndex = 0;
   const classifiedInventoryIndices = new Set();
+  const inventoryKinds = new Map();
   for (const parsedToken of tokens) {
     while (inventoryIndex < inventory.tokens.length &&
       inventory.tokens[inventoryIndex].value !== parsedToken.raw) {
@@ -388,6 +389,7 @@ function extractChapterDialogue(chapterText) {
     }
     const sourceToken = inventory.tokens[inventoryIndex];
     classifiedInventoryIndices.add(inventoryIndex);
+    inventoryKinds.set(inventoryIndex, parsedToken.kind);
     inventoryIndex++;
     parsedToken.sourceStart = sourceToken.start;
     parsedToken.sourceEnd = sourceToken.end;
@@ -416,6 +418,31 @@ function extractChapterDialogue(chapterText) {
       spanId: first.spanId
     });
     index = next;
+  }
+
+  // Dash-delimited spans that the parser classified as narration can still be
+  // dialogue. Keep suspicious non-attribution spans visible for human review.
+  for (const span of inventory.spans) {
+    if (!span.boundaryBefore) continue;
+    const spanTokenIndexes = inventory.tokens
+      .map((token, index) => token.spanId === span.id ? index : -1)
+      .filter(index => index >= 0);
+    if (!spanTokenIndexes.length || spanTokenIndexes.some(index => inventoryKinds.get(index) !== "narration")) continue;
+    const value = normalizeToken(span.text).trim();
+    const attribution = ATTRIBUTION_VERB.test(value) &&
+      /(?:он|она|они|мужчина|парень|девушка|мальсибер|пожирател|драко|гермион|эсма|толганай|флинт|малфой)/iu.test(value);
+    const narrative = /^(?:(?:и|но|а)\\s+)?(?:он|она|они|его|ее|её|гермион|драко|малфой|мальсибер|девушка|мужчина|парень|это|взгляд|губы)\\b/iu.test(value) &&
+      /(?:коснул|провел|провёл|почувствовал|дёрнул|дернул|посмотрел|повернул|качнул|сказал|ответил|прошептал|спросил|добавил|хохотнул|поднял|опустил|отступил|улыбнул|усмехнул|заметил|увидел)/iu.test(value);
+    if (!attribution && !narrative) {
+      unclassifiedSource.push({
+        text: span.text,
+        start: span.start,
+        end: span.end,
+        lineIndex: span.lineIndex,
+        spanId: span.id,
+        reason: "Фрагмент после тире похож на возможную реплику, но не распознан парсером."
+      });
+    }
   }
 
   return {
@@ -505,7 +532,7 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
   const missing = [];
   const review = (parsed.unclassifiedSource || []).map(fragment => ({
     text: fragment.text,
-    reason: "Фрагмент исходного текста не классифицирован автоматически. Проверьте, не является ли он пропущенной репликой.",
+    reason: fragment.reason || "Фрагмент исходного текста не классифицирован автоматически. Проверьте, не является ли он пропущенной репликой.",
     sourceStart: fragment.start,
     sourceEnd: fragment.end
   }));
