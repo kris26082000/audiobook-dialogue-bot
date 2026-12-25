@@ -239,7 +239,7 @@ test("scans the entire long chapter and keeps dialogue candidates from its final
     lines.push("Гермиона внимательно посмотрела на окно номер " + index + ".");
     lines.push("— Реплика номер " + index + ", — сказала Гермиона.");
   }
-  const parsed = extractChapterDialogue(lines.join("\\n"));
+  const parsed = extractChapterDialogue(lines.join("\n"));
   assert.equal(parsed.segments.length, 80);
   assert.equal(parsed.segments[0].spokenText, "Реплика номер 0,");
   assert.equal(parsed.segments.at(-1).spokenText, "Реплика номер 79,");
