@@ -1594,6 +1594,42 @@ async function assembleAudioTrack(originalBytes, mimeType, clips) {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 }
+
+async function assembleDialogueOnlyClips(chatId, dialogueReview) {
+  if (!ffmpegPath) throw new Error("FFmpeg недоступен: сборка аудио не настроена.");
+  const clips = [];
+  for (const item of (dialogueReview.missing || [])) {
+    for (const segment of (item.segments || [])) {
+      if (segment.audioKey) clips.push({ audioKey: segment.audioKey, speaker: item.speaker || "Говорящий" });
+    }
+  }
+  if (!clips.length) throw new Error("Сначала создай и проверь аудиофрагменты командой /generate.");
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "dialogue-only-"));
+  try {
+    const listPath = path.join(directory, "concat.txt");
+    const outputPath = path.join(directory, "assembled.mp3");
+    const list = [];
+    for (let index = 0; index < clips.length; index++) {
+      const bytes = await storageRequest("GET", clips[index].audioKey);
+      if (!bytes || !bytes.length) throw new Error("Не найден аудиофайл для реплики " + (index + 1) + ".");
+      const clipPath = path.join(directory, String(index).padStart(4, "0") + ".mp3");
+      await fs.writeFile(clipPath, bytes);
+      list.push("file '" + clipPath.replace(/'/g, "'\\''") + "'");
+    }
+    await fs.writeFile(listPath, list.join("\\n") + "\\n", "utf8");
+    await execFileAsync(ffmpegPath, ["-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", listPath, "-c", "copy", outputPath]);
+    const output = await fs.readFile(outputPath);
+    const key = "dialogue-only/" + chatId + "/assembled-" + Date.now() + ".mp3";
+    await uploadToYandex(key, output, "audio/mpeg");
+    dialogueReview.assembledAudioKey = key;
+    dialogueReview.assembledAt = new Date().toISOString();
+    await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
+    return { key, count: clips.length, bytes: output.length };
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 async function runAssembly(chatId) {
   const job = await readJson("jobs/" + chatId + "/active.json");
   if (!job || job.status !== "done" || !job.audioKey) {
@@ -2399,6 +2435,21 @@ module.exports = async (req, res) => {
       return res.status(200).send("ok");
     }
     if (text === "/listen") {
+      const dialogueReview = await readJson("dialogue-only/" + chatId + "/active.json");
+      if (dialogueReview && dialogueReview.mode === "dialogue-only") {
+        const clips = [];
+        for (let i = 0; i < dialogueReview.missing.length; i++) {
+          const item = dialogueReview.missing[i];
+          for (let j = 0; j < (item.segments || []).length; j++) {
+            const segment = item.segments[j];
+            if (segment.audioKey) clips.push({ item, segment, label: "Реплика " + (i + 1) });
+          }
+        }
+        if (!clips.length) throw new Error("Аудиофрагменты ещё не созданы. Сначала выполни /generate.");
+        for (const clip of clips) await sendAudio(chatId, clip.segment.audioKey, clip.label, clip.item.speaker || "Неизвестный персонаж");
+        await send(chatId, "Отправлено отдельных аудиофайлов: " + clips.length + ". После проверки используй /assemble.");
+        return res.status(200).send("ok");
+      }
       const job = await readJson("jobs/" + chatId + "/active.json");
       if (!job) throw new Error("Сначала загрузи аудио и дождись обработки.");
       const alignmentKey = "jobs/" + chatId + "/" + job.id + "-alignment.json";
@@ -2429,10 +2480,62 @@ module.exports = async (req, res) => {
       return res.status(200).send("ok");
     }
     if (text === "/assemble") {
+      const dialogueReview = await readJson("dialogue-only/" + chatId + "/active.json");
+      if (dialogueReview && dialogueReview.mode === "dialogue-only") {
+        const assembled = await assembleDialogueOnlyClips(chatId, dialogueReview);
+        await send(chatId, "Собрано реплик: " + assembled.count + ". Итоговый файл отправляю.");
+        await sendAudio(chatId, assembled.key, "Собранные диалоги", "Audiobook dialogue");
+        return res.status(200).send("ok");
+      }
       await runAssembly(chatId);
       return res.status(200).send("ok");
     }
     if (text === "/generate") {
+      const dialogueReview = await readJson("dialogue-only/" + chatId + "/active.json");
+      if (dialogueReview && dialogueReview.mode === "dialogue-only") {
+        const assignments = await getVoiceAssignments(chatId);
+        const candidates = [];
+        const unresolved = [];
+        for (let itemIndex = 0; itemIndex < dialogueReview.missing.length; itemIndex++) {
+          const item = dialogueReview.missing[itemIndex];
+          for (let segmentIndex = 0; segmentIndex < (item.segments || []).length; segmentIndex++) {
+            const segment = item.segments[segmentIndex];
+            if (segment.audioKey) continue;
+            const override = segment.voiceOverride || item.voiceOverride;
+            const voice = override && override.referenceId
+              ? { referenceId: override.referenceId, voiceTitle: override.voiceTitle || override.referenceId }
+              : findCharacterVoice(assignments, item.speaker);
+            if (!voice || !voice.referenceId) {
+              unresolved.push(itemIndex + 1);
+              continue;
+            }
+            candidates.push({ item, segment, itemIndex, segmentIndex, voice });
+          }
+        }
+        const batch = candidates.slice(0, 5);
+        const prepared = [];
+        for (const entry of batch) {
+          const audio = await synthesizeFish(String(entry.segment.spokenText).trim(), entry.voice.referenceId,
+            entry.segment.deliveryDirection || entry.item.deliveryDirection);
+          const key = "dialogue-only/" + chatId + "/clips/" +
+            String(entry.itemIndex + 1).padStart(4, "0") + "-" +
+            String(entry.segmentIndex + 1).padStart(2, "0") + ".mp3";
+          await uploadToYandex(key, audio, "audio/mpeg");
+          entry.segment.audioKey = key;
+          entry.segment.voiceTitle = entry.voice.voiceTitle || entry.voice.referenceId;
+          prepared.push(entry.itemIndex + 1);
+        }
+        await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
+        const remaining = candidates.length - prepared.length;
+        let report = "Создано отдельных аудиофайлов: " + prepared.length + ".";
+        if (prepared.length) report += "\\nРеплики: " + prepared.join(", ") + ".";
+        if (unresolved.length) report += "\\nБез голоса: " + [...new Set(unresolved)].join(", ") + ". Назначь голоса и повтори /generate.";
+        if (remaining > 0) report += "\\nОсталось создать: " + remaining + ". Повтори /generate для следующей партии.";
+        if (!prepared.length && !unresolved.length) report += "\\nВсе реплики уже озвучены.";
+        report += "\\nПрослушать: /listen. Собрать в один файл: /assemble.";
+        await send(chatId, report);
+        return res.status(200).send("ok");
+      }
       const job = await readJson("jobs/" + chatId + "/active.json");
       if (!job || job.status !== "done") throw new Error("Сначала дождись распознавания аудио: /status.");
       const alignmentKey = "jobs/" + chatId + "/" + job.id + "-alignment.json";
