@@ -72,11 +72,10 @@ test("attributes a voice heard by Hermione to the nearby male character", () => 
 
 test("uses following narration to resolve a generic male attribution", () => {
   const parsed = extractChapterDialogue([
-    "— Вряд ли Тёмный Лорд поощряет особое отношение, — сказал Ургхарт.",
-    "Гермиона знала, что Ургхарта душила месть, но Мальсиберу хватило бы её.",
-    "— Тёмный Лорд точно не поощряет пустые речи, — отмахнулся мужчина."
+    "— Тёмный Лорд точно не поощряет пустые речи, — отмахнулся мужчина, по-прежнему не спуская с неё глаз",
+    "Гермиона знала, что Ургхарта душила месть, но Мальсиберу хватило бы её."
   ].join("\n"));
-  assert.equal(parsed.segments[1].speaker, "Мальсибер");
+  assert.equal(parsed.segments[0].speaker, "Мальсибер");
 });
 
 test("global sequence alignment locates every omitted utterance in chapter order", () => {
