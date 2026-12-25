@@ -10,7 +10,7 @@ const SPEAKER_ALIASES = [
   { label: "Флинт", pattern: /флинт|маркус/giu }
 ];
 
-const SPEECH_VERB = "(?:сказал[аи]?|ответил[аи]?|протянул[аи]?|прошептал[аи]?|усмехнул(?:ся|ась|а|и)?|хмыкнул(?:ся|ась|а|и)?|спросил[аи]?|крикнул[аи]?|рявкнул[аи]?|буркнул[аи]?|воскликнул[аи]?|добавил[аи]?|позвал[аи]?|бросил[аи]?|подал|отмахнул(?:ся|ась|а|и)?|прыснул[аи]?|произн[её]с|прошипел[аи]?|выкрикнул[аи]?|засмеял(?:ся|ась|а|и)?|хохотнул|предупредил[аи]?|огрызнул[аи]?|пожал)";
+const SPEECH_VERB = "(?:сказал[аи]?|ответил[аи]?|протянул[аи]?|прошептал[аи]?|усмехнул(?:ся|ась|а|и)?|хмыкнул(?:ся|ась|а|и)?|спросил[аи]?|крикнул[аи]?|рявкнул[аи]?|буркнул[аи]?|воскликнул[аи]?|добавил[аи]?|позвал[аи]?|бросил[аи]?|подал|отмахнул(?:ся|ась|а|и)?|прыснул[аи]?|произн[её]с|прошипел[аи]?|выкрикнул[аи]?|засмеял(?:ся|ась|а|и)?|хохотнул|предупредил[аи]?|огрызнул[аи]?|продолжил[аи]?|пожал)";
 const WB = "(?<![\\p{L}\\p{N}])";
 const WE = "(?![\\p{L}\\p{N}])";
 const ATTRIBUTION_VERB = new RegExp(WB + SPEECH_VERB + WE, "iu");
@@ -106,6 +106,10 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
     }
   }
 
+  if (new RegExp(WB + "(?:сказал[аи]?|ответил[аи]?|прошептал[аи]?|спросил[аи]?|крикнул[аи]?|рявкнул[аи]?|позвал[аи]?|воскликнул[аи]?|добавил[аи]?|усмехнул(?:ся|ась|а|и)?)" + WE + "\\s+(?:какая-то\\s+)?(?:женщина|девушка|незнакомка)" + WE, "iu").test(asideText)) {
+    return { speaker: null, confidence: 0, source: "unidentified-female-speaker" };
+  }
+
   if (new RegExp(WB + "(?:сказала|ответила|прошептала|крикнула|рявкнула|позвала|усмехнулась)" + WE + "\\s+она" + WE, "iu").test(asideText)) {
     return { speaker: "Гермиона", confidence: 0.9, source: "female-pronoun-attribution" };
   }
@@ -117,7 +121,7 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
     if (target.length === 1) return { speaker: target[0], confidence: 0.9, source: "reply-to-addressed-character" };
   }
 
-  const malePronounAction = (new RegExp(WB + "(?:сказал|ответил|прошептал|крикнул|рявкнул|позвал|усмехнулся|хмыкнул|повернулся|обратился|кивнул|посмотрел|перевел|перевёл|обратил)" + WE + "\\s+он" + WE, "iu").test(asideText) ||
+  const malePronounAction = (new RegExp(WB + "(?:" + SPEECH_VERB + "|повернулся|обратился|кивнул|посмотрел|перевел|перевёл|обратил)" + WE + "\\s+он" + WE, "iu").test(asideText) ||
     new RegExp(WB + "он" + WE + "\\s+(?:коснулся|провел|провёл|дотронулся|обнял|поднял|качнул)" + WE, "iu").test(asideText));
   const identifiedAfterPronounMatch = asideText.match(new RegExp(WB + "(?:сказал|ответил|прошептал|крикнул|рявкнул|позвал|усмехнулся|хмыкнул)" + WE + "\\s+он[^.!?]{0,120}?(?:и|но|потому что)\\s+[^.!?]{0,100}", "iu"));
   const identifiedAfterPronoun = identifiedAfterPronounMatch ? lastCharacterName(identifiedAfterPronounMatch[0]) : null;
@@ -126,6 +130,9 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
   }
   if (malePronounAction && lastSpeaker && lastSpeaker !== "Гермиона") {
     return { speaker: lastSpeaker, confidence: 0.9, source: "male-pronoun-dialogue-continuity" };
+  }
+  if (malePronounAction && lastSpeaker === "Гермиона" && lastNonHero && contextSpeaker === "Гермиона") {
+    return { speaker: lastNonHero, confidence: 0.88, source: "male-pronoun-after-Hermione-turn" };
   }
   if (malePronounAction && contextSpeaker) {
     return { speaker: contextSpeaker, confidence: 0.88, source: "male-pronoun-context" };
