@@ -21,7 +21,7 @@ function normalizeToken(value) {
 }
 
 function normalizeWordToken(value) {
-  return normalizeToken(value).match(/[\\p{L}\\p{N}]+/u)?.[0] || "";
+  return normalizeToken(value).match(/[\p{L}\p{N}]+/u)?.[0] || "";
 }
 
 function characterNames(value) {
