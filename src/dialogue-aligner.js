@@ -219,6 +219,7 @@ function extractChapterDialogue(chapterText) {
   const segments = [];
   let lastSpeaker = null;
   let lastNonHero = null;
+  let paragraphSpeaker = null;
   let previousNarration = [];
   let pendingStandaloneDash = false;
 
@@ -257,7 +258,12 @@ function extractChapterDialogue(chapterText) {
 
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
     let line = lines[lineIndex];
-    if (!line.trim()) continue;
+    if (!line.trim()) {
+      // A blank line starts a new paragraph: do not carry the previous
+      // paragraph's speaker into the next one.
+      paragraphSpeaker = null;
+      continue;
+    }
     const standaloneDash = /^\s*[—–]\s*$/u.test(line);
     if (standaloneDash) {
       pendingStandaloneDash = true;
@@ -353,15 +359,29 @@ function extractChapterDialogue(chapterText) {
       const inheritFutureSpeaker = !continuesAttributedTurn && !nextAsideIdentifiesSpeaker &&
         futureExplicitSpeaker && !interveningAttribution;
       const localAsides = nextAside && !continuesAttributedTurn ? [nextAside] : [];
+      const inferred = inferSpeaker(localAsides, context, lastSpeaker, lastNonHero, followingNarration);
+      const hasNewExplicitAttribution = Boolean(nextAsideIdentifiesSpeaker && explicitSpeakerFromAttribution(nextAside));
       const resolved = continuesAttributedTurn && lastSpeaker
         ? { speaker: lastSpeaker, confidence: 0.92, source: "same-speaker-after-attribution" }
         : inheritFutureSpeaker
           ? { speaker: futureExplicitSpeaker, confidence: 0.9, source: "following-turn-explicit-attribution" }
-          : inferSpeaker(localAsides, context, lastSpeaker, lastNonHero, followingNarration);
+          : hasNewExplicitAttribution && inferred.speaker
+            ? inferred
+            : paragraphSpeaker
+              ? { speaker: paragraphSpeaker, confidence: 0.92, source: "same-speaker-within-paragraph" }
+              : inferred;
       const deliveryDirection = inferDeliveryDirection(localAsides);
       if (resolved.speaker && resolved.confidence >= 0.85) {
         lastSpeaker = resolved.speaker;
         if (resolved.speaker !== "Гермиона") lastNonHero = resolved.speaker;
+        // Only a speaker established by an explicit attribution can seed
+        // paragraph-level continuity. Context-only guesses do not.
+        if (resolved.speakerSource === "explicit-attribution" ||
+            resolved.speakerSource === "following-turn-explicit-attribution" ||
+            resolved.source === "explicit-attribution" ||
+            resolved.source === "following-turn-explicit-attribution") {
+          paragraphSpeaker = resolved.speaker;
+        }
       }
       const segment = {
         id: segments.length,
@@ -702,7 +722,8 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
     const groundedSpeakerSources = new Set([
       "explicit-attribution",
       "following-turn-explicit-attribution",
-      "same-speaker-after-attribution"
+      "same-speaker-after-attribution",
+      "same-speaker-within-paragraph"
     ]);
     const speakerIsGrounded = Boolean(segment.speaker) &&
       groundedSpeakerSources.has(segment.speakerSource) &&
