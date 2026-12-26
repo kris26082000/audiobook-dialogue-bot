@@ -14,6 +14,7 @@ const { parseSelectionSpec, applySelection, setAllSelection, resetSelection } = 
 const { parseSpeakerCorrections, applySpeakerCorrections } = require("../speaker-corrections");
 const { calculateInsertionPauses, validateAssemblyClips } = require("../assembly-quality");
 const { buildDialogueOnlyReview, listItemsNeedingVoice, assignLineVoice, approveDialogueItems, assertDialogueReviewReady } = require("../dialogue-review");
+const { adaptTtcDialogue } = require("../ttc-dialogue-adapter");
 const execFileAsync = promisify(execFile);
 let ffmpegPath = null;
 try {
@@ -249,6 +250,30 @@ async function getVoiceAssignments(chatId) {
   return (await readJson("voices/" + chatId + "/assignments.json")) || {};
 }
 
+async function extractChapterWithTtc(source) {
+  const baseUrl = String(process.env.DIALOGUE_ENGINE_URL || "").replace(/\/+$/, "");
+  if (!baseUrl) return extractChapterDialogue(source);
+  let lastError = null;
+  for (let attempt = 0; attempt < 30; attempt++) {
+    try {
+      const response = await fetch(baseUrl + "/extract", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text: source }),
+        signal: AbortSignal.timeout(60000)
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error("TTC engine returned " + response.status + ": " + String(payload.error || "").slice(0, 300));
+      return adaptTtcDialogue(source, payload, extractChapterDialogue);
+    } catch (error) {
+      lastError = error;
+      if (error?.name === "AbortError" || /TTC engine returned/.test(String(error.message || error))) throw error;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  }
+  throw new Error("Russian dialogue engine is not ready: " + String(lastError?.message || lastError || "connection timeout"));
+}
+
 async function saveAndAnalyzeChapter(chatId, chapterText, persistSource = true) {
   const source = String(chapterText || "").replace(/^\uFEFF/u, "").replace(/\u0000/gu, "").trim();
   if (!source) throw new Error("Файл главы пустой. Отправь текст в UTF-8.");
@@ -256,7 +281,8 @@ async function saveAndAnalyzeChapter(chatId, chapterText, persistSource = true) 
   if (persistSource) {
     await uploadToYandex("projects/" + chatId + "/chapter.txt", Buffer.from(source, "utf8"), "text/plain; charset=utf-8");
   }
-  const result = buildDialogueOnlyReview(source, extractChapterDialogue);
+  const parsed = await extractChapterWithTtc(source);
+  const result = buildDialogueOnlyReview(source, () => parsed);
   const dialogueReview = {
     mode: "dialogue-only",
     createdAt: new Date().toISOString(),
