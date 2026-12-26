@@ -582,7 +582,7 @@ test("resolves a masculine pronoun to the narrated grammatical subject, not the 
   const parsed = extractChapterDialogue([
     "Драко посмотрел на Гермиону.",
     "— Что? — спросил он."
-  ].join("\\n"));
+  ].join("\n"));
   assert.equal(parsed.segments[0].speaker, "Драко");
 });
 
@@ -590,7 +590,7 @@ test("does not assign a masculine pronoun to a character mentioned only in follo
   const parsed = extractChapterDialogue([
     "— Что? — спросил он.",
     "Гермиона посмотрела на дверь."
-  ].join("\\n"));
+  ].join("\n"));
   assert.equal(parsed.segments[0].speaker, null);
 });
 
@@ -598,6 +598,6 @@ test("uses the narrated subject rather than the object of a turn-to action", () 
   const parsed = extractChapterDialogue([
     "Ургхарт повернулся к Мальсиберу.",
     "— Никто не знает, — сказал он."
-  ].join("\\n"));
+  ].join("\n"));
   assert.equal(parsed.segments[0].speaker, "Ургхарт");
 });
