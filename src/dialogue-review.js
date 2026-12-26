@@ -1,5 +1,7 @@
 "use strict";
 
+const { inferDeliveryDirection } = require("./dialogue-aligner");
+
 function normalizeSpeaker(value) {
   return String(value || "").normalize("NFKC").toLocaleLowerCase("ru-RU")
     .replace(/ё/g, "е").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -71,7 +73,7 @@ function buildDialogueOnlyItems(chapterText, extractChapterDialogue, ttcResult =
         speakerConfidence: conflict ? 0 : (trustedSpeaker ? Number(matched.speakerConfidence) : (ttcSpeaker ? 0.65 : 0)),
         speakerSource: conflict ? "heuristic-ttc-disagreement" :
           (trustedSpeaker ? (matched.speakerSource || "heuristic-explicit") : (ttcSpeaker ? "ttc-spacy-suggestion" : "unresolved")),
-        deliveryDirection: matched?.deliveryDirection || "Естественно и разговорно, без излишней театральности.",
+        deliveryDirection: matched?.deliveryDirection || inferDeliveryDirection([lineExcerpt(start, end)], text),
         candidateOnly: false,
         extractionSource: "ttc"
       });
@@ -123,7 +125,7 @@ function buildDialogueOnlyItems(chapterText, extractChapterDialogue, ttcResult =
       speaker: null,
       speakerConfidence: 0,
       speakerSource: "unclassified-source-candidate",
-      deliveryDirection: "Подачу определить после проверки реплики.",
+      deliveryDirection: inferDeliveryDirection([fragment.text], spokenText),
       candidateOnly: true,
       extractionSource: "unclassified-source-review-candidate"
     });
