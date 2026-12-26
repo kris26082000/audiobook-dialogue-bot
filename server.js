@@ -177,7 +177,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === "GET" && req.url === "/health") {
-    const engineUrl = String(process.env.DIALOGUE_ENGINE_URL || "").replace(/\\/+$/, "");
+    const engineUrl = String(process.env.DIALOGUE_ENGINE_URL || "").replace(/\/+$/, "");
     if (engineUrl) {
       try {
         const response = await fetch(engineUrl + "/health", { signal: AbortSignal.timeout(1200) });
