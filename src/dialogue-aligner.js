@@ -69,7 +69,7 @@ function lastNonHeroCharacterName(value) {
 
 function lastNarratedActorName(value) {
   const text = normalizeToken(value);
-  const actorVerb = /^(?:сказал[аи]?|ответил[аи]?|спросил[аи]?|прошептал[аи]?|крикнул[аи]?|рявкнул[аи]?|буркнул[аи]?|воскликнул[аи]?|добавил[аи]?|позвал[аи]?|усмехнул(?:ся|ась|а|и)?|хмыкнул(?:ся|ась|а|и)?|повернул[аи]?|повернулся|обернул[аи]?|обернулся|посмотрел[аи]?|взглянул[аи]?|наклонил(?:ся|ась|а|и)?|подошел|подошла|стоял[аи]?|находил[аи]?|знал[аи]?|чувствовал[аи]?|почувствовал[аи]?|заметил[аи]?|увидел[аи]?|услышал[аи]?|кивнул[аи]?|пожал[аи]?|отступил[аи]?|улыбнул(?:ся|ась|а|и)?|сжал[аи]?|обратился|перевел[аи]?|перевела)(?![\p{L}\p{N}])/iu;
+  const actorVerb = /^(?:сказал[аи]?|ответил[аи]?|спросил[аи]?|прошептал[аи]?|крикнул[аи]?|рявкнул[аи]?|буркнул[аи]?|воскликнул[аи]?|добавил[аи]?|позвал[аи]?|усмехнул(?:ся|ась|а|и)?|хмыкнул(?:ся|ась|а|и)?|повернул[аи]?|повернулся|обернул[аи]?|обернулся|посмотрел[аи]?|взглянул[аи]?|наклонил(?:ся|ась|а|и)?|подошел|подошла|должен[аоы]?|предупреждал[аи]?|стоял[аи]?|находил[аи]?|знал[аи]?|чувствовал[аи]?|почувствовал[аи]?|заметил[аи]?|увидел[аи]?|услышал[аи]?|кивнул[аи]?|пожал[аи]?|отступил[аи]?|улыбнул(?:ся|ась|а|и)?|сжал[аи]?|обратился|перевел[аи]?|перевела)(?![\p{L}\p{N}])/iu;
   const preposition = /^(?:к|ко|на|у|от|для|с|со|о|об|из|в|во|за|перед|между|над|под|при)$/iu;
   let best = null;
   for (const entry of SPEAKER_ALIASES) {
@@ -180,7 +180,7 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
   if (malePronounAction && lastSpeaker && lastSpeaker !== "Гермиона") {
     return { speaker: lastSpeaker, confidence: 0.9, source: "male-pronoun-dialogue-continuity" };
   }
-  if (malePronounAction && lastSpeaker === "Гермиона" && lastNonHero && contextSpeaker === "Гермиона") {
+  if (malePronounAction && lastSpeaker === "Гермиона" && lastNonHero) {
     return { speaker: lastNonHero, confidence: 0.9, source: "male-pronoun-after-Hermione-turn" };
   }
   if (malePronounAction && contextSpeaker) {
