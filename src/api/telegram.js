@@ -15,6 +15,7 @@ const { parseSpeakerCorrections, applySpeakerCorrections } = require("../speaker
 const { calculateInsertionPauses, validateAssemblyClips } = require("../assembly-quality");
 const { buildDialogueOnlyReview, listItemsNeedingVoice, assignLineVoice, approveDialogueItems, assertDialogueReviewReady, addDialogueLine } = require("../dialogue-review");
 const { adaptTtcDialogue } = require("../ttc-dialogue-adapter");
+const { concatenateAudioBuffers } = require("../dialogue-audio-assembly");
 const execFileAsync = promisify(execFile);
 let ffmpegPath = null;
 try {
@@ -1693,32 +1694,19 @@ async function assembleDialogueOnlyClips(chatId, dialogueReview) {
   const allSegments = (dialogueReview.missing || []).flatMap(item =>
     (Array.isArray(item.segments) ? item.segments : []).map(segment => ({ item, segment }))
   );
-  const clips = allSegments.map(({ item, segment }) => ({ audioKey: segment.audioKey, speaker: item.speaker || "Говорящий" }));
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "dialogue-only-"));
-  try {
-    const listPath = path.join(directory, "concat.txt");
-    const outputPath = path.join(directory, "assembled.mp3");
-    const list = [];
-    for (let index = 0; index < clips.length; index++) {
-      const bytes = await storageRequest("GET", clips[index].audioKey);
-      if (!bytes || !bytes.length) throw new Error("Не найден аудиофайл для реплики " + (index + 1) + ".");
-      const clipPath = path.join(directory, String(index).padStart(4, "0") + ".mp3");
-      await fs.writeFile(clipPath, bytes);
-      list.push("file '" + clipPath.replace(/'/g, "'\\''") + "'");
-    }
-    await fs.writeFile(listPath, list.join("\n") + "\n", "utf8");
-    await execFileAsync(ffmpegPath, ["-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", listPath, "-c:a", "libmp3lame", "-b:a", "128k", "-ar", "44100", "-ac", "2", outputPath]);
-    const output = await fs.readFile(outputPath);
-    if (!output.length) throw new Error("FFmpeg создал пустой файл диалогов.");
-    const key = "dialogue-only/" + chatId + "/assembled-" + Date.now() + ".mp3";
-    await uploadToYandex(key, output, "audio/mpeg");
-    dialogueReview.assembledAudioKey = key;
-    dialogueReview.assembledAt = new Date().toISOString();
-    await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
-    return { key, count: clips.length, bytes: output.length };
-  } finally {
-    await fs.rm(directory, { recursive: true, force: true }).catch(() => {});
+  const buffers = [];
+  for (let index = 0; index < allSegments.length; index++) {
+    const bytes = await storageRequest("GET", allSegments[index].segment.audioKey);
+    if (!bytes || !bytes.length) throw new Error("Не найден аудиофайл для реплики " + (index + 1) + ".");
+    buffers.push(Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes));
   }
+  const output = await concatenateAudioBuffers(buffers, ffmpegPath);
+  const key = "dialogue-only/" + chatId + "/assembled-" + Date.now() + ".mp3";
+  await uploadToYandex(key, output, "audio/mpeg");
+  dialogueReview.assembledAudioKey = key;
+  dialogueReview.assembledAt = new Date().toISOString();
+  await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
+  return { key, count: buffers.length, bytes: output.length };
 }
 
 async function runAssembly(chatId) {
