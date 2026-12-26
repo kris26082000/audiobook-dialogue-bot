@@ -77,3 +77,15 @@ test("records an extraction audit and surfaces legacy unclassified fragments", (
   assert.ok(Number.isInteger(result.extractionAudit.sourceCharacters));
   assert.ok(Array.isArray(result.reviewFragments));
 });
+
+
+test("does not mistake a quoted book title for dialogue", () => {
+  const result = extractRussianDialogue("На столе лежала книга «Война и мир». Затем он открыл её.");
+  assert.equal(result.segments.length, 0);
+});
+
+test("keeps a standalone quoted sentence as possible dialogue", () => {
+  const result = extractRussianDialogue("«Я больше не вернусь.»");
+  assert.equal(result.segments.length, 1);
+  assert.equal(result.segments[0].spokenText, "Я больше не вернусь.");
+});
