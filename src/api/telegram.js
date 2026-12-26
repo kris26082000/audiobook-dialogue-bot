@@ -25,6 +25,12 @@ try {
 
 const TG = "https://api.telegram.org";
 const YANDEX_GPT = "https://ai.api.cloud.yandex.net/v1/chat/completions";
+
+function assertYandexPaidCallsEnabled() {
+  if (process.env.YANDEX_PAID_CALLS_ENABLED !== "true") {
+    throw new Error("Платные запросы Yandex отключены. Для теста сначала явно включи YANDEX_PAID_CALLS_ENABLED=true в тестовом окружении.");
+  }
+}
 const MAX_TELEGRAM_DOWNLOAD = 20 * 1024 * 1024;
 
 async function telegramCall(method, body) {
@@ -274,6 +280,7 @@ async function getVoiceAssignments(chatId) {
 
 async function startSpeechRecognition(objectKey, mimeType) {
   const apiKey = process.env.YANDEX_SPEECHKIT_API_KEY || process.env.YANDEX_API_KEY;
+  assertYandexPaidCallsEnabled();
   const folderId = process.env.YANDEX_FOLDER_ID;
   if (!apiKey || !folderId) throw new Error("Не заданы YANDEX_API_KEY или YANDEX_FOLDER_ID");
   const uri = "https://storage.yandexcloud.net/" + process.env.YANDEX_STORAGE_BUCKET + "/" +
@@ -434,6 +441,7 @@ async function processUploadedAudio(chatId, bytes, name, mimeType) {
 
 async function testYandexGPT(chatId) {
   const key = process.env.YANDEX_GPT_API_KEY || process.env.YANDEX_API_KEY;
+  assertYandexPaidCallsEnabled();
   const folder = (process.env.YANDEX_FOLDER_ID || "").trim();
   if (!key || !folder) throw new Error("YANDEX_API_KEY or YANDEX_FOLDER_ID is missing");
   const response = await fetch(YANDEX_GPT, {
@@ -1402,6 +1410,7 @@ async function runAlignmentSingle(chatId, chapter, transcript, job) {
     "\nИСХОДНАЯ ГЛАВА:\n" + chapter,
     "\nТРАНСКРИПТ С ТАЙМКОДАМИ:\n" + (transcript.timedText || transcript.text)
   ].join("\n");
+  assertYandexPaidCallsEnabled();
   const folder = (process.env.YANDEX_FOLDER_ID || "").trim();
   const response = await fetch(YANDEX_GPT, {
     method: "POST",
@@ -1448,39 +1457,10 @@ async function runAlignmentSingle(chatId, chapter, transcript, job) {
     }
     return null;
   };
-  let alignment = parseAlignmentJson(answer);
+  const alignment = parseAlignmentJson(answer);
   if (!alignment) {
-    // Ask the model to repair only its structured output; do not rerun the full chapter analysis.
-    const repairResponse = await fetch(YANDEX_GPT, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "Authorization": "Api-Key " + (process.env.YANDEX_GPT_API_KEY || process.env.YANDEX_API_KEY),
-        "OpenAI-Project": folder
-      },
-      body: JSON.stringify({
-        model: "gpt://" + folder + "/yandexgpt-5.1",
-        max_tokens: 8000,
-        temperature: 0,
-        stream: false,
-        response_format: { type: "json_object" },
-        messages: [{ role: "user", content: [
-          "Исправь ответ в строгий валидный JSON без Markdown и пояснений.",
-          "Сохрани все данные и структуру. Обязательные корневые массивы missing и review.",
-          "Каждый missing должен содержать segments как массив. Не додумывай данные.",
-          "Если ответ обрезан и восстановить его нельзя, верни объект с пустым missing и одним review, объясняющим, что исходный ответ повреждён.",
-          "ОТВЕТ ДЛЯ ИСПРАВЛЕНИЯ:",
-          String(answer).slice(0, 24000)
-        ].join("\n") }]
-      })
-    });
-    const repairedData = await repairResponse.json().catch(() => ({}));
-    if (repairResponse.ok) {
-      answer = repairedData.choices?.[0]?.message?.content || "";
-      alignment = parseAlignmentJson(answer);
-    }
+    throw new Error("YandexGPT вернул некорректный JSON. Автоматический повтор отключён, чтобы не списывать кредиты второй раз. Исходные текст и аудио сохранены; повтори анализ вручную после проверки.");
   }
-  if (!alignment) throw new Error("YandexGPT не смог вернуть полный JSON. Повтори «Поиск реплик»; исходные аудио и текст сохранены.");
   return alignment;
 }
 
