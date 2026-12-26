@@ -2547,6 +2547,7 @@ module.exports = async (req, res) => {
         const clips = [];
         for (let i = 0; i < dialogueReview.missing.length; i++) {
           const item = dialogueReview.missing[i];
+          if (item.skipped || item.candidateOnly || item.manualApproval === false) continue;
           for (let j = 0; j < (item.segments || []).length; j++) {
             const segment = item.segments[j];
             if (segment.audioKey) clips.push({ item, segment, label: "Реплика " + (i + 1) });
@@ -2605,6 +2606,7 @@ module.exports = async (req, res) => {
         const unresolved = [];
         for (let itemIndex = 0; itemIndex < dialogueReview.missing.length; itemIndex++) {
           const item = dialogueReview.missing[itemIndex];
+          if (item.skipped || item.candidateOnly || item.manualApproval === false) continue;
           for (let segmentIndex = 0; segmentIndex < (item.segments || []).length; segmentIndex++) {
             const segment = item.segments[segmentIndex];
             if (segment.audioKey) continue;
@@ -2629,17 +2631,18 @@ module.exports = async (req, res) => {
             String(entry.segmentIndex + 1).padStart(2, "0") + ".mp3";
           await uploadToYandex(key, audio, "audio/mpeg");
           entry.segment.audioKey = key;
+          entry.segment.approved = false;
           entry.segment.voiceTitle = entry.voice.voiceTitle || entry.voice.referenceId;
           prepared.push(entry.itemIndex + 1);
         }
         await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
         const remaining = candidates.length - prepared.length;
         let report = "Создано отдельных аудиофайлов: " + prepared.length + ".";
-        if (prepared.length) report += "\\nРеплики: " + prepared.join(", ") + ".";
-        if (unresolved.length) report += "\\nБез голоса: " + [...new Set(unresolved)].join(", ") + ". Назначь голоса и повтори /generate.";
-        if (remaining > 0) report += "\\nОсталось создать: " + remaining + ". Повтори /generate для следующей партии.";
-        if (!prepared.length && !unresolved.length) report += "\\nВсе реплики уже озвучены.";
-        report += "\\nПрослушать: /listen. Собрать в один файл: /assemble.";
+        if (prepared.length) report += "\nРеплики: " + prepared.join(", ") + ".";
+        if (unresolved.length) report += "\nБез голоса: " + [...new Set(unresolved)].join(", ") + ". Назначь голоса и повтори /generate.";
+        if (remaining > 0) report += "\nОсталось создать: " + remaining + ". Повтори /generate для следующей партии.";
+        if (!prepared.length && !unresolved.length) report += "\nВсе реплики уже озвучены.";
+        report += "\nПрослушать: /listen. Подтвердить: /approve номер или /approveall. Собрать: /assemble.";
         await send(chatId, report);
         return res.status(200).send("ok");
       }
@@ -2838,10 +2841,10 @@ module.exports = async (req, res) => {
       await send(chatId, "Текст главы сохранён (" + chapterBytes.length + " байт). После распознавания аудио выполни /align.");
       return res.status(200).send("ok");
     }
-    if (text.length > 300) {
+    if (message.text && text && !text.startsWith("/")) {
       if (Buffer.byteLength(text, "utf8") > 500000) throw new Error("Текст главы слишком большой (максимум 500 КБ).");
       await uploadToYandex("projects/" + chatId + "/chapter.txt", Buffer.from(text, "utf8"), "text/plain; charset=utf-8");
-      await send(chatId, "Текст главы сохранён (" + text.length + " символов). После распознавания аудио выполни /align.");
+      await send(chatId, "Текст главы сохранён (" + text.length + " символов). Для извлечения реплик без аудио выполни /dialogue.");
       return res.status(200).send("ok");
     }
 
