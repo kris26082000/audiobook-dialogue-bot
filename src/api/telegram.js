@@ -13,7 +13,7 @@ const { buildTranscriptAnchorIndex, findTranscriptWindow } = require("../transcr
 const { parseSelectionSpec, applySelection, setAllSelection, resetSelection } = require("../dialogue-selection");
 const { parseSpeakerCorrections, applySpeakerCorrections } = require("../speaker-corrections");
 const { calculateInsertionPauses, validateAssemblyClips } = require("../assembly-quality");
-const { buildDialogueOnlyReview, listItemsNeedingVoice, assignLineVoice } = require("../dialogue-review");
+const { buildDialogueOnlyReview, listItemsNeedingVoice, assignLineVoice, approveDialogueItems, assertDialogueReviewReady } = require("../dialogue-review");
 const execFileAsync = promisify(execFile);
 let ffmpegPath = null;
 try {
@@ -1644,16 +1644,7 @@ async function assembleAudioTrack(originalBytes, mimeType, clips) {
 
 async function assembleDialogueOnlyClips(chatId, dialogueReview) {
   if (!ffmpegPath) throw new Error("FFmpeg недоступен: сборка аудио не настроена.");
-  if (Array.isArray(dialogueReview.review) && dialogueReview.review.length && dialogueReview.reviewChecked !== true) {
-    throw new Error("Сначала проверь спорные фрагменты и подтверди проверку командой /reviewdone. Непроверенные фрагменты не должны потеряться.");
-  }
-  const items = Array.isArray(dialogueReview.missing) ? dialogueReview.missing : [];
-  const allSegments = items.flatMap(item => (Array.isArray(item.segments) ? item.segments : []).map(segment => ({ item, segment })));
-  if (!allSegments.length) throw new Error("В главе нет подтверждённых реплик для сборки.");
-  const notGenerated = allSegments.filter(entry => !entry.segment.audioKey);
-  if (notGenerated.length) throw new Error("Не все реплики озвучены (" + notGenerated.length + " без аудио). Выполни /generate.");
-  const notApproved = allSegments.filter(entry => entry.segment.approved !== true);
-  if (notApproved.length) throw new Error("Не все аудиофрагменты одобрены (" + notApproved.length + "). Прослушай их и выполни /approve N или /approveall.");
+  assertDialogueReviewReady(dialogueReview);
   const clips = allSegments.map(({ item, segment }) => ({ audioKey: segment.audioKey, speaker: item.speaker || "Говорящий" }));
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "dialogue-only-"));
   try {
@@ -2172,17 +2163,10 @@ module.exports = async (req, res) => {
       const all = /^\\/approveall(?:@\\w+)?$/i.test(text);
       const number = all ? null : Number(text.replace(/^\\/approve(?:@\\w+)?\\s*/i, "").trim());
       const dialogueReview = await readJson("dialogue-only/" + chatId + "/active.json");
-      if (!dialogueReview || !Array.isArray(dialogueReview.missing)) throw new Error("Сначала отправь главу и запусти /dialogue.");
-      const selected = all ? dialogueReview.missing.map((item, index) => ({ item, index })) :
-        [{ item: dialogueReview.missing[number - 1], index: number - 1 }];
-      if (!all && (!Number.isInteger(number) || number < 1 || !selected[0].item)) throw new Error("Укажи существующий номер реплики: /approve 14.");
-      for (const entry of selected) {
-        const segments = Array.isArray(entry.item.segments) ? entry.item.segments : [];
-        if (!segments.length || segments.some(segment => !segment.audioKey)) throw new Error("Реплика " + (entry.index + 1) + " ещё не озвучена. Сначала выполни /generate.");
-        for (const segment of segments) segment.approved = true;
-      }
+      if (!dialogueReview || !Array.isArray(dialogueReview.missing)) throw new Error("Сначала отправь главу и запусти разбор.");
+      const approved = approveDialogueItems(dialogueReview.missing, number);
       await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
-      await send(chatId, all ? "Одобрены все готовые аудиофрагменты." : "Одобрен аудиофрагмент реплики " + number + ".");
+      await send(chatId, all ? "Одобрены все готовые аудиофрагменты: " + approved.length + "." : "Одобрен аудиофрагмент реплики " + number + ".");
       return res.status(200).send("ok");
     }
     if (/^\/voices(?:@\w+)?(?:\s|$)/i.test(text)) {
@@ -2760,7 +2744,7 @@ module.exports = async (req, res) => {
       return;
     }
     if (text === "/help") {
-      await send(chatId, "Команды:\n/dialogue — выделить реплики из текста главы без аудио\n/pendingvoices — список реплик без голоса\n/voices [поиск] — каталог твоих голосов Fish Audio\n/setlinevoice номер | имя | номер_голоса — назначить голос конкретной реплике\n/upload — загрузить большое аудио без нарезки\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты\n/select 1,3-5 — выбрать реплики для генерации\n/deselect 2,4 — снять выбор\n/fixspeakers — массово исправить говорящих (номер — персонаж, по одной строке)\n/selectall — выбрать все\n/deselectall — снять выбор со всех\n/selection — показать выбранные\n/resetselection — вернуть генерацию всех найденных\n/generate — озвучить выбранные реплики\n/redo номер[.часть] | инструкция — перегенерировать одну фразу с новой подачей\n/acceptreview номер | Персонаж — принять реплику из проверки с известным говорящим\n/listen — прослушать уже созданные фрагменты\n/assemble — проверить и собрать аудиокнигу\n/voices [поиск] — каталог голосов Fish Audio\n/setvoice Персонаж | ID | алиасы — назначить голос\n/characters — список назначений\n/unsetvoice Персонаж — сбросить назначение\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
+      await send(chatId, "Команды:\n/dialogue — выделить реплики из текста главы без аудио\n/pendingvoices — список реплик без голоса\n/voices [поиск] — каталог твоих голосов Fish Audio\n/setlinevoice номер | имя | номер_голоса — назначить голос конкретной реплике\n/upload — загрузить большое аудио без нарезки\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты\n/select 1,3-5 — выбрать реплики для генерации\n/deselect 2,4 — снять выбор\n/fixspeakers — массово исправить говорящих (номер — персонаж, по одной строке)\n/selectall — выбрать все\n/deselectall — снять выбор со всех\n/selection — показать выбранные\n/resetselection — вернуть генерацию всех найденных\n/generate — озвучить выбранные реплики\n/redo номер[.часть] | инструкция — перегенерировать одну фразу с новой подачей\n/acceptreview номер | Персонаж — принять реплику из проверки с известным говорящим\n/listen — прослушать уже созданные фрагменты\n/assemble — собрать одобренные диалоги\n/approve N или /approveall — одобрить прослушанные файлы\n/reviewdone — подтвердить проверку спорных фрагментов\n/voices [поиск] — каталог голосов Fish Audio\n/setvoice Персонаж | ID | алиасы — назначить голос\n/characters — список назначений\n/unsetvoice Персонаж — сбросить назначение\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
       return res.status(200).send("ok");
     }
     if (text === "/status") {
