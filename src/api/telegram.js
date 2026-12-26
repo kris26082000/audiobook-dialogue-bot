@@ -2222,8 +2222,8 @@ module.exports = async (req, res) => {
       const report = voices.map((voice, index) =>
         (index + 1) + ". " + voice.voiceTitle + " [" + voice.state + "]\nID: " + voice.referenceId
       ).join("\n\n");
-      await send(chatId, "Твои голоса Fish Audio (" + voices.length + "):\n\n" +
-        report.slice(0, 3400) +
+      await sendLongMessage(chatId, "Твои голоса Fish Audio (" + voices.length + "):\n\n" +
+        report +
         "\n\nЧтобы назначить голос: /setlinevoice 14 | Неизвестная девушка | 3");
       return res.status(200).send("ok");
     }
