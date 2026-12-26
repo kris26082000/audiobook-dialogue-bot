@@ -2681,6 +2681,9 @@ module.exports = async (req, res) => {
           await uploadToYandex(key, audio, "audio/mpeg");
           entry.segment.audioKey = key;
           entry.segment.voiceTitle = entry.voice.voiceTitle || entry.voice.referenceId;
+          // Persist each successful clip immediately so a later failure cannot
+          // cause already-generated paid clips to be synthesized again.
+          await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
           prepared.push(entry.itemIndex + 1);
         }
         await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
