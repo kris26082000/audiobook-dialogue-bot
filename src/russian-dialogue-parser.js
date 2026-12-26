@@ -84,9 +84,14 @@ function resolveQuotedSpeaker(source, start, end, legacySegments) {
 
 function deliveryFromContext(source, start, end) {
   const context = normalize(source.slice(Math.max(0, start - 180), Math.min(source.length, end + 180)));
-  if (/прошептал|прошептала|шепотом|шепча/.test(context)) return "Тихо, шёпотом, сдержанно.";
+  if (/прошептал|прошептала|шепотом|шепча|тихо произнес/.test(context)) return "Тихо, шёпотом, сдержанно.";
   if (/рявкнул|рявкнула|крикнул|крикнула|выкрикнул|воскликнул/.test(context)) return "Громко и резко, с выраженной эмоцией.";
-  if (/усмехнул|усмехнула|язвительно|насмеш|с иронией/.test(context)) return "С лёгкой насмешкой и иронией.";
+  if (/яростно|в ярости|раздраженно|раздражённо|сердито|зло произнес|прорычал|огрызнул|отчеканил/.test(context)) return "С гневом и напряжением, чётко выделяя слова.";
+  if (/испуганно|со страхом|тревожно|дрожащим голосом|испугал|побледнел от страха/.test(context)) return "Тревожно и неуверенно, с заметным напряжением в голосе.";
+  if (/печально|грустно|подавленно|горько|всхлипнул|со слезами/.test(context)) return "Печально и сдержанно, с мягкой эмоциональной окраской.";
+  if (/ласково|нежно|мягко|тепло|с любовью|заботливо/.test(context)) return "Мягко, тепло и доброжелательно.";
+  if (/радостно|весело|счастливо|восторженно|смеясь|рассмеял/.test(context)) return "Радостно и живо, с улыбкой в голосе.";
+  if (/усмехнул|усмехнула|язвительно|насмеш|с иронией|саркастич/.test(context)) return "С лёгкой насмешкой и иронией.";
   if (/буркнул|буркнула|пробормотал|пробормотала|сквозь зубы/.test(context)) return "Низко и недовольно, сквозь зубы.";
   if (/протянул|протянула/.test(context)) return "Слегка растягивая слова.";
   if (/спокойно|ровно|сдержанно/.test(context)) return "Спокойно и ровно, без лишней театральности.";
@@ -150,11 +155,18 @@ function extractRussianDialogue(sourceText) {
     .filter(segment => !isAttributionOnlySegment(segment.spokenText))
     .map(segment => {
       const offsets = segmentOffsets(segment, legacy.tokens);
-      return {
+      const mapped = {
         ...segment,
         ...(offsets || {}),
         origin: "dash-parser"
       };
+      if (offsets) {
+        const inferredDelivery = deliveryFromContext(source, offsets.sourceStart, offsets.sourceEnd);
+        if (inferredDelivery !== "Естественно и разговорно, без излишней театральности.") {
+          mapped.deliveryDirection = inferredDelivery;
+        }
+      }
+      return mapped;
     });
 
   const quoted = findQuotedSpans(source);
