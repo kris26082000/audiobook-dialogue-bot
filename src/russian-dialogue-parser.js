@@ -118,6 +118,14 @@ function quoteLooksLikeSpeech(value, before, after) {
   return /[.!?…]/u.test(text) && words.length >= 2;
 }
 
+function isAttributionOnlySegment(value) {
+  const cleaned = normalize(value).replace(/[«»“”„"—–,:;.!?…]/gu, " ").replace(/\s+/gu, " ").trim();
+  const verb = "(?:" + SPEECH_VERBS.map(item => normalize(item)).join("|") + ")";
+  return new RegExp("^" + verb + "\\s+(?:какой-то\\s+|какая-то\\s+)?" +
+    "(?:он|она|они|мужчина|женщина|девушка|парень|незнакомец|незнакомка|[а-яё-]{2,35})" +
+    "(?:\\s+[а-яё-]{2,35}){0,3}$", "iu").test(cleaned);
+}
+
 function segmentOffsets(segment, tokens) {
   const selected = (segment.tokenIndices || []).map(index => tokens[index]).filter(Boolean);
   if (!selected.length) return null;
@@ -130,14 +138,16 @@ function segmentOffsets(segment, tokens) {
 function extractRussianDialogue(sourceText) {
   const source = String(sourceText || "");
   const legacy = extractLegacyDialogue(source);
-  const segments = legacy.segments.map(segment => {
-    const offsets = segmentOffsets(segment, legacy.tokens);
-    return {
-      ...segment,
-      ...(offsets || {}),
-      origin: "dash-parser"
-    };
-  });
+  const segments = legacy.segments
+    .filter(segment => !isAttributionOnlySegment(segment.spokenText))
+    .map(segment => {
+      const offsets = segmentOffsets(segment, legacy.tokens);
+      return {
+        ...segment,
+        ...(offsets || {}),
+        origin: "dash-parser"
+      };
+    });
 
   const quoted = findQuotedSpans(source);
   for (const span of quoted) {
@@ -154,7 +164,8 @@ function extractRussianDialogue(sourceText) {
       const existing = segments[overlapIndex];
       const quoteOwnsExistingSegment = span.start <= existing.sourceStart &&
         span.end >= existing.sourceEnd;
-      if (quoteOwnsExistingSegment) segments.splice(overlapIndex, 1);
+      const wrappedByAttribution = VERB_RE.test(existing.spokenText) && Boolean(knownSpeaker(existing.spokenText));
+      if (quoteOwnsExistingSegment || wrappedByAttribution) segments.splice(overlapIndex, 1);
       else continue;
     }
     const resolved = resolveQuotedSpeaker(source, span.start, span.end, segments);
