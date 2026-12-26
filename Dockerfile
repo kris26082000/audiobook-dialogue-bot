@@ -22,7 +22,7 @@ RUN uv pip install --system "git+https://github.com/F1uctus/ttc.git"
 COPY . .
 
 # Exercise the real Russian model during image build, not only the package import.
-RUN python3 -c 'import json; print(json.dumps({"text":"— Привет! — сказала Гермиона.\\n— Здравствуй! — ответил Драко."}, ensure_ascii=False))' \
+RUN python3 -c 'import json; print(json.dumps({"text":"— Привет! — сказала Гермиона.\n— Здравствуй! — ответил Драко."}, ensure_ascii=False))' \
     | python3 scripts/ttc_extract.py > /tmp/ttc-smoke.json \
     && python3 -c 'import json; data=json.load(open("/tmp/ttc-smoke.json", encoding="utf-8")); assert data.get("engine") == "ttc" and len(data.get("replicas", [])) >= 1, data'
 
