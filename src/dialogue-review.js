@@ -15,6 +15,8 @@ function buildDialogueOnlyReview(chapterText, extractChapterDialogue) {
       text: spokenText,
       spokenText,
       sourceExcerpt: String(segment.sourceLine || ""),
+      sourceStart: Number.isFinite(segment.sourceStart) ? segment.sourceStart : null,
+      sourceEnd: Number.isFinite(segment.sourceEnd) ? segment.sourceEnd : null,
       speaker: Number(segment.speakerConfidence || 0) >= 0.85 ? (segment.speaker || null) : null,
       suggestedSpeaker: segment.speaker || null,
       speakerConfidence: Number(segment.speakerConfidence || 0),
