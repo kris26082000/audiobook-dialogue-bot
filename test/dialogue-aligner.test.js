@@ -485,3 +485,21 @@ test("keeps an actual utterance after a dash eligible for dialogue extraction", 
   assert.equal(parsed.segments.length, 1);
   assert.equal(parsed.segments[0].spokenText, "Драко, пожалуйста.");
 });
+
+test("keeps context-only speaker attribution below the automatic voice-assignment threshold", () => {
+  const parsed = extractChapterDialogue([
+    "Мальсибер стоял у окна.",
+    "— Привет, — сказал он."
+  ].join("\n"));
+  assert.equal(parsed.segments.length, 1);
+  assert.equal(parsed.segments[0].speaker, "Мальсибер");
+  assert.ok(parsed.segments[0].speakerConfidence < 0.85);
+  assert.match(parsed.segments[0].speakerSource, /needs-review/);
+});
+
+test("adds delivery direction from explicit emotional narration cues", () => {
+  const whispered = extractChapterDialogue("— Я здесь, — прошептала Гермиона.");
+  const angry = extractChapterDialogue("— Уходи! — яростно бросил Драко.");
+  assert.match(whispered.segments[0].deliveryDirection, /шёпотом/i);
+  assert.match(angry.segments[0].deliveryDirection, /гневом/i);
+});

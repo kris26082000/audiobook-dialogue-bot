@@ -1,5 +1,6 @@
 const http = require("node:http");
 const crypto = require("node:crypto");
+const { spawn } = require("node:child_process");
 const handler = require("./src/api/telegram");
 const { verifyUploadToken } = require("./src/upload-auth");
 
@@ -176,8 +177,22 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === "GET" && req.url === "/health") {
-    res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
-    res.end("ok");
+    const engineUrl = String(process.env.DIALOGUE_ENGINE_URL || "").replace(/\/+$/, "");
+    if (engineUrl) {
+      try {
+        const response = await fetch(engineUrl + "/health", { signal: AbortSignal.timeout(1200) });
+        if (!response.ok) throw new Error("TTC engine health returned " + response.status);
+        const engine = await response.json().catch(() => ({}));
+        res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+        res.end(JSON.stringify({ ok: true, dialogueEngine: engine }));
+      } catch (error) {
+        res.writeHead(503, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+        res.end(JSON.stringify({ ok: false, dialogueEngine: "starting", error: String(error.message || error).slice(0, 180) }));
+      }
+    } else {
+      res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+      res.end("ok");
+    }
     return;
   }
 
@@ -319,6 +334,27 @@ async function configureTelegramWebhook() {
   } catch (error) {
     console.error("Telegram webhook setup request failed:", error.message || error);
   }
+}
+
+let ttcEngineProcess = null;
+if (process.env.DIALOGUE_ENGINE_URL) {
+  const engineUrl = new URL(process.env.DIALOGUE_ENGINE_URL);
+  const enginePort = engineUrl.port || "8765";
+  ttcEngineProcess = spawn("python3", ["dialogue_engine/server.py"], {
+    env: { ...process.env, TTC_ENGINE_PORT: enginePort },
+    stdio: ["ignore", "inherit", "inherit"]
+  });
+  ttcEngineProcess.on("error", error => {
+    console.error("TTC Russian engine failed to start:", error.message || error);
+  });
+  ttcEngineProcess.on("exit", (code, signal) => {
+    console.error("TTC Russian engine exited:", { code, signal });
+  });
+  const stopTtcEngine = () => {
+    if (ttcEngineProcess && !ttcEngineProcess.killed) ttcEngineProcess.kill("SIGTERM");
+  };
+  process.once("SIGTERM", stopTtcEngine);
+  process.once("SIGINT", stopTtcEngine);
 }
 
 server.listen(PORT, "0.0.0.0", () => {

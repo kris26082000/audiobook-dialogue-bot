@@ -137,7 +137,7 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
     return { speaker: lastNonHero, confidence: 0.88, source: "male-pronoun-after-Hermione-turn" };
   }
   if (malePronounAction && contextSpeaker) {
-    return { speaker: contextSpeaker, confidence: 0.88, source: "male-pronoun-context" };
+    return { speaker: contextSpeaker, confidence: 0.78, source: "male-pronoun-context-needs-review" };
   }
 
   if (new RegExp(WB + "(?:мужчина|парень)" + WE, "iu").test(asideText)) {
@@ -148,18 +148,18 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
       return { speaker: lastNonHero, confidence: 0.86, source: "dialogue-continuity" };
     }
     if (contextSpeaker && contextSpeaker !== "Гермиона") {
-      return { speaker: contextSpeaker, confidence: 0.87, source: "adjacent-narration" };
+      return { speaker: contextSpeaker, confidence: 0.78, source: "adjacent-narration-needs-review" };
     }
     if (lastNonHero) return { speaker: lastNonHero, confidence: 0.8, source: "scene-continuity" };
   }
 
   if (new RegExp(WB + "(?:услышала|услышал|услышав|послышался)" + WE, "iu").test(asideText + " " + context) && (lastNonHero || contextSpeaker || followingNarration.length)) {
     const heardSpeaker = (followingNarration.length && lastCharacterName(followingNarration[0])) || lastNonHero || contextSpeaker;
-    if (heardSpeaker) return { speaker: heardSpeaker, confidence: 0.89, source: "heard-voice-following-identification" };
+    if (heardSpeaker) return { speaker: heardSpeaker, confidence: 0.82, source: "heard-voice-following-identification-needs-review" };
   }
 
   if (contextSpeaker && asideText) {
-    return { speaker: contextSpeaker, confidence: 0.87, source: "adjacent-narration" };
+    return { speaker: contextSpeaker, confidence: 0.78, source: "adjacent-narration-needs-review" };
   }
 
   if ((new RegExp(WB + "(?:сказал|ответил|прошептал|крикнул|рявкнул|позвал|усмехнулся|хмыкнул)" + WE + "\\s+он" + WE, "iu").test(asideText)) && lastNonHero) {
@@ -178,15 +178,27 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
 
 function inferDeliveryDirection(asides) {
   const text = normalizeToken(asides.join(" "));
-  if (/прошептал|прошептала|шепотом|шепча/.test(text)) return "Тихо, шёпотом, сдержанно.";
+  if (/прошептал|прошептала|шепотом|шепча|тихо произнес/.test(text)) return "Тихо, шёпотом, сдержанно.";
   if (/рявкнул|рявкнула|крикнул|крикнула|выкрикнул|выкрикнула|воскликнул|воскликнула/.test(text)) {
     return "Громко и резко, с выраженной эмоцией.";
   }
-  if (/усмехнул|усмехнула|хмыкнул|хмыкнула|с иронией|язвительно|насмеш/.test(text)) {
-    return "С лёгкой насмешкой и иронией.";
+  if (/усмехнул|усмехнула|хмыкнул|хмыкнула|с иронией|язвительно|насмеш|сарказм/.test(text)) {
+    return "С лёгкой насмешкой и иронией, не переигрывая.";
+  }
+  if (/яростно|гневно|раздраженно|раздражен|сквозь зубы|огрызнул|зло бросил/.test(text)) {
+    return "С явным раздражением или гневом, напряжённо и резко.";
+  }
+  if (/испуганно|со страхом|с тревогой|дрожал|дрожа|робко/.test(text)) {
+    return "Тревожно и осторожно, с заметным напряжением.";
+  }
+  if (/печально|грустно|с горечью|сквозь слезы|сквозь слёзы|плакал|плакала/.test(text)) {
+    return "Сдержанно и печально, с мягкой интонацией.";
+  }
+  if (/ласково|нежно|мягко|с теплотой|любовно/.test(text)) {
+    return "Мягко и тепло, с бережной интонацией.";
   }
   if (/протянул|протянула/.test(text)) return "Слегка растягивая слова.";
-  if (/буркнул|буркнула|сквозь зубы/.test(text)) return "Низко и недовольно, сквозь зубы.";
+  if (/буркнул|буркнула/.test(text)) return "Низко и недовольно, немного невнятно.";
   if (/спокойно|ровно|сдержанно/.test(text)) return "Спокойно и ровно, без лишней театральности.";
   return "Естественно и разговорно, без излишней театральности.";
 }

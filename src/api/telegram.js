@@ -13,6 +13,9 @@ const { buildTranscriptAnchorIndex, findTranscriptWindow } = require("../transcr
 const { parseSelectionSpec, applySelection, setAllSelection, resetSelection } = require("../dialogue-selection");
 const { parseSpeakerCorrections, applySpeakerCorrections } = require("../speaker-corrections");
 const { calculateInsertionPauses, validateAssemblyClips } = require("../assembly-quality");
+const { buildDialogueOnlyReview, listItemsNeedingVoice, assignLineVoice, approveDialogueItems, assertDialogueReviewReady, addDialogueLine } = require("../dialogue-review");
+const { adaptTtcDialogue } = require("../ttc-dialogue-adapter");
+const { concatenateAudioBuffers } = require("../dialogue-audio-assembly");
 const execFileAsync = promisify(execFile);
 let ffmpegPath = null;
 try {
@@ -41,7 +44,8 @@ const BOT_KEYBOARD = {
     [{ text: "Проверка" }, { text: "Расшифровка" }],
     [{ text: "Поиск реплик" }, { text: "Генерация" }],
     [{ text: "Прослушивание" }, { text: "Сборка" }],
-    [{ text: "Голоса" }, { text: "Большое аудио" }, { text: "Помощь" }]
+    [{ text: "Голоса" }, { text: "Назначить голоса" }],
+    [{ text: "Большое аудио" }, { text: "Помощь" }]
   ],
   resize_keyboard: true,
   is_persistent: true,
@@ -52,6 +56,11 @@ const BOT_COMMANDS = [
   { command: "upload", description: "Загрузить аудио больше 20 МБ" },
   { command: "transcript", description: "Показать текст и таймкоды" },
   { command: "align", description: "Найти пропущенные реплики" },
+  { command: "dialogue", description: "Выделить диалоги из текста главы без аудио" },
+  { command: "pendingvoices", description: "Показать реплики без назначенного голоса" },
+  { command: "voices", description: "Показать каталог голосов Fish Audio" },
+  { command: "setvoice", description: "Назначить голос персонажу или одной реплике" },
+  { command: "setlinevoice", description: "Назначить голос одной реплике" },
   { command: "select", description: "Выбрать реплики для генерации" },
   { command: "fixspeakers", description: "Массово исправить говорящих" },
   { command: "deselect", description: "Снять выбор с реплик" },
@@ -62,7 +71,11 @@ const BOT_COMMANDS = [
   { command: "generate", description: "Сгенерировать реплики" },
   { command: "redo", description: "Перегенерировать одну реплику с новой подачей" },
   { command: "listen", description: "Прослушать готовые фрагменты" },
-  { command: "assemble", description: "Проверить и собрать главу" },
+  { command: "assemble", description: "Собрать одобренные диалоги" },
+  { command: "approve", description: "Одобрить прослушанную реплику" },
+  { command: "approveall", description: "Одобрить все прослушанные реплики" },
+  { command: "reviewdone", description: "Подтвердить проверку спорных фрагментов" },
+  { command: "adddialogue", description: "Добавить пропущенную реплику вручную" },
   { command: "characters", description: "Посмотреть назначенные голоса" },
   { command: "help", description: "Показать справку" }
 ];
@@ -238,6 +251,92 @@ function findCharacterVoice(assignments, speaker) {
 }
 async function getVoiceAssignments(chatId) {
   return (await readJson("voices/" + chatId + "/assignments.json")) || {};
+}
+
+async function extractChapterWithTtc(source) {
+  const baseUrl = String(process.env.DIALOGUE_ENGINE_URL || "").replace(/\/+$/, "");
+  if (!baseUrl) return extractChapterDialogue(source);
+  let lastError = null;
+  for (let attempt = 0; attempt < 30; attempt++) {
+    try {
+      const response = await fetch(baseUrl + "/extract", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text: source }),
+        signal: AbortSignal.timeout(60000)
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error("TTC engine returned " + response.status + ": " + String(payload.error || "").slice(0, 300));
+      return adaptTtcDialogue(source, payload, extractChapterDialogue);
+    } catch (error) {
+      lastError = error;
+      if (error?.name === "AbortError" || /TTC engine returned/.test(String(error.message || error))) throw error;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  }
+  throw new Error("Russian dialogue engine is not ready: " + String(lastError?.message || lastError || "connection timeout"));
+}
+
+async function saveAndAnalyzeChapter(chatId, chapterText, persistSource = true) {
+  const source = String(chapterText || "").replace(/^\uFEFF/u, "").replace(/\u0000/gu, "").trim();
+  if (!source) throw new Error("Файл главы пустой. Отправь текст в UTF-8.");
+  if (Buffer.byteLength(source, "utf8") > 500000) throw new Error("Текст главы слишком большой (максимум 500 КБ).");
+  if (persistSource) {
+    await uploadToYandex("projects/" + chatId + "/chapter.txt", Buffer.from(source, "utf8"), "text/plain; charset=utf-8");
+  }
+  const parsed = await extractChapterWithTtc(source);
+  const result = buildDialogueOnlyReview(source, () => parsed);
+  const dialogueReview = {
+    mode: "dialogue-only",
+    createdAt: new Date().toISOString(),
+    sourceChars: source.length,
+    missing: result.items,
+    review: result.review,
+    inventoryCoverage: result.inventoryCoverage,
+    reviewChecked: result.review.length === 0
+  };
+  await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
+  const assignments = await getVoiceAssignments(chatId);
+  const pending = listItemsNeedingVoice(result.items, assignments, findCharacterVoice);
+  const pendingNumbers = new Set(pending.map(item => item.number));
+  const assignedLines = result.items.filter(item => !pendingNumbers.has(item.number)).map(item =>
+    item.number + ". " + (item.speakerLabel || item.speaker || item.suggestedSpeaker || "Говорящий не определён") +
+    "\nПодача: " + item.deliveryDirection + "\n" + item.spokenText
+  );
+  const pendingLines = result.items.filter(item => pendingNumbers.has(item.number)).map(item =>
+    item.number + ". " + (item.speaker || item.suggestedSpeaker || "Говорящий не определён") +
+    " — назначить/проверить голос" +
+    "\nПодача: " + item.deliveryDirection + "\n" + item.spokenText
+  );
+  const reviewLines = result.review.map((item, index) =>
+    "ПРОВЕРКА " + (index + 1) + ". " + item.text + "\nПричина: " + item.reason
+  );
+  const allLines = [
+    "Глава принята. Реплик: " + result.items.length +
+      ". Голос уже назначен: " + assignedLines.length +
+      ". Требуют назначения: " + pendingLines.length +
+      ". Фрагментов для ручной проверки: " + result.review.length + ".",
+    "РЕПЛИКИ С НАЗНАЧЕННЫМ ГОЛОСОМ",
+    ...(assignedLines.length ? assignedLines : ["Пока нет."]),
+    "РЕПЛИКИ БЕЗ НАЗНАЧЕННОГО ГОЛОСА",
+    ...(pendingLines.length ? pendingLines : ["Нет."]),
+    ...reviewLines
+  ];
+  let chunk = "";
+  for (const line of allLines) {
+    const next = (chunk ? chunk + "\n\n" : "") + line;
+    if (next.length > 3500 && chunk) { await send(chatId, chunk); chunk = line; }
+    else chunk = next;
+  }
+  if (chunk) await send(chatId, chunk);
+  if (result.items.length) {
+    await send(chatId, "Следующий шаг: «Назначить голоса». Каталог: /voices. После назначения — /generate. Прослушай файлы, затем /approve N или /approveall. Исправить одну реплику: /redo N | новая подача.");
+  } else if (result.review.length) {
+    await send(chatId, "Автоматически подтверждённых реплик нет. Проверь фрагменты выше; ничего не будет озвучено автоматически.");
+  } else {
+    await send(chatId, "Реплики не найдены. Проверь оформление диалогов в главе.");
+  }
+  return dialogueReview;
 }
 
 async function startSpeechRecognition(objectKey, mimeType) {
@@ -1588,6 +1687,28 @@ async function assembleAudioTrack(originalBytes, mimeType, clips) {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 }
+
+async function assembleDialogueOnlyClips(chatId, dialogueReview) {
+  if (!ffmpegPath) throw new Error("FFmpeg недоступен: сборка аудио не настроена.");
+  assertDialogueReviewReady(dialogueReview);
+  const allSegments = (dialogueReview.missing || []).flatMap(item =>
+    (Array.isArray(item.segments) ? item.segments : []).map(segment => ({ item, segment }))
+  );
+  const buffers = [];
+  for (let index = 0; index < allSegments.length; index++) {
+    const bytes = await storageRequest("GET", allSegments[index].segment.audioKey);
+    if (!bytes || !bytes.length) throw new Error("Не найден аудиофайл для реплики " + (index + 1) + ".");
+    buffers.push(Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes));
+  }
+  const output = await concatenateAudioBuffers(buffers, ffmpegPath);
+  const key = "dialogue-only/" + chatId + "/assembled-" + Date.now() + ".mp3";
+  await uploadToYandex(key, output, "audio/mpeg");
+  dialogueReview.assembledAudioKey = key;
+  dialogueReview.assembledAt = new Date().toISOString();
+  await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
+  return { key, count: buffers.length, bytes: output.length };
+}
+
 async function runAssembly(chatId) {
   const job = await readJson("jobs/" + chatId + "/active.json");
   if (!job || job.status !== "done" || !job.audioKey) {
@@ -2023,6 +2144,7 @@ module.exports = async (req, res) => {
       "Прослушивание": "/listen",
       "Сборка": "/assemble",
       "Голоса": "/characters",
+      "Назначить голоса": "/pendingvoices",
       "Большое аудио": "/upload",
       "Помощь": "/help"
     };
@@ -2032,8 +2154,131 @@ module.exports = async (req, res) => {
       await send(chatId,
         "Привет! Я помощник для монтажа аудиокниг.\n\n" +
         "Отправь аудио до 20 МБ прямо в чат. Для больших файлов используй /upload — откроется защищённая страница загрузки без ручной нарезки.\n" +
-        "Затем отправь полный текст главы файлом .txt или сообщением. Основные шаги доступны кнопками внизу: проверка, расшифровка, поиск реплик, генерация, прослушивание и сборка.\n\n" +
+        "Затем отправь полный текст главы файлом .txt или сообщением. Для нового режима без аудиодорожки выполни /dialogue — бот выделит реплики и позволит назначить голоса. Основные шаги доступны кнопками внизу.\n\n" +
         "/upload — загрузить большое аудио\n/test — проверить YandexGPT\n/storage_test — проверить хранилище");
+      return res.status(200).send("ok");
+    }
+    if (text === "/dialogue") {
+      const chapterBytes = await storageRequest("GET", "projects/" + chatId + "/chapter.txt");
+      if (!chapterBytes) throw new Error("Сначала отправь полный текст главы файлом .txt или сообщением.");
+      await saveAndAnalyzeChapter(chatId, chapterBytes.toString("utf8"), false);
+      return res.status(200).send("ok");
+    }
+    if (text === "/pendingvoices") {
+      const dialogueReview = await readJson("dialogue-only/" + chatId + "/active.json");
+      if (!dialogueReview || !Array.isArray(dialogueReview.missing)) {
+        await send(chatId, "Сначала отправь текст главы и выполни /dialogue.");
+        return res.status(200).send("ok");
+      }
+      const assignments = await getVoiceAssignments(chatId);
+      const pending = listItemsNeedingVoice(dialogueReview.missing, assignments, findCharacterVoice);
+      if (!pending.length) {
+        await send(chatId, "У всех реплик уже есть назначенный голос. Список можно проверить через /dialogue.");
+        return res.status(200).send("ok");
+      }
+      const report = pending.map(item =>
+        item.number + ". " + item.speaker + "\n" + item.text.slice(0, 220)
+      ).join("\n\n");
+      await send(chatId, "Реплики, которым нужно назначить голос: " + pending.length +
+        "\n\nОткрой каталог командой /voices, затем назначай: " +
+        "/setvoice номер | имя персонажа | номер_голоса_из_каталога.\n\n" +
+        report.slice(0, 3300));
+      return res.status(200).send("ok");
+    }
+
+    const addDialogueMatch = text.match(/^\/adddialogue(?:@\w+)?\s+(\d+)\s*\|\s*([^|]+)\|\s*([\s\S]+)$/i);
+    if (addDialogueMatch) {
+      const dialogueReview = await readJson("dialogue-only/" + chatId + "/active.json");
+      if (!dialogueReview || !Array.isArray(dialogueReview.missing) || !Array.isArray(dialogueReview.review)) {
+        throw new Error("Сначала отправь главу и запусти разбор.");
+      }
+      const added = addDialogueLine(
+        dialogueReview.missing,
+        dialogueReview.review,
+        Number(addDialogueMatch[1]),
+        addDialogueMatch[2],
+        addDialogueMatch[3]
+      );
+      dialogueReview.reviewChecked = dialogueReview.review.length === 0;
+      await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
+      await send(chatId, "Добавил пропущенную реплику под номером " + added.number +
+        ". Говорящий: " + (added.speaker || "не определён") +
+        ". Теперь назначь голос через /setvoice " + added.number + " | имя | ID.");
+      return res.status(200).send("ok");
+    }
+
+    if (text === "/reviewdone") {
+      const dialogueReview = await readJson("dialogue-only/" + chatId + "/active.json");
+      if (!dialogueReview || !Array.isArray(dialogueReview.review)) throw new Error("Сначала отправь главу и запусти разбор.");
+      dialogueReview.reviewChecked = true;
+      dialogueReview.reviewCheckedAt = new Date().toISOString();
+      await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
+      await send(chatId, "Ручная проверка спорных фрагментов отмечена. Можно продолжать.");
+      return res.status(200).send("ok");
+    }
+    if (/^\/approve(?:all|@\w+)?(?:\s|$)/i.test(text)) {
+      const all = /^\/approveall(?:@\w+)?$/i.test(text);
+      const number = all ? null : Number(text.replace(/^\/approve(?:@\w+)?\s*/i, "").trim());
+      const dialogueReview = await readJson("dialogue-only/" + chatId + "/active.json");
+      if (!dialogueReview || !Array.isArray(dialogueReview.missing)) throw new Error("Сначала отправь главу и запусти разбор.");
+      const approved = approveDialogueItems(dialogueReview.missing, number);
+      await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
+      await send(chatId, all ? "Одобрены все готовые аудиофрагменты: " + approved.length + "." : "Одобрен аудиофрагмент реплики " + number + ".");
+      return res.status(200).send("ok");
+    }
+    if (/^\/voices(?:@\w+)?(?:\s|$)/i.test(text)) {
+      const apiKey = process.env.FISH_API_KEY;
+      if (!apiKey) throw new Error("Не задан FISH_API_KEY. Каталог Fish Audio недоступен.");
+      const query = text.replace(/^\/voices(?:@\w+)?\s*/i, "").trim();
+      const params = new URLSearchParams({ self: "true", page_size: "50", page_number: "1", sort_by: "created_at" });
+      if (query) params.set("title", query);
+      const response = await fetch("https://api.fish.audio/model?" + params.toString(), {
+        headers: { "Authorization": "Bearer " + apiKey }
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error("Не удалось получить каталог Fish Audio (" + response.status + "): " +
+        String(data.message || "ошибка API").slice(0, 180));
+      const voices = (Array.isArray(data.items) ? data.items : [])
+        .filter(item => item && (item._id || item.id))
+        .map(item => ({ referenceId: String(item._id || item.id), voiceTitle: String(item.title || item.name || "Без названия"), state: item.state || "unknown" }));
+      await saveJson("voices/" + chatId + "/catalog.json", voices);
+      if (!voices.length) {
+        await send(chatId, query ? "В твоём каталоге не найдено голосов по запросу «" + query + "»." : "В личном каталоге Fish Audio пока не найдено голосов.");
+        return res.status(200).send("ok");
+      }
+      const report = voices.map((voice, index) =>
+        (index + 1) + ". " + voice.voiceTitle + " [" + voice.state + "]\nID: " + voice.referenceId
+      ).join("\n\n");
+      await send(chatId, "Твои голоса Fish Audio (" + voices.length + "):\n\n" +
+        report.slice(0, 3400) +
+        "\n\nЧтобы назначить голос одной реплике: /setvoice 14 | Неизвестная девушка | 3");
+      return res.status(200).send("ok");
+    }
+    if (/^\/setlinevoice(?:@\w+)?(?:\s|$)/i.test(text)) {
+      const parts = text.replace(/^\/setlinevoice(?:@\w+)?\s*/i, "").split("|").map(value => value.trim());
+      const lineNumber = Number(parts[0]);
+      const speaker = parts[1];
+      const voiceSelector = parts[2];
+      if (!Number.isInteger(lineNumber) || lineNumber < 1 || !speaker || !voiceSelector) {
+        await send(chatId, "Формат: /setlinevoice номер | имя персонажа | номер голоса из /voices или Fish Audio ID");
+        return res.status(200).send("ok");
+      }
+      const dialogueReview = await readJson("dialogue-only/" + chatId + "/active.json");
+      if (!dialogueReview || !Array.isArray(dialogueReview.missing)) throw new Error("Сначала отправь текст главы и выполни /dialogue.");
+      const catalog = await readJson("voices/" + chatId + "/catalog.json") || [];
+      const voiceIndex = Number(voiceSelector);
+      if (/^\d+$/.test(voiceSelector) && (!Number.isInteger(voiceIndex) || voiceIndex < 1 || voiceIndex > catalog.length)) {
+        throw new Error("Такого номера нет в последнем каталоге /voices. Обнови каталог или укажи Fish Audio ID.");
+      }
+      const voice = Number.isInteger(voiceIndex) && voiceIndex >= 1 && voiceIndex <= catalog.length
+        ? catalog[voiceIndex - 1]
+        : { referenceId: voiceSelector, voiceTitle: voiceSelector };
+      assignLineVoice(dialogueReview.missing, lineNumber, speaker, voice);
+      await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
+      const pending = listItemsNeedingVoice(dialogueReview.missing, await getVoiceAssignments(chatId), findCharacterVoice);
+      await send(chatId, "Голос назначен только реплике " + lineNumber +
+        ".\nГоворящий: " + speaker + "\nГолос: " + (voice.voiceTitle || voice.referenceId) +
+        "\nОсталось реплик без голоса: " + pending.length + ".");
       return res.status(200).send("ok");
     }
     if (text === "/upload") {
@@ -2049,6 +2294,38 @@ module.exports = async (req, res) => {
       const match = target.match(/^(\d+)(?:\.(\d+))?$/);
       if (!match || !directionNote) {
         await send(chatId, "Формат: /redo номер[.часть] | новая инструкция по подаче\nНапример: /redo 7 | Тихо, с придыханием, без крика\nДля второй части реплики: /redo 7.2 | Более насмешливо, с паузой перед последними словами");
+        return res.status(200).send("ok");
+      }
+      const dialogueReview = await readJson("dialogue-only/" + chatId + "/active.json");
+      if (dialogueReview && dialogueReview.mode === "dialogue-only") {
+        const itemIndex = Number(match[1]) - 1;
+        const item = dialogueReview.missing[itemIndex];
+        if (!item) throw new Error("Реплика " + match[1] + " не найдена.");
+        const segments = Array.isArray(item.segments) ? item.segments : [];
+        const segmentIndex = match[2] ? Number(match[2]) - 1 : 0;
+        const segment = segments[segmentIndex];
+        if (!segment || !String(segment.spokenText || "").trim()) throw new Error("Часть реплики не найдена.");
+        const assignments = await getVoiceAssignments(chatId);
+        const override = segment.voiceOverride || item.voiceOverride;
+        const voice = override?.referenceId
+          ? { referenceId: override.referenceId, voiceTitle: override.voiceTitle || override.referenceId }
+          : findCharacterVoice(assignments, item.speaker);
+        if (!voice?.referenceId) throw new Error("Для этой реплики не назначен голос. Сначала выполни /setlinevoice.");
+        const direction = [segment.deliveryDirection || item.deliveryDirection, "Новая подача по просьбе пользователя: " + directionNote].filter(Boolean).join(". ");
+        await send(chatId, "Перегенерирую только реплику " + match[1] + ". Остальные фрагменты не меняю.");
+        const audio = await synthesizeFish(String(segment.spokenText).trim(), voice.referenceId, direction);
+        const audioKey = "dialogue-only/" + chatId + "/clips/" +
+          String(itemIndex + 1).padStart(4, "0") + "-" +
+          String(segmentIndex + 1).padStart(2, "0") + "-redo-" + Date.now() + ".mp3";
+        await uploadToYandex(audioKey, audio, "audio/mpeg");
+        segment.audioKey = audioKey;
+        segment.voiceTitle = voice.voiceTitle || voice.referenceId;
+        segment.deliveryDirection = direction;
+        segment.approved = false;
+        segment.redoHistory = [...(segment.redoHistory || []), { directionNote, audioKey, createdAt: new Date().toISOString() }].slice(-10);
+        await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
+        await sendAudio(chatId, audioKey, "Новая версия — реплика " + match[1], item.speakerLabel || item.speaker || "Персонаж");
+        await send(chatId, "Новая версия готова. После прослушивания одобри её командой /approve " + match[1] + ".");
         return res.status(200).send("ok");
       }
       const job = await readJson("jobs/" + chatId + "/active.json");
@@ -2247,6 +2524,29 @@ module.exports = async (req, res) => {
       await send(chatId, "Реплика из проверки добавлена в найденные: «" + item.spokenText + "».\nГоворящий: " + item.speaker + ". Теперь можно запускать /generate.");
       return res.status(200).send("ok");
     }
+    if (/^\/setvoice(?:@\w+)?\s+\d+\s*\|/i.test(text)) {
+      const parts = text.replace(/^\/setvoice(?:@\w+)?\s*/i, "").split("|").map(value => value.trim());
+      const lineNumber = Number(parts[0]);
+      const speaker = parts[1];
+      const voiceSelector = parts[2];
+      if (!Number.isInteger(lineNumber) || lineNumber < 1 || !speaker || !voiceSelector) {
+        throw new Error("Формат для одной реплики: /setvoice 14 | Неизвестная девушка | ID_голоса.");
+      }
+      const dialogueReview = await readJson("dialogue-only/" + chatId + "/active.json");
+      if (!dialogueReview || !Array.isArray(dialogueReview.missing)) throw new Error("Сначала отправь текст главы.");
+      const catalog = await readJson("voices/" + chatId + "/catalog.json") || [];
+      const voiceIndex = Number(voiceSelector);
+      if (/^\d+$/.test(voiceSelector) && (!Number.isInteger(voiceIndex) || voiceIndex < 1 || voiceIndex > catalog.length)) {
+        throw new Error("Такого номера нет в последнем каталоге /voices. Обнови каталог или укажи Fish Audio ID.");
+      }
+      const voice = /^\d+$/.test(voiceSelector)
+        ? catalog[voiceIndex - 1]
+        : { referenceId: voiceSelector, voiceTitle: voiceSelector };
+      assignLineVoice(dialogueReview.missing, lineNumber, speaker, voice);
+      await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
+      await send(chatId, "Голос назначен только реплике " + lineNumber + ": " + speaker + ". Остальные назначения не изменены.");
+      return res.status(200).send("ok");
+    }
     if (text.startsWith("/setvoice")) {
       const parts = text.replace(/^\/setvoice(?:@\w+)?\s*/i, "").split("|").map(x => x.trim());
       if (parts.length < 2 || !parts[0] || !parts[1]) {
@@ -2289,6 +2589,21 @@ module.exports = async (req, res) => {
       return res.status(200).send("ok");
     }
     if (text === "/listen") {
+      const dialogueReview = await readJson("dialogue-only/" + chatId + "/active.json");
+      if (dialogueReview && dialogueReview.mode === "dialogue-only") {
+        const clips = [];
+        for (let i = 0; i < dialogueReview.missing.length; i++) {
+          const item = dialogueReview.missing[i];
+          for (let j = 0; j < (item.segments || []).length; j++) {
+            const segment = item.segments[j];
+            if (segment.audioKey) clips.push({ item, segment, label: "Реплика " + (i + 1) });
+          }
+        }
+        if (!clips.length) throw new Error("Аудиофрагменты ещё не созданы. Сначала выполни /generate.");
+        for (const clip of clips) await sendAudio(chatId, clip.segment.audioKey, clip.label, clip.item.speakerLabel || clip.item.speaker || "Неизвестный персонаж");
+        await send(chatId, "Отправлено отдельных аудиофайлов: " + clips.length + ". После проверки используй /assemble.");
+        return res.status(200).send("ok");
+      }
       const job = await readJson("jobs/" + chatId + "/active.json");
       if (!job) throw new Error("Сначала загрузи аудио и дождись обработки.");
       const alignmentKey = "jobs/" + chatId + "/" + job.id + "-alignment.json";
@@ -2319,10 +2634,63 @@ module.exports = async (req, res) => {
       return res.status(200).send("ok");
     }
     if (text === "/assemble") {
+      const dialogueReview = await readJson("dialogue-only/" + chatId + "/active.json");
+      if (dialogueReview && dialogueReview.mode === "dialogue-only") {
+        const assembled = await assembleDialogueOnlyClips(chatId, dialogueReview);
+        await send(chatId, "Собрано реплик: " + assembled.count + ". Итоговый файл отправляю.");
+        await sendAudio(chatId, assembled.key, "Собранные диалоги", "Audiobook dialogue");
+        return res.status(200).send("ok");
+      }
       await runAssembly(chatId);
       return res.status(200).send("ok");
     }
     if (text === "/generate") {
+      const dialogueReview = await readJson("dialogue-only/" + chatId + "/active.json");
+      if (dialogueReview && dialogueReview.mode === "dialogue-only") {
+        const assignments = await getVoiceAssignments(chatId);
+        const candidates = [];
+        const unresolved = [];
+        for (let itemIndex = 0; itemIndex < dialogueReview.missing.length; itemIndex++) {
+          const item = dialogueReview.missing[itemIndex];
+          for (let segmentIndex = 0; segmentIndex < (item.segments || []).length; segmentIndex++) {
+            const segment = item.segments[segmentIndex];
+            if (segment.audioKey) continue;
+            const override = segment.voiceOverride || item.voiceOverride;
+            const voice = override && override.referenceId
+              ? { referenceId: override.referenceId, voiceTitle: override.voiceTitle || override.referenceId }
+              : findCharacterVoice(assignments, item.speaker);
+            if (!voice || !voice.referenceId) {
+              unresolved.push(itemIndex + 1);
+              continue;
+            }
+            candidates.push({ item, segment, itemIndex, segmentIndex, voice });
+          }
+        }
+        const batch = candidates.slice(0, 5);
+        const prepared = [];
+        for (const entry of batch) {
+          const audio = await synthesizeFish(String(entry.segment.spokenText).trim(), entry.voice.referenceId,
+            entry.segment.deliveryDirection || entry.item.deliveryDirection);
+          const key = "dialogue-only/" + chatId + "/clips/" +
+            String(entry.itemIndex + 1).padStart(4, "0") + "-" +
+            String(entry.segmentIndex + 1).padStart(2, "0") + ".mp3";
+          await uploadToYandex(key, audio, "audio/mpeg");
+          entry.segment.audioKey = key;
+          entry.segment.voiceTitle = entry.voice.voiceTitle || entry.voice.referenceId;
+          await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
+        prepared.push(entry.itemIndex + 1);
+        }
+        await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
+        const remaining = candidates.length - prepared.length;
+        let report = "Создано отдельных аудиофайлов: " + prepared.length + ".";
+        if (prepared.length) report += "\\nРеплики: " + prepared.join(", ") + ".";
+        if (unresolved.length) report += "\\nБез голоса: " + [...new Set(unresolved)].join(", ") + ". Назначь голоса и повтори /generate.";
+        if (remaining > 0) report += "\\nОсталось создать: " + remaining + ". Повтори /generate для следующей партии.";
+        if (!prepared.length && !unresolved.length) report += "\\nВсе реплики уже озвучены.";
+        report += "\\nПрослушать: /listen. Собрать в один файл: /assemble.";
+        await send(chatId, report);
+        return res.status(200).send("ok");
+      }
       const job = await readJson("jobs/" + chatId + "/active.json");
       if (!job || job.status !== "done") throw new Error("Сначала дождись распознавания аудио: /status.");
       const alignmentKey = "jobs/" + chatId + "/" + job.id + "-alignment.json";
@@ -2457,7 +2825,7 @@ module.exports = async (req, res) => {
       return;
     }
     if (text === "/help") {
-      await send(chatId, "Команды:\n/upload — загрузить большое аудио без нарезки\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты\n/select 1,3-5 — выбрать реплики для генерации\n/deselect 2,4 — снять выбор\n/fixspeakers — массово исправить говорящих (номер — персонаж, по одной строке)\n/selectall — выбрать все\n/deselectall — снять выбор со всех\n/selection — показать выбранные\n/resetselection — вернуть генерацию всех найденных\n/generate — озвучить выбранные реплики\n/redo номер[.часть] | инструкция — перегенерировать одну фразу с новой подачей\n/acceptreview номер | Персонаж — принять реплику из проверки с известным говорящим\n/listen — прослушать уже созданные фрагменты\n/assemble — проверить и собрать аудиокнигу\n/voices [поиск] — каталог голосов Fish Audio\n/setvoice Персонаж | ID | алиасы — назначить голос\n/characters — список назначений\n/unsetvoice Персонаж — сбросить назначение\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
+      await send(chatId, "Команды:\n/dialogue — выделить реплики из текста главы без аудио\n/pendingvoices — список реплик без голоса\n/voices [поиск] — каталог твоих голосов Fish Audio\n/setvoice номер | имя | ID или номер из /voices — назначить голос конкретной реплике (setlinevoice тоже работает)\n/upload — загрузить большое аудио без нарезки\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты\n/select 1,3-5 — выбрать реплики для генерации\n/deselect 2,4 — снять выбор\n/fixspeakers — массово исправить говорящих (номер — персонаж, по одной строке)\n/selectall — выбрать все\n/deselectall — снять выбор со всех\n/selection — показать выбранные\n/resetselection — вернуть генерацию всех найденных\n/generate — озвучить выбранные реплики\n/redo номер[.часть] | инструкция — перегенерировать одну фразу с новой подачей\n/acceptreview номер | Персонаж — принять реплику из проверки с известным говорящим\n/listen — прослушать уже созданные фрагменты\n/assemble — собрать одобренные диалоги\n/approve N или /approveall — одобрить прослушанные файлы\n/reviewdone — подтвердить проверку спорных фрагментов\n/adddialogue N | speaker | exact text — добавить пропущенную реплику\n/voices [поиск] — каталог голосов Fish Audio\n/setvoice Персонаж | ID | алиасы — назначить голос\n/characters — список назначений\n/unsetvoice Персонаж — сбросить назначение\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
       return res.status(200).send("ok");
     }
     if (text === "/status") {
@@ -2514,14 +2882,12 @@ module.exports = async (req, res) => {
     if (message.document && (message.document.mime_type === "text/plain" || /\.txt$/i.test(message.document.file_name || ""))) {
       const chapterBytes = await downloadTelegramFile(message.document.file_id);
       if (chapterBytes.length > 500000) throw new Error("Текст главы слишком большой (максимум 500 КБ).");
-      await uploadToYandex("projects/" + chatId + "/chapter.txt", chapterBytes, "text/plain; charset=utf-8");
-      await send(chatId, "Текст главы сохранён (" + chapterBytes.length + " байт). После распознавания аудио выполни /align.");
+      await saveAndAnalyzeChapter(chatId, chapterBytes.toString("utf8"), true);
       return res.status(200).send("ok");
     }
-    if (text.length > 300) {
-      if (Buffer.byteLength(text, "utf8") > 500000) throw new Error("Текст главы слишком большой (максимум 500 КБ).");
-      await uploadToYandex("projects/" + chatId + "/chapter.txt", Buffer.from(text, "utf8"), "text/plain; charset=utf-8");
-      await send(chatId, "Текст главы сохранён (" + text.length + " символов). После распознавания аудио выполни /align.");
+    const looksLikeChapter = text.length >= 80 || /[—–«»„“”]/u.test(text);
+    if (!getAudio(message) && text && !text.startsWith("/") && looksLikeChapter) {
+      await saveAndAnalyzeChapter(chatId, text, true);
       return res.status(200).send("ok");
     }
 
