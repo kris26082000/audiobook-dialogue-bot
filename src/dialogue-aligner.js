@@ -297,7 +297,7 @@ function extractChapterDialogue(chapterText) {
       tokenizeSourceText(line, "narration", null, lineIndex, tokens);
       previousNarration.push(line);
       const namedInNarration = lastNonHeroCharacterName(line);
-      const narratedReaction = /(?:губы|взгляд|лицо|глаза|рука|плечи|брови|голос)\\s+[^.!?]{0,80}(?:ургхарт|драко|малфой|мальсибер|флинт|эсма|толганай)/iu.test(normalizeToken(line));
+      const narratedReaction = /(?:губы|взгляд|лицо|глаза|рука|плечи|брови|голос)\s+[^.!?]{0,80}(?:ургхарт|драко|малфой|мальсибер|флинт|эсма|толганай)/iu.test(normalizeToken(line));
       if (namedInNarration && (!recentNarrationSpeaker || narratedReaction)) recentNarrationSpeaker = namedInNarration;
       if (previousNarration.length > 4) previousNarration.shift();
       continue;
