@@ -101,6 +101,51 @@ function assignLineVoice(items, lineNumber, speaker, voice) {
 }
 
 
+
+function addDialogueLine(items, review, fragmentNumber, speaker, spokenText) {
+  if (!Array.isArray(items) || !Array.isArray(review)) throw new TypeError("Dialogue review lists are required.");
+  const index = Number(fragmentNumber) - 1;
+  if (!Number.isInteger(index) || index < 0 || !review[index]) throw new RangeError("Review fragment number was not found.");
+  const text = String(spokenText || "").trim();
+  if (!text) throw new TypeError("The exact spoken line text is required.");
+  const speakerLabel = String(speaker || "").trim();
+  if (!speakerLabel) throw new TypeError("Use a speaker name or ? when the speaker is unknown.");
+  const fragment = review[index];
+  const item = {
+    number: 0,
+    text,
+    spokenText: text,
+    sourceExcerpt: String(fragment.text || ""),
+    sourceStart: Number.isFinite(fragment.sourceStart) ? fragment.sourceStart : null,
+    sourceEnd: Number.isFinite(fragment.sourceEnd) ? fragment.sourceEnd : null,
+    speaker: speakerLabel === "?" ? null : speakerLabel,
+    suggestedSpeaker: speakerLabel === "?" ? null : speakerLabel,
+    speakerConfidence: speakerLabel === "?" ? 0 : 1,
+    speakerSource: "manual-review-confirmation",
+    deliveryDirection: "Естественно и разговорно, без излишней театральности.",
+    confidence: 1,
+    manualApproval: true,
+    voiceOverride: null,
+    segments: [{
+      spokenText: text,
+      deliveryDirection: "Естественно и разговорно, без излишней театральности.",
+      confidence: 1,
+      manualApproval: true,
+      audioKey: null,
+      approved: false,
+      voiceOverride: null
+    }]
+  };
+  const position = Number.isFinite(item.sourceStart)
+    ? items.findIndex(existing => Number.isFinite(existing.sourceStart) && existing.sourceStart > item.sourceStart)
+    : -1;
+  if (position < 0) items.push(item);
+  else items.splice(position, 0, item);
+  items.forEach((entry, itemIndex) => { entry.number = itemIndex + 1; });
+  review.splice(index, 1);
+  return item;
+}
+
 function approveDialogueItems(items, lineNumber = null) {
   if (!Array.isArray(items)) throw new TypeError("Dialogue items are required.");
   const selected = lineNumber === null
@@ -137,5 +182,6 @@ module.exports = {
   listItemsNeedingVoice,
   assignLineVoice,
   approveDialogueItems,
-  assertDialogueReviewReady
+  assertDialogueReviewReady,
+  addDialogueLine
 };
