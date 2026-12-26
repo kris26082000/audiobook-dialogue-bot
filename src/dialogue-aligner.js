@@ -69,24 +69,24 @@ function lastNonHeroCharacterName(value) {
 
 function lastNarratedActorName(value) {
   const text = normalizeToken(value);
-  const actorVerb = /^(?:сказал[аи]?|ответил[аи]?|спросил[аи]?|прошептал[аи]?|крикнул[аи]?|рявкнул[аи]?|буркнул[аи]?|воскликнул[аи]?|добавил[аи]?|позвал[аи]?|усмехнул(?:ся|ась|а|и)?|хмыкнул(?:ся|ась|а|и)?|повернул[аи]?|повернулся|обернул[аи]?|обернулся|посмотрел[аи]?|взглянул[аи]?|наклонил(?:ся|ась|а|и)?|подошел|подошла|стоял[аи]?|находил[аи]?|знал[аи]?|чувствовал[аи]?|почувствовал[аи]?|заметил[аи]?|увидел[аи]?|услышал[аи]?|кивнул[аи]?|пожал[аи]?|отступил[аи]?|улыбнул(?:ся|ась|а|и)?|сжал[аи]?|обратился|перевел[аи]?|перевела)(?![\\p{L}\\p{N}])/iu;
+  const actorVerb = /^(?:сказал[аи]?|ответил[аи]?|спросил[аи]?|прошептал[аи]?|крикнул[аи]?|рявкнул[аи]?|буркнул[аи]?|воскликнул[аи]?|добавил[аи]?|позвал[аи]?|усмехнул(?:ся|ась|а|и)?|хмыкнул(?:ся|ась|а|и)?|повернул[аи]?|повернулся|обернул[аи]?|обернулся|посмотрел[аи]?|взглянул[аи]?|наклонил(?:ся|ась|а|и)?|подошел|подошла|стоял[аи]?|находил[аи]?|знал[аи]?|чувствовал[аи]?|почувствовал[аи]?|заметил[аи]?|увидел[аи]?|услышал[аи]?|кивнул[аи]?|пожал[аи]?|отступил[аи]?|улыбнул(?:ся|ась|а|и)?|сжал[аи]?|обратился|перевел[аи]?|перевела)(?![\p{L}\p{N}])/iu;
   const preposition = /^(?:к|ко|на|у|от|для|с|со|о|об|из|в|во|за|перед|между|над|под|при)$/iu;
   let best = null;
   for (const entry of SPEAKER_ALIASES) {
     entry.pattern.lastIndex = 0;
     let match;
     while ((match = entry.pattern.exec(text)) !== null) {
-      const previousWord = text.slice(0, match.index).trim().match(/[\\p{L}\\p{N}-]+$/u)?.[0] || "";
+      const previousWord = text.slice(0, match.index).trim().match(/[\p{L}\p{N}-]+$/u)?.[0] || "";
       if (preposition.test(previousWord)) continue;
       let end = match.index + match[0].length;
-      while (/[\\p{L}\\p{N}-]/u.test(text[end] || "")) end++;
-      const tail = text.slice(end).match(/^\\s+((?:(?:не|молча|внезапно|резко|тихо|медленно|быстро|уже|по-прежнему)\\s+){0,2})([\\s\\S]*)$/iu);
+      while (/[\p{L}\p{N}-]/u.test(text[end] || "")) end++;
+      const tail = text.slice(end).match(/^\s+((?:(?:не|молча|внезапно|резко|тихо|медленно|быстро|уже|по-прежнему)\s+){0,2})([\s\S]*)$/iu);
       if (!tail || !actorVerb.test(tail[2])) continue;
       if (!best || match.index > best.index) best = { label: entry.label, index: match.index };
       if (!match[0].length) entry.pattern.lastIndex++;
     }
   }
-  const reaction = text.match(/(?:губы|взгляд|лицо|глаза|рука|плечи|брови|голос)\\s+[^.!?]{0,80}(?:скрив|дрог|напряг|побледн|улыб|сжал|застыл|изменил|потепл|похолод)[^.!?]*/iu);
+  const reaction = text.match(/(?:губы|взгляд|лицо|глаза|рука|плечи|брови|голос)\s+[^.!?]{0,80}(?:скрив|дрог|напряг|побледн|улыб|сжал|застыл|изменил|потепл|похолод)[^.!?]*/iu);
   if (reaction) {
     const reactionSpeaker = lastCharacterName(reaction[0]);
     if (reactionSpeaker) {
@@ -165,7 +165,7 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
 
   const contextSpeaker = lastNarratedActorName(context);
   const addressed = context.match(/(?:повернулся|обратился|кивнул|посмотрел|обратил взгляд)[^.!?]{0,100}\s+к\s+([а-яё-]+)/iu);
-  if (addressed && new RegExp(WB + "(?:пожал|ответил|сказал|мужчина)" + WE, "iu").test(asideText)) {
+  if (addressed && new RegExp(WB + "(?:пожал|ответил|мужчина)" + WE, "iu").test(asideText)) {
     const target = characterNames(addressed[1]);
     if (target.length === 1) return { speaker: target[0], confidence: 0.9, source: "reply-to-addressed-character" };
   }
