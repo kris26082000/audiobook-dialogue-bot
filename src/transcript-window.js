@@ -64,7 +64,7 @@ function findTranscriptWindow(chunkText, anchorIndex, options = {}) {
   const last = best[best.length - 1].transcriptIndex + n;
   if (last - first > maxSpan + n) return null;
   return {
-    start: Math.max(0, first - padding),
+    start: options.includeStart ? 0 : Math.max(0, first - padding),
     end: Math.min(anchorIndex.tokens.length, last + padding),
     anchorCount: best.length,
     sourceCoverage: best[best.length - 1].sourceIndex - best[0].sourceIndex + n
