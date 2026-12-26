@@ -71,7 +71,12 @@ function assignLineVoice(items, lineNumber, speaker, voice) {
   item.manualApproval = true;
   for (const segment of (Array.isArray(item.segments) ? item.segments : [])) {
     segment.voiceOverride = { ...item.voiceOverride };
+    // A changed voice invalidates only this line's previous audio.
+    delete segment.audioKey;
+    delete segment.voiceTitle;
   }
+  delete item.audioKey;
+  delete item.voiceTitle;
   return item;
 }
 
