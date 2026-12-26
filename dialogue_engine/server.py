@@ -103,6 +103,7 @@ def extract(text: str) -> dict[str, Any]:
 
         actor = play[replica]
         speaker = str(actor).strip() if actor else None
+        speaker_canonical = " ".join(token.lemma_.strip().lower() for token in actor if token.pos_ == "PROPN" and token.lemma_.strip()) if actor else None
         has_named_actor = bool(actor) and any(
             token.pos_ == "PROPN" or token.ent_type_ == "PER" for token in actor
         )
@@ -132,6 +133,7 @@ def extract(text: str) -> dict[str, Any]:
             "startUtf16": len(text[:start].encode("utf-16-le")) // 2,
             "endUtf16": len(text[:end].encode("utf-16-le")) // 2,
             "speaker": speaker,
+            "speakerCanonical": speaker_canonical or speaker,
             "speakerConfidence": confidence,
             "speakerSource": source,
             "deliveryDirection": delivery_direction(context),
