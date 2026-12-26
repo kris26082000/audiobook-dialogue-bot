@@ -89,3 +89,11 @@ test("keeps a standalone quoted sentence as possible dialogue", () => {
   assert.equal(result.segments.length, 1);
   assert.equal(result.segments[0].spokenText, "Я больше не вернусь.");
 });
+
+test("keeps an enclosing spoken quotation when it contains a nested quoted phrase", () => {
+  const result = extractRussianDialogue("«Он сказал: “Я вернусь” — и ушёл»");
+  assert.equal(result.segments.length, 1);
+  assert.equal(result.segments[0].spokenText, "Он сказал: “Я вернусь” — и ушёл");
+  assert.equal(result.segments[0].speaker, null);
+  assert.equal(result.segments[0].speakerConfidence, 0);
+});
