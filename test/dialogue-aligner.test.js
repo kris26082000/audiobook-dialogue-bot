@@ -493,7 +493,7 @@ test("silently excludes dialogue-looking fragments when a substantial part alrea
     "— Это был очень долгий и странный вечер, — сказала Гермиона.",
     "— спросил кто-то сбоку.",
     "Она закрыла дверь."
-  ].join("\\n");
+  ].join("\n");
   const transcript = words(
     "Она вошла в комнату. Это был очень долгий. сказала Гермиона. спросил кто-то сбоку. Она закрыла дверь."
   );
