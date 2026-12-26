@@ -341,14 +341,14 @@ function paragraphExplicitSpeakers(text) {
   return [...candidates];
 }
 
-function paragraphContextSpeaker(text) {
+function paragraphContextSpeaker(text, narrationText) {
   const explicit = paragraphExplicitSpeakers(text);
   if (explicit.length === 1) return explicit[0];
   if (explicit.length > 1) return null;
-  return paragraphNarratedActor(text);
+  return paragraphNarratedActor(narrationText);
 }
 
-function resolveParagraphSpeakerAssignments(segments, paragraphs) {
+function resolveParagraphSpeakerAssignments(segments, paragraphs, paragraphNarrationTexts) {
   const groups = new Map();
   for (const segment of segments) {
     if (!groups.has(segment.paragraphIndex)) groups.set(segment.paragraphIndex, []);
@@ -357,6 +357,7 @@ function resolveParagraphSpeakerAssignments(segments, paragraphs) {
 
   for (const [paragraphIndex, items] of groups) {
     const currentText = paragraphs[paragraphIndex] || "";
+    const currentNarration = paragraphNarrationTexts[paragraphIndex] || "";
     const explicit = new Set(paragraphExplicitSpeakers(currentText));
     for (const item of items) {
       if (item.speaker && (item.speakerSource === "explicit-attribution" ||
@@ -376,20 +377,31 @@ function resolveParagraphSpeakerAssignments(segments, paragraphs) {
     } else if (explicit.size > 1) {
       speaker = null;
     } else {
-      const pronounAttribution = /(?:\b(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула|продолжил|продолжила|добавил|добавила|усмехнулся|усмехнулась)\s+(?:он|она)\b|\b(?:он|она)\s+(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула))/iu.test(currentText);
-      const currentActor = paragraphNarratedActor(currentText);
-      if (currentActor) {
+      const pronounMatch = currentText.match(/(?:\b(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула|продолжил|продолжила|добавил|добавила|усмехнулся|усмехнулась)\s+(он|она)\b|\b(он|она)\s+(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула))/iu);
+      const pronoun = pronounMatch ? (pronounMatch[1] || pronounMatch[2]) : null;
+      const isCompatible = candidate => {
+        if (!candidate || !pronoun) return Boolean(candidate);
+        const female = candidate === "Гермиона" || candidate === "Эсма";
+        return pronoun === "она" ? female : !female;
+      };
+      const currentActor = paragraphNarratedActor(currentNarration);
+      if (items.some(item => item.speakerSource === "unidentified-female-speaker")) {
+        speaker = null;
+        source = "unidentified-female-speaker";
+      } else if (currentActor && isCompatible(currentActor)) {
         speaker = currentActor;
         confidence = 0.91;
         source = "paragraph-narrated-actor";
-      } else if (pronounAttribution) {
+      } else if (pronoun) {
         let previousActor = null;
         let followingActor = null;
         for (let index = paragraphIndex - 1; index >= 0 && !previousActor; index--) {
-          previousActor = paragraphContextSpeaker(paragraphs[index] || "");
+          previousActor = paragraphContextSpeaker(paragraphs[index] || "", paragraphNarrationTexts[index] || "");
+          if (!isCompatible(previousActor)) previousActor = null;
         }
         for (let index = paragraphIndex + 1; index < paragraphs.length && !followingActor; index++) {
-          followingActor = paragraphContextSpeaker(paragraphs[index] || "");
+          followingActor = paragraphContextSpeaker(paragraphs[index] || "", paragraphNarrationTexts[index] || "");
+          if (!isCompatible(followingActor)) followingActor = null;
         }
         if (previousActor && followingActor && previousActor === followingActor) {
           speaker = previousActor;
@@ -435,11 +447,12 @@ function extractChapterDialogue(chapterText) {
   const lines = sourceText.split(/\r\n|\n|\r/);
   const paragraphIndexByLine = [];
   const paragraphs = [];
+  const paragraphNarrationTexts = [];
   let paragraphIndex = -1;
   let insideParagraph = false;
   for (let index = 0; index < lines.length; index++) {
     if (!lines[index].trim()) { insideParagraph = false; continue; }
-    if (!insideParagraph) { paragraphIndex++; paragraphs[paragraphIndex] = ""; insideParagraph = true; }
+    if (!insideParagraph) { paragraphIndex++; paragraphs[paragraphIndex] = ""; paragraphNarrationTexts[paragraphIndex] = ""; insideParagraph = true; }
     paragraphIndexByLine[index] = paragraphIndex;
     paragraphs[paragraphIndex] += (paragraphs[paragraphIndex] ? " " : "") + lines[index].trim();
   }
@@ -510,6 +523,7 @@ function extractChapterDialogue(chapterText) {
     if (rawParts.length === 1 && !startsWithDash) {
       tokenizeSourceText(line, "narration", null, lineIndex, tokens);
       previousNarration.push(line);
+      paragraphNarrationTexts[paragraphIndexByLine[lineIndex]] += (paragraphNarrationTexts[paragraphIndexByLine[lineIndex]] ? " " : "") + line.trim();
       const namedInNarration = lastNonHeroCharacterName(line);
       const narratedReaction = /(?:губы|взгляд|лицо|глаза|рука|плечи|брови|голос)\s+[^.!?]{0,80}(?:ургхарт|драко|малфой|мальсибер|флинт|эсма|толганай)/iu.test(normalizeToken(line));
       if (namedInNarration && (!recentNarrationSpeaker || narratedReaction)) recentNarrationSpeaker = namedInNarration;
@@ -644,6 +658,7 @@ function extractChapterDialogue(chapterText) {
 
     previousNarration.push(...asides);
     for (const aside of asides) {
+      paragraphNarrationTexts[paragraphIndexByLine[lineIndex]] += (paragraphNarrationTexts[paragraphIndexByLine[lineIndex]] ? " " : "") + aside.trim();
       const namedInAside = lastNonHeroCharacterName(aside);
       if (namedInAside && !recentNarrationSpeaker) recentNarrationSpeaker = namedInAside;
     }
@@ -720,7 +735,7 @@ function extractChapterDialogue(chapterText) {
     }
   }
 
-  resolveParagraphSpeakerAssignments(segments, paragraphs);
+  resolveParagraphSpeakerAssignments(segments, paragraphs, paragraphNarrationTexts);
 
   return {
     tokens,
