@@ -321,11 +321,113 @@ function tokenizeSourceText(value, kind, segment, lineIndex, output) {
   }
 }
 
+
+function paragraphNarratedActor(text) {
+  const sentences = String(text || "").split(/(?<=[.!?…])\s+/u);
+  for (let index = sentences.length - 1; index >= 0; index--) {
+    const actor = lastNarratedActorName(sentences[index]);
+    if (actor) return actor;
+  }
+  return null;
+}
+
+function paragraphExplicitSpeakers(text) {
+  const candidates = new Set();
+  const fragments = String(text || "").split(/(?<=[.!?…])\s+|[—–]/u);
+  for (const fragment of fragments) {
+    const speaker = explicitSpeakerFromAttribution(fragment);
+    if (speaker) candidates.add(speaker);
+  }
+  return [...candidates];
+}
+
+function resolveParagraphSpeakerAssignments(segments, paragraphs) {
+  const groups = new Map();
+  for (const segment of segments) {
+    if (!groups.has(segment.paragraphIndex)) groups.set(segment.paragraphIndex, []);
+    groups.get(segment.paragraphIndex).push(segment);
+  }
+
+  for (const [paragraphIndex, items] of groups) {
+    const currentText = paragraphs[paragraphIndex] || "";
+    const explicit = new Set(paragraphExplicitSpeakers(currentText));
+    for (const item of items) {
+      if (item.speaker && (item.speakerSource === "explicit-attribution" ||
+          item.speakerSource === "following-turn-explicit-attribution")) {
+        explicit.add(item.speaker);
+      }
+    }
+
+    let speaker = null;
+    let confidence = 0;
+    let source = "paragraph-context-unresolved";
+
+    if (explicit.size === 1) {
+      speaker = [...explicit][0];
+      confidence = 0.99;
+      source = "paragraph-explicit-attribution";
+    } else if (explicit.size > 1) {
+      speaker = null;
+    } else {
+      const pronounAttribution = /(?:\b(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула|продолжил|продолжила|добавил|добавила|усмехнулся|усмехнулась)\s+(?:он|она)\b|\b(?:он|она)\s+(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула))/iu.test(currentText);
+      const currentActor = paragraphNarratedActor(currentText);
+      if (currentActor) {
+        speaker = currentActor;
+        confidence = 0.91;
+        source = "paragraph-narrated-actor";
+      } else if (pronounAttribution) {
+        const previousActor = paragraphNarratedActor(paragraphs[paragraphIndex - 1] || "");
+        const followingActor = paragraphNarratedActor(paragraphs[paragraphIndex + 1] || "");
+        if (previousActor && followingActor && previousActor === followingActor) {
+          speaker = previousActor;
+          confidence = 0.93;
+          source = "surrounding-paragraphs-agree";
+        } else if (previousActor && !followingActor) {
+          speaker = previousActor;
+          confidence = 0.9;
+          source = "preceding-paragraph-context";
+        } else if (followingActor && !previousActor) {
+          speaker = followingActor;
+          confidence = 0.9;
+          source = "following-paragraph-context";
+        }
+      }
+
+      if (!speaker) {
+        const reliable = new Set(items
+          .filter(item => item.speaker && item.speakerConfidence >= 0.9)
+          .map(item => item.speaker));
+        if (reliable.size === 1) {
+          speaker = [...reliable][0];
+          confidence = 0.9;
+          source = "consistent-paragraph-inference";
+        }
+      }
+    }
+
+    for (const item of items) {
+      item.speaker = speaker;
+      item.speakerConfidence = confidence;
+      item.speakerSource = source;
+    }
+  }
+}
+
 function extractChapterDialogue(chapterText) {
   const sourceText = String(chapterText || "");
   const inventory = inventorySourceText(sourceText);
   assertInventoryCoverage(sourceText, inventory);
   const lines = sourceText.split(/\r\n|\n|\r/);
+  const paragraphIndexByLine = [];
+  const paragraphs = [];
+  let paragraphIndex = -1;
+  let insideParagraph = false;
+  for (let index = 0; index < lines.length; index++) {
+    if (!lines[index].trim()) { insideParagraph = false; continue; }
+    if (!insideParagraph) { paragraphIndex++; paragraphs[paragraphIndex] = ""; insideParagraph = true; }
+    paragraphIndexByLine[index] = paragraphIndex;
+    paragraphs[paragraphIndex] += (paragraphs[paragraphIndex] ? " " : "") + lines[index].trim();
+  }
   const tokens = [];
   const segments = [];
   let lastSpeaker = null;
@@ -377,7 +479,6 @@ function extractChapterDialogue(chapterText) {
       lastSpeaker = null;
       lastNonHero = null;
       previousNarration = [];
-      recentNarrationSpeaker = null;
       continue;
     }
     const standaloneDash = /^\s*[—–]\s*$/u.test(line);
@@ -393,8 +494,9 @@ function extractChapterDialogue(chapterText) {
     if (rawParts.length === 1 && !startsWithDash) {
       tokenizeSourceText(line, "narration", null, lineIndex, tokens);
       previousNarration.push(line);
-      const narratedActor = lastNarratedActorName(line);
-      if (narratedActor) recentNarrationSpeaker = narratedActor;
+      const namedInNarration = lastNonHeroCharacterName(line);
+      const narratedReaction = /(?:губы|взгляд|лицо|глаза|рука|плечи|брови|голос)\s+[^.!?]{0,80}(?:ургхарт|драко|малфой|мальсибер|флинт|эсма|толганай)/iu.test(normalizeToken(line));
+      if (namedInNarration && (!recentNarrationSpeaker || narratedReaction)) recentNarrationSpeaker = namedInNarration;
       if (previousNarration.length > 4) previousNarration.shift();
       continue;
     }
@@ -484,12 +586,12 @@ function extractChapterDialogue(chapterText) {
         ? { speaker: explicitSpeakerFromAttribution(nextAside), confidence: 0.95, source: "explicit-attribution" }
         : nextAsideIdentifiesSpeaker && inferred.source === "unidentified-female-speaker"
           ? inferred
-          : paragraphSpeaker
-            ? { speaker: paragraphSpeaker, confidence: 0.92, source: "same-speaker-within-paragraph" }
-            : nextAsideIdentifiesSpeaker && inferred.speaker && inferred.confidence >= 0.9
+          : nextAsideIdentifiesSpeaker && inferred.speaker && inferred.confidence >= 0.9
+            ? inferred
+            : inferred.source === "male-pronoun-after-Hermione-turn" && inferred.confidence >= 0.9
               ? inferred
-              : inferred.source === "male-pronoun-after-Hermione-turn" && inferred.confidence >= 0.9
-                ? inferred
+              : paragraphSpeaker
+                ? { speaker: paragraphSpeaker, confidence: 0.92, source: "same-speaker-within-paragraph" }
                 : continuesAttributedTurn && lastSpeaker
                   ? { speaker: lastSpeaker, confidence: 0.92, source: "same-speaker-after-attribution" }
                   : inheritFutureSpeaker
@@ -511,6 +613,7 @@ function extractChapterDialogue(chapterText) {
       const segment = {
         id: segments.length,
         lineIndex,
+        paragraphIndex: paragraphIndexByLine[lineIndex],
         sourceLine: line,
         spokenText: part,
         speaker: resolved.speaker,
@@ -525,8 +628,8 @@ function extractChapterDialogue(chapterText) {
 
     previousNarration.push(...asides);
     for (const aside of asides) {
-      const narratedActor = lastNarratedActorName(aside);
-      if (narratedActor) recentNarrationSpeaker = narratedActor;
+      const namedInAside = lastNonHeroCharacterName(aside);
+      if (namedInAside && !recentNarrationSpeaker) recentNarrationSpeaker = namedInAside;
     }
     if (previousNarration.length > 4) previousNarration = previousNarration.slice(-4);
   }
@@ -600,6 +703,8 @@ function extractChapterDialogue(chapterText) {
       });
     }
   }
+
+  resolveParagraphSpeakerAssignments(segments, paragraphs);
 
   return {
     tokens,
