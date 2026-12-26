@@ -577,3 +577,27 @@ test("silently excludes dialogue-looking fragments when a substantial part alrea
   assert.doesNotMatch(allReviewText, /Часть слов реплики уже совпала/i);
   assert.doesNotMatch(allReviewText, /спросил кто-то сбоку/i);
 });
+
+test("resolves a masculine pronoun to the narrated grammatical subject, not the last mentioned character", () => {
+  const parsed = extractChapterDialogue([
+    "Драко посмотрел на Гермиону.",
+    "— Что? — спросил он."
+  ].join("\\n"));
+  assert.equal(parsed.segments[0].speaker, "Драко");
+});
+
+test("does not assign a masculine pronoun to a character mentioned only in following narration", () => {
+  const parsed = extractChapterDialogue([
+    "— Что? — спросил он.",
+    "Гермиона посмотрела на дверь."
+  ].join("\\n"));
+  assert.equal(parsed.segments[0].speaker, null);
+});
+
+test("uses the narrated subject rather than the object of a turn-to action", () => {
+  const parsed = extractChapterDialogue([
+    "Ургхарт повернулся к Мальсиберу.",
+    "— Никто не знает, — сказал он."
+  ].join("\\n"));
+  assert.equal(parsed.segments[0].speaker, "Ургхарт");
+});
