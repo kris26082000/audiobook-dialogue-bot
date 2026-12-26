@@ -152,6 +152,20 @@ test("does not mistake later narration for an opening dialogue line", () => {
   );
 });
 
+test("keeps opening dialogue in review when its words are scattered through later narration", () => {
+  const chapter = [
+    "— Грейнджер, — протянул Мальсибер.",
+    "— Неужели ты без своего надзирателя? — продолжил он.",
+    "Гермиона подошла к двери."
+  ].join("\n");
+  const transcript = words("Ты вошла в зал, своего друга надзирателя встретила позже. Гермиона подошла к двери.");
+  const result = alignChapterToTranscript(chapter, transcript);
+  const candidates = result.missing.map(item => item.spokenText)
+    .concat(result.review.map(item => item.text));
+  assert.ok(candidates.includes("Неужели ты без своего надзирателя?"));
+  assert.ok(result.review.some(item => item.text === "Неужели ты без своего надзирателя?"));
+});
+
 test("accepts an opening em dash on a separate line in exported text", () => {
   const parsed = extractChapterDialogue([
     "Она вошла в комнату.",
