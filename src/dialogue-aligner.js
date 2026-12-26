@@ -595,7 +595,7 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
       speaker: resolved.speaker,
       speakerConfidence: resolved.confidence,
       speakerSource: "recovered-from-unmatched-source-span:" + resolved.source,
-      deliveryDirection: inferDeliveryDirection([localContext], segment.spokenText),
+      deliveryDirection: inferDeliveryDirection([localContext], raw),
       tokenIndices: indexes,
       recoveredFromSourceDiff: true
     };
