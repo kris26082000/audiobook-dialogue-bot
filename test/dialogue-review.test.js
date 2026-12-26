@@ -54,3 +54,16 @@ test("rejects invalid line numbers and voices", () => {
   assert.throws(() => assignLineVoice([], 1, "Имя", { referenceId: "v" }), RangeError);
   assert.throws(() => assignLineVoice([{}], 1, "Имя", {}), TypeError);
 });
+
+test("keeps medium-confidence speaker guesses unresolved for human review", () => {
+  const { buildDialogueOnlyItems } = require("../src/dialogue-review");
+  const items = buildDialogueOnlyItems("chapter", () => ({
+    segments: [
+      { spokenText: "Сомнительная реплика", speaker: "Драко", speakerConfidence: 0.89 },
+      { spokenText: "Ясная реплика", speaker: "Гермиона", speakerConfidence: 0.90 }
+    ]
+  }));
+  assert.equal(items[0].speaker, null);
+  assert.equal(items[0].suggestedSpeaker, "Драко");
+  assert.equal(items[1].speaker, "Гермиона");
+});
