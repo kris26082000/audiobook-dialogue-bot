@@ -235,7 +235,7 @@ function normalizeCharacterName(value) {
 }
 async function synthesizeFish(text, referenceId, deliveryDirection) {
   const key = process.env.FISH_API_KEY;
-  if (!key) throw new Error("Не задан FISH_API_KEY в Vercel Production.");
+  if (!key) throw new Error("Не задан FISH_API_KEY в настройках Railway.");
   const response = await fetch("https://api.fish.audio/v1/tts", {
     method: "POST",
     headers: {
@@ -273,7 +273,7 @@ async function getVoiceAssignments(chatId) {
 }
 
 async function startSpeechRecognition(objectKey, mimeType) {
-  const apiKey = process.env.YANDEX_API_KEY;
+  const apiKey = process.env.YANDEX_SPEECHKIT_API_KEY || process.env.YANDEX_API_KEY;
   const folderId = process.env.YANDEX_FOLDER_ID;
   if (!apiKey || !folderId) throw new Error("Не заданы YANDEX_API_KEY или YANDEX_FOLDER_ID");
   const uri = "https://storage.yandexcloud.net/" + process.env.YANDEX_STORAGE_BUCKET + "/" +
@@ -295,7 +295,7 @@ async function startSpeechRecognition(objectKey, mimeType) {
 }
 async function getSpeechOperation(operationId) {
   const response = await fetch("https://operation.api.cloud.yandex.net/operations/" + encodeURIComponent(operationId), {
-    headers: { "Authorization": "Api-Key " + process.env.YANDEX_API_KEY, "x-folder-id": process.env.YANDEX_FOLDER_ID }
+    headers: { "Authorization": "Api-Key " + (process.env.YANDEX_SPEECHKIT_API_KEY || process.env.YANDEX_API_KEY), "x-folder-id": process.env.YANDEX_FOLDER_ID }
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error("SpeechKit status failed (" + response.status + "): " + String(data.message || "").slice(0, 200));
@@ -433,7 +433,7 @@ async function processUploadedAudio(chatId, bytes, name, mimeType) {
 }
 
 async function testYandexGPT(chatId) {
-  const key = process.env.YANDEX_API_KEY;
+  const key = process.env.YANDEX_GPT_API_KEY || process.env.YANDEX_API_KEY;
   const folder = (process.env.YANDEX_FOLDER_ID || "").trim();
   if (!key || !folder) throw new Error("YANDEX_API_KEY or YANDEX_FOLDER_ID is missing");
   const response = await fetch(YANDEX_GPT, {
@@ -1407,7 +1407,7 @@ async function runAlignmentSingle(chatId, chapter, transcript, job) {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      "Authorization": "Api-Key " + process.env.YANDEX_API_KEY,
+      "Authorization": "Api-Key " + (process.env.YANDEX_GPT_API_KEY || process.env.YANDEX_API_KEY),
       "OpenAI-Project": folder
     },
     body: JSON.stringify({
@@ -1454,7 +1454,7 @@ async function runAlignmentSingle(chatId, chapter, transcript, job) {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "Authorization": "Api-Key " + process.env.YANDEX_API_KEY,
+        "Authorization": "Api-Key " + (process.env.YANDEX_GPT_API_KEY || process.env.YANDEX_API_KEY),
         "OpenAI-Project": folder
       },
       body: JSON.stringify({
@@ -2267,11 +2267,18 @@ module.exports = async (req, res) => {
         report);
       return res.status(200).send("ok");
     }
-    if (/^\/voices(?:@\w+)?(?:\s|$)/i.test(text)) {
+    if (/^\/(?:voices|myvoices)(?:@\w+)?(?:\s|$)/i.test(text)) {
       const apiKey = process.env.FISH_API_KEY;
       if (!apiKey) throw new Error("Не задан FISH_API_KEY. Каталог Fish Audio недоступен.");
-      const query = text.replace(/^\/voices(?:@\w+)?\s*/i, "").trim();
-      const params = new URLSearchParams({ self: "true", page_size: "50", page_number: "1", sort_by: "created_at" });
+      const command = text.match(/^\/(voices|myvoices)(?:@\w+)?/i)?.[1]?.toLowerCase() || "voices";
+      const query = text.replace(/^\/(?:voices|myvoices)(?:@\w+)?\s*/i, "").trim();
+      const ownOnly = command === "myvoices";
+      const params = new URLSearchParams({
+        self: ownOnly ? "true" : "false",
+        page_size: "50",
+        page_number: "1",
+        sort_by: ownOnly ? "created_at" : "score"
+      });
       if (query) params.set("title", query);
       const response = await fetch("https://api.fish.audio/model?" + params.toString(), {
         headers: { "Authorization": "Bearer " + apiKey }
@@ -2284,15 +2291,17 @@ module.exports = async (req, res) => {
         .map(item => ({ referenceId: String(item._id || item.id), voiceTitle: String(item.title || item.name || "Без названия"), state: item.state || "unknown" }));
       await saveJson("voices/" + chatId + "/catalog.json", voices);
       if (!voices.length) {
-        await send(chatId, query ? "В твоём каталоге не найдено голосов по запросу «" + query + "»." : "В личном каталоге Fish Audio пока не найдено голосов.");
+        await send(chatId, query
+          ? "В " + (ownOnly ? "твоём личном" : "общем") + " каталоге Fish Audio не найдено голосов по запросу «" + query + "»."
+          : "В " + (ownOnly ? "личном" : "общем") + " каталоге Fish Audio пока не найдено голосов.");
         return res.status(200).send("ok");
       }
       const report = voices.map((voice, index) =>
         (index + 1) + ". " + voice.voiceTitle + " [" + voice.state + "]\nID: " + voice.referenceId
       ).join("\n\n");
-      await sendLong(chatId, "Твои голоса Fish Audio (" + voices.length + "):\n\n" +
+      await sendLong(chatId, (ownOnly ? "Твои личные голоса" : "Голоса из библиотеки Fish Audio") + " (" + voices.length + "):\n\n" +
         report +
-        "\n\nЧтобы назначить голос: /setlinevoice 14 | Неизвестная девушка | 3");
+        "\n\nДля назначения: /setlinevoice 14 | Имя персонажа | номер_голоса_из_списка\nЛичные голоса: /myvoices");
       return res.status(200).send("ok");
     }
     if (/^\/setlinevoice(?:@\w+)?(?:\s|$)/i.test(text)) {
