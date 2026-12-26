@@ -759,3 +759,16 @@ test("paragraph-context speaker is retained as a grounded missing-line assignmen
   assert.equal(result.missing[0].speaker, "Мальсибер");
   assert.equal(result.missing[0].speakerSource, "preceding-paragraph-context");
 });
+
+
+test("an opening phrase found far inside a long pre-anchor region is reviewed, not auto-discarded", () => {
+  const chapter = [
+    "— Конечно, — сказала Гермиона.",
+    "Она подошла к окну."
+  ].join("\n");
+  const filler = Array.from({ length: 45 }, (_, index) => "лишнее" + index).join(" ");
+  const transcript = words(filler + " Конечно сказала Гермиона. Она подошла к окну.");
+  const result = alignChapterToTranscript(chapter, transcript);
+  assert.equal(result.missing.length, 0);
+  assert.ok(result.review.some(item => item.text === "Конечно,"));
+});
