@@ -601,3 +601,70 @@ test("uses the narrated subject rather than the object of a turn-to action", () 
   ].join("\n"));
   assert.equal(parsed.segments[0].speaker, "Ургхарт");
 });
+
+
+test("dialogue tokens cannot steal a later narration occurrence during anchor alignment", () => {
+  const chapter = [
+    "Она вошла в комнату.",
+    "— Грейнджер, — сказал Мальсибер.",
+    "Грейнджер закрыла дверь.",
+    "Она вышла."
+  ].join("\n");
+  const transcript = words("Она вошла в комнату. Грейнджер закрыла дверь. Она вышла.");
+  const result = alignChapterToTranscript(chapter, transcript);
+  assert.ok(result.missing.some(item => item.spokenText === "Грейнджер,"));
+  assert.equal(result.review.some(item => item.text === "Грейнджер,"), false);
+  assert.equal(result.stats.narrationCoverage, 1);
+});
+
+test("a dialogue line is considered already spoken only inside its local narration window", () => {
+  const chapter = [
+    "Она вошла в комнату.",
+    "— Привет, — сказала Гермиона.",
+    "Она закрыла дверь."
+  ].join("\n");
+  const transcript = words("Она вошла в комнату. Привет сказала Гермиона. Она закрыла дверь.");
+  const result = alignChapterToTranscript(chapter, transcript);
+  assert.equal(result.missing.length, 0);
+  assert.equal(result.review.length, 0);
+  assert.equal(result.stats.narrationCoverage, 1);
+});
+
+test("partial dialogue overlap in its local window remains in manual review", () => {
+  const chapter = [
+    "Она вошла в комнату.",
+    "— Привет, как дела? — спросила Гермиона.",
+    "Она закрыла дверь."
+  ].join("\n");
+  const transcript = words("Она вошла в комнату. Привет спросила Гермиона. Она закрыла дверь.");
+  const result = alignChapterToTranscript(chapter, transcript);
+  assert.equal(result.missing.length, 0);
+  assert.ok(result.review.some(item => item.text === "Привет, как дела?"));
+});
+
+test("one ASR occurrence cannot satisfy two repeated source dialogue lines", () => {
+  const chapter = [
+    "Она вошла в комнату.",
+    "— Повтор, — сказала Гермиона.",
+    "Она посмотрела на окно.",
+    "— Повтор, — сказала Гермиона.",
+    "Она вышла."
+  ].join("\n");
+  const transcript = words("Она вошла в комнату. Повтор сказала Гермиона. Она посмотрела на окно. Она вышла.");
+  const result = alignChapterToTranscript(chapter, transcript);
+  assert.equal(result.missing.length, 1);
+  assert.equal(result.missing[0].spokenText, "Повтор,");
+  assert.equal(result.review.length, 0);
+});
+
+test("an opening utterance is checked against the start of audio, not repeated words later", () => {
+  const chapter = [
+    "— Конечно, — сказала Гермиона.",
+    "Она подошла к окну."
+  ].join("\n");
+  const transcript = words("Конечно сказала Гермиона. Она подошла к окну.");
+  const result = alignChapterToTranscript(chapter, transcript);
+  assert.equal(result.missing.length, 0);
+  assert.equal(result.review.length, 0);
+  assert.equal(result.stats.narrationCoverage, 1);
+});
