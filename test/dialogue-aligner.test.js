@@ -44,7 +44,7 @@ test("extracts only spoken parts and resolves explicit character attribution", (
     "— Не смей меня трогать, — сказала она.",
     "Губы Ургхарта скривились.",
     "— Захлопнись! — рявкнул он."
-  ].join("\n");
+  ].join("\n\n");
 
   const parsed = extractChapterDialogue(chapter);
   assert.deepEqual(parsed.segments.map(x => x.spokenText), [
@@ -82,7 +82,7 @@ test("keeps all dialogue turns as separate missing candidates across inline asid
     "В коридоре было тихо.",
     "Грейнджер, — протянул Мальсибер, подходя ближе, — неужели ты без своего надзирателя? — добавил он, — и ты ещё смеешь спорить?",
     "Он остановился у двери."
-  ].join("\n");
+  ].join("\n\n");
   const transcript = words("В коридоре было тихо. протянул Мальсибер подходя ближе добавил он. Он остановился у двери.");
   const result = alignChapterToTranscript(chapter, transcript);
   assert.deepEqual(result.missing.map(x => x.spokenText), [
@@ -224,7 +224,7 @@ test("global sequence alignment locates every omitted utterance in chapter order
     "Он повернулся к окну.",
     "— Уходи, — ответил Драко.",
     "Она закрыла дверь."
-  ].join("\n");
+  ].join("\n\n");
   const transcript = words("Она вошла в комнату. сказала Гермиона. Он повернулся к окну. ответил Драко. Она закрыла дверь.");
 
   const result = alignChapterToTranscript(chapter, transcript);
@@ -244,7 +244,7 @@ test("does not synthesize dialogue words already present in the transcript", () 
     "Он повернулся к окну.",
     "— Уходи, — ответил Драко.",
     "Она закрыла дверь."
-  ].join("\n");
+  ].join("\n\n");
   const transcript = words("Она вошла в комнату. Привет. сказала Гермиона. Он повернулся к окну. ответил Драко. Она закрыла дверь.");
 
   const result = alignChapterToTranscript(chapter, transcript);
@@ -258,7 +258,7 @@ test("splits a spoken line around a narrator aside into different insertion boun
     "В комнате было тихо.",
     "— Грейнджер, — протянул Мальсибер, подходя ближе, — неужели ты без своего надзирателя?",
     "Она отступила."
-  ].join("\n");
+  ].join("\n\n");
   const transcript = words("В комнате было тихо. протянул Мальсибер подходя ближе. Она отступила.");
 
   const result = alignChapterToTranscript(chapter, transcript);
@@ -278,7 +278,7 @@ test("preserves repeated dialogue at two distinct positions instead of deduplica
     "Второй рассказчик вышел.",
     "— Повтор, — сказала Гермиона.",
     "Третий рассказчик замолчал."
-  ].join("\n");
+  ].join("\n\n");
   const transcript = words("Первый рассказчик вошёл. сказала Гермиона. Второй рассказчик вышел. сказала Гермиона. Третий рассказчик замолчал.");
 
   const result = alignChapterToTranscript(chapter, transcript);
