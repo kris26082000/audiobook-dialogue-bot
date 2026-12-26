@@ -490,7 +490,7 @@ test("keeps context-only speaker attribution below the automatic voice-assignmen
   const parsed = extractChapterDialogue([
     "Мальсибер стоял у окна.",
     "— Привет, — сказал он."
-  ].join("\\n"));
+  ].join("\n"));
   assert.equal(parsed.segments.length, 1);
   assert.equal(parsed.segments[0].speaker, "Мальсибер");
   assert.ok(parsed.segments[0].speakerConfidence < 0.85);
