@@ -742,3 +742,20 @@ test("resolves an early pronoun from an explicit attribution later in the same p
   assert.equal(parsed.segments[0].speaker, "Драко");
   assert.equal(parsed.segments[0].speakerSource, "same-paragraph-explicit-context");
 });
+
+
+test("paragraph-context speaker is retained as a grounded missing-line assignment", () => {
+  const chapter = [
+    "Мальсибер стоял у бара.",
+    "",
+    "— Что? — спросил он.",
+    "",
+    "Она отвернулась."
+  ].join("\n");
+  const transcript = words("Мальсибер стоял у бара. Она отвернулась.");
+  const result = alignChapterToTranscript(chapter, transcript);
+  assert.equal(result.missing.length, 1);
+  assert.equal(result.missing[0].spokenText, "Что?");
+  assert.equal(result.missing[0].speaker, "Мальсибер");
+  assert.equal(result.missing[0].speakerSource, "preceding-paragraph-context");
+});
