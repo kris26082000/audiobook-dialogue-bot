@@ -68,7 +68,10 @@ const BOT_COMMANDS = [
   { command: "generate", description: "Сгенерировать реплики" },
   { command: "redo", description: "Перегенерировать одну реплику с новой подачей" },
   { command: "listen", description: "Прослушать готовые фрагменты" },
-  { command: "assemble", description: "Проверить и собрать главу" },
+  { command: "assemble", description: "Собрать одобренные диалоги" },
+  { command: "approve", description: "Одобрить прослушанную реплику" },
+  { command: "approveall", description: "Одобрить все прослушанные реплики" },
+  { command: "reviewdone", description: "Подтвердить проверку спорных фрагментов" },
   { command: "characters", description: "Посмотреть назначенные голоса" },
   { command: "help", description: "Показать справку" }
 ];
@@ -1659,7 +1662,7 @@ async function assembleDialogueOnlyClips(chatId, dialogueReview) {
       list.push("file '" + clipPath.replace(/'/g, "'\\''") + "'");
     }
     await fs.writeFile(listPath, list.join("\n") + "\n", "utf8");
-    await execFileAsync(ffmpegPath, ["-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", listPath, "-c", "copy", outputPath]);
+    await execFileAsync(ffmpegPath, ["-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", listPath, "-c:a", "libmp3lame", "-b:a", "128k", "-ar", "44100", "-ac", "2", outputPath]);
     const output = await fs.readFile(outputPath);
     if (!output.length) throw new Error("FFmpeg создал пустой файл диалогов.");
     const key = "dialogue-only/" + chatId + "/assembled-" + Date.now() + ".mp3";
@@ -2597,7 +2600,8 @@ module.exports = async (req, res) => {
           await uploadToYandex(key, audio, "audio/mpeg");
           entry.segment.audioKey = key;
           entry.segment.voiceTitle = entry.voice.voiceTitle || entry.voice.referenceId;
-          prepared.push(entry.itemIndex + 1);
+          await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
+        prepared.push(entry.itemIndex + 1);
         }
         await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
         const remaining = candidates.length - prepared.length;
@@ -2805,7 +2809,7 @@ module.exports = async (req, res) => {
       return res.status(200).send("ok");
     }
     const looksLikeChapter = text.length >= 80 || /[—–«»„“”]/u.test(text);
-    if (text && !text.startsWith("/") && looksLikeChapter) {
+    if (!getAudio(message) && text && !text.startsWith("/") && looksLikeChapter) {
       await saveAndAnalyzeChapter(chatId, text, true);
       return res.status(200).send("ok");
     }
