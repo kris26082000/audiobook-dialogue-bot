@@ -152,47 +152,74 @@ function paragraphExplicitSpeaker(value) {
   return explicit.size === 1 ? [...explicit][0] : null;
 }
 
-function resolveSurroundingParagraphSpeaker(currentAside, previousParagraphs = [], followingParagraphs = []) {
+function resolveSurroundingParagraphSpeaker(currentAside, surroundingParagraphs = {}) {
   const asideText = String(currentAside || "");
   const cue = asideText.match(/(?:(?<![\p{L}\p{N}])(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула|продолжил|продолжила|добавил|добавила|усмехнулся|усмехнулась)(?![\p{L}\p{N}])\s+(он|она)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])(он|она)(?![\p{L}\p{N}])\s+(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула|коснулся|провел|провёл|дотронулся|обнял|поднял|качнул))/iu);
   const genericMaleCue = /(?:(?:мужчина|парень)[^.!?]{0,80}(?:качнул|пожал|отмахнулся|ответил|спросил|сказал|усмехнулся)|(?:качнул|пожал|отмахнулся|ответил|спросил|сказал|усмехнулся)[^.!?]{0,80}(?:мужчина|парень))/iu.test(asideText);
   if (!cue && !genericMaleCue) return null;
   const pronoun = cue ? (cue[1] || cue[2]) : "он";
-  const currentSpeaker = paragraphExplicitSpeaker(surroundingParagraphs.current || "");
-  if (currentSpeaker) {
-    return compatible(currentSpeaker)
-      ? { speaker: currentSpeaker, confidence: 0.96, source: "same-paragraph-explicit-context" }
-      : { speaker: null, confidence: 0, source: "pronoun-context-gender-conflict" };
-  }
   const compatible = speaker => {
     if (!speaker) return false;
     const femaleNames = new Set(["Гермиона", "Эсма"]);
     return pronoun === "она" ? femaleNames.has(speaker) : !femaleNames.has(speaker);
   };
 
-  const nearest = paragraphs => {
-    for (const paragraph of paragraphs) {
-      const speaker = paragraphSpeakerEvidence(paragraph);
-      if (speaker) return { speaker, compatible: compatible(speaker) };
+  const currentSpeaker = paragraphExplicitSpeaker(surroundingParagraphs.current || "");
+  if (currentSpeaker) {
+    return compatible(currentSpeaker)
+      ? { speaker: currentSpeaker, confidence: 0.96, source: "same-paragraph-explicit-context" }
+      : { speaker: null, confidence: 0, source: "pronoun-context-gender-conflict" };
+  }
+
+  const nearestCompatible = paragraphs => {
+    let firstIncompatible = null;
+    for (let index = 0; index < paragraphs.length; index++) {
+      const speaker = paragraphSpeakerEvidence(paragraphs[index]);
+      if (!speaker) continue;
+      const evidence = { speaker, distance: index, compatible: compatible(speaker) };
+      if (evidence.compatible) return evidence;
+      if (!firstIncompatible) firstIncompatible = evidence;
     }
-    return null;
+    return firstIncompatible;
   };
-  const previousEvidence = nearest(previousParagraphs);
-  const followingEvidence = nearest(followingParagraphs);
+  const previousEvidence = nearestCompatible(surroundingParagraphs.previous || []);
+  const followingEvidence = nearestCompatible(surroundingParagraphs.following || []);
   const previous = previousEvidence?.compatible ? previousEvidence.speaker : null;
   const following = followingEvidence?.compatible ? followingEvidence.speaker : null;
-  if (!previous && !following) {
-    return previousEvidence || followingEvidence
-      ? { speaker: null, confidence: 0, source: "pronoun-context-gender-conflict" }
-      : null;
-  }
+
   if (previous && following) {
     return previous === following
       ? { speaker: previous, confidence: 0.94, source: "surrounding-paragraphs-agree" }
       : { speaker: null, confidence: 0, source: "conflicting-surrounding-paragraphs" };
   }
-  if (previous) return { speaker: previous, confidence: 0.91, source: "preceding-paragraph-context" };
-  if (following) return { speaker: following, confidence: 0.91, source: "following-paragraph-context" };
+  if (previous) {
+    return {
+      speaker: previous,
+      confidence: previousEvidence.distance === 0 ? 0.91 : 0.88,
+      source: "preceding-paragraph-context"
+    };
+  }
+  if (following) {
+    return {
+      speaker: following,
+      confidence: followingEvidence.distance === 0 ? 0.91 : 0.88,
+      source: "following-paragraph-context"
+    };
+  }
+
+  const surroundingText = [
+    surroundingParagraphs.current || "",
+    ...(surroundingParagraphs.previous || []),
+    ...(surroundingParagraphs.following || [])
+  ].join(" ");
+  const contextualNames = characterNames(surroundingText).filter(compatible);
+  const uniqueNames = [...new Set(contextualNames)];
+  if (uniqueNames.length === 1) {
+    return { speaker: uniqueNames[0], confidence: 0.84, source: "surrounding-character-reference" };
+  }
+  if (previousEvidence || followingEvidence) {
+    return { speaker: null, confidence: 0, source: "pronoun-context-gender-conflict" };
+  }
   return null;
 }
 
@@ -201,11 +228,7 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
   const explicit = explicitSpeakerFromAttribution(asideText);
   if (explicit) return { speaker: explicit, confidence: 0.99, source: "explicit-attribution" };
 
-  const paragraphContext = resolveSurroundingParagraphSpeaker(
-    asideText,
-    surroundingParagraphs.previous || [],
-    surroundingParagraphs.following || []
-  );
+  const paragraphContext = resolveSurroundingParagraphSpeaker(asideText, surroundingParagraphs);
   if (paragraphContext) return paragraphContext;
 
   // A following author sentence can identify the otherwise generic "man".
