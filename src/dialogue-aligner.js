@@ -369,13 +369,28 @@ function resolveParagraphSpeakerAssignments(segments, paragraphs, paragraphNarra
     let speaker = null;
     let confidence = 0;
     let source = "paragraph-context-unresolved";
+    const strongSources = new Set([
+      "reply-to-addressed-character",
+      "following-narration-identification",
+      "heard-voice-following-identification",
+      "identified-voice",
+      "explicit-attribution",
+      "following-turn-explicit-attribution"
+    ]);
+    const strongSpeakers = new Set(items
+      .filter(item => item.speaker && item.speakerConfidence >= 0.89 && strongSources.has(item.speakerSource))
+      .map(item => item.speaker));
 
     if (explicit.size === 1) {
       speaker = [...explicit][0];
       confidence = 0.99;
       source = "paragraph-explicit-attribution";
-    } else if (explicit.size > 1) {
+    } else if (explicit.size > 1 || strongSpeakers.size > 1) {
       speaker = null;
+    } else if (strongSpeakers.size === 1) {
+      speaker = [...strongSpeakers][0];
+      confidence = Math.max(...items.filter(item => item.speaker === speaker).map(item => item.speakerConfidence));
+      source = "strong-local-attribution";
     } else {
       const pronounMatch = currentText.match(/(?:(?<![\p{L}\p{N}])(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула|продолжил|продолжила|добавил|добавила|усмехнулся|усмехнулась)(?![\p{L}\p{N}])\s+(он|она)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])(он|она)(?![\p{L}\p{N}])\s+(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула))/iu);
       const pronoun = pronounMatch ? (pronounMatch[1] || pronounMatch[2]) : null;
@@ -433,9 +448,10 @@ function resolveParagraphSpeakerAssignments(segments, paragraphs, paragraphNarra
     }
 
     for (const item of items) {
+      const alreadyResolvedForParagraph = speaker && item.speaker === speaker && item.speakerConfidence >= 0.85;
       item.speaker = speaker;
       item.speakerConfidence = confidence;
-      item.speakerSource = source;
+      if (!alreadyResolvedForParagraph) item.speakerSource = source;
     }
   }
 }
