@@ -143,12 +143,27 @@ function paragraphSpeakerEvidence(value) {
   return lastNarratedActorName(text);
 }
 
+function paragraphExplicitSpeaker(value) {
+  const explicit = new Set();
+  for (const fragment of String(value || "").split(/(?<=[.!?…])\s+|[—–]/u)) {
+    const speaker = explicitSpeakerFromAttribution(fragment);
+    if (speaker) explicit.add(speaker);
+  }
+  return explicit.size === 1 ? [...explicit][0] : null;
+}
+
 function resolveSurroundingParagraphSpeaker(currentAside, previousParagraphs = [], followingParagraphs = []) {
   const asideText = String(currentAside || "");
   const cue = asideText.match(/(?:(?<![\p{L}\p{N}])(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула|продолжил|продолжила|добавил|добавила|усмехнулся|усмехнулась)(?![\p{L}\p{N}])\s+(он|она)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])(он|она)(?![\p{L}\p{N}])\s+(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула|коснулся|провел|провёл|дотронулся|обнял|поднял|качнул))/iu);
   const genericMaleCue = /(?:(?:мужчина|парень)[^.!?]{0,80}(?:качнул|пожал|отмахнулся|ответил|спросил|сказал|усмехнулся)|(?:качнул|пожал|отмахнулся|ответил|спросил|сказал|усмехнулся)[^.!?]{0,80}(?:мужчина|парень))/iu.test(asideText);
   if (!cue && !genericMaleCue) return null;
   const pronoun = cue ? (cue[1] || cue[2]) : "он";
+  const currentSpeaker = paragraphExplicitSpeaker(surroundingParagraphs.current || "");
+  if (currentSpeaker) {
+    return compatible(currentSpeaker)
+      ? { speaker: currentSpeaker, confidence: 0.96, source: "same-paragraph-explicit-context" }
+      : { speaker: null, confidence: 0, source: "pronoun-context-gender-conflict" };
+  }
   const compatible = speaker => {
     if (!speaker) return false;
     const femaleNames = new Set(["Гермиона", "Эсма"]);
@@ -556,6 +571,7 @@ function extractChapterDialogue(chapterText) {
       const localAsides = nextAside && !continuesAttributedTurn ? [nextAside] : [];
       const currentParagraphIndex = paragraphIndexByLine[lineIndex];
     const surroundingParagraphs = {
+      current: paragraphs[currentParagraphIndex] || "",
       previous: paragraphs.slice(Math.max(0, currentParagraphIndex - 2), currentParagraphIndex).reverse(),
       following: paragraphs.slice(currentParagraphIndex + 1, currentParagraphIndex + 3)
     };
