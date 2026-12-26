@@ -377,6 +377,7 @@ function extractChapterDialogue(chapterText) {
       lastSpeaker = null;
       lastNonHero = null;
       previousNarration = [];
+      recentNarrationSpeaker = null;
       continue;
     }
     const standaloneDash = /^\s*[—–]\s*$/u.test(line);
@@ -484,12 +485,12 @@ function extractChapterDialogue(chapterText) {
         ? { speaker: explicitSpeakerFromAttribution(nextAside), confidence: 0.95, source: "explicit-attribution" }
         : nextAsideIdentifiesSpeaker && inferred.source === "unidentified-female-speaker"
           ? inferred
-          : nextAsideIdentifiesSpeaker && inferred.speaker && inferred.confidence >= 0.9
-            ? inferred
-            : inferred.source === "male-pronoun-after-Hermione-turn" && inferred.confidence >= 0.9
+          : paragraphSpeaker
+            ? { speaker: paragraphSpeaker, confidence: 0.92, source: "same-speaker-within-paragraph" }
+            : nextAsideIdentifiesSpeaker && inferred.speaker && inferred.confidence >= 0.9
               ? inferred
-              : paragraphSpeaker
-                ? { speaker: paragraphSpeaker, confidence: 0.92, source: "same-speaker-within-paragraph" }
+              : inferred.source === "male-pronoun-after-Hermione-turn" && inferred.confidence >= 0.9
+                ? inferred
                 : continuesAttributedTurn && lastSpeaker
                   ? { speaker: lastSpeaker, confidence: 0.92, source: "same-speaker-after-attribution" }
                   : inheritFutureSpeaker
@@ -525,8 +526,8 @@ function extractChapterDialogue(chapterText) {
 
     previousNarration.push(...asides);
     for (const aside of asides) {
-      const namedInAside = lastNonHeroCharacterName(aside);
-      if (namedInAside && !recentNarrationSpeaker) recentNarrationSpeaker = namedInAside;
+      const narratedActor = lastNarratedActorName(aside);
+      if (narratedActor) recentNarrationSpeaker = narratedActor;
     }
     if (previousNarration.length > 4) previousNarration = previousNarration.slice(-4);
   }
