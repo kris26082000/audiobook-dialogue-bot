@@ -88,3 +88,38 @@ test("review candidates must be accepted before voice assignment and can be skip
   skipDialogueItem(items, 1);
   assert.equal(items[0].skipped, true);
 });
+
+test("uses Russian NLP extraction spans while keeping uncertain speaker attribution unresolved", () => {
+  const chapter = "Она улыбнулась. — Привет, Драко! — ответила Гермиона.";
+  const items = buildDialogueOnlyItems(chapter, () => ({
+    tokens: [{ sourceStart: 18, sourceEnd: 23 }, { sourceStart: 24, sourceEnd: 29 }],
+    segments: [
+      { spokenText: "Привет, Драко!", sourceLine: "— Привет, Драко! — ответила Гермиона.", speaker: "Гермиона", speakerConfidence: 0.96, speakerSource: "explicit-attribution", tokenIndices: [0, 1], deliveryDirection: "Дружелюбно." }
+    ],
+    unclassifiedSource: []
+  }), {
+    replicas: [
+      { text: "Привет, Драко!", start: 18, end: 32, speaker: "Гермиона" }
+    ]
+  });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].extractionSource, "ttc");
+  assert.equal(items[0].speaker, "Гермиона");
+  assert.equal(items[0].speakerConfidence, 0.96);
+});
+
+test("speaker disagreement between heuristic and NLP requires manual voice assignment", () => {
+  const chapter = "— Привет, Драко!";
+  const items = buildDialogueOnlyItems(chapter, () => ({
+    tokens: [{ sourceStart: 2, sourceEnd: 8 }],
+    segments: [
+      { spokenText: "Привет", sourceLine: chapter, speaker: "Гермиона", speakerConfidence: 0.96, speakerSource: "explicit-attribution", tokenIndices: [0] }
+    ],
+    unclassifiedSource: []
+  }), {
+    replicas: [{ text: "Привет, Драко!", start: 2, end: 16, speaker: "Драко" }]
+  });
+  assert.equal(items[0].speaker, null);
+  assert.equal(items[0].speakerConfidence, 0);
+  assert.match(items[0].suggestedSpeaker, /Гермиона.*Драко/);
+});
