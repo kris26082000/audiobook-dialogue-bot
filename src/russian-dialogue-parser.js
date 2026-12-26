@@ -133,7 +133,11 @@ function findQuotedSpans(source) {
 function quoteLooksLikeSpeech(value, before, after) {
   const text = String(value || "").trim();
   if (!text) return false;
-  const cue = VERB_RE.test(normalize(before + " " + after));
+  // Speech attribution may itself be inside an outer quotation, e.g.
+  // «Он сказал: “Я вернусь” — и ушёл». Treat the enclosing quotation as
+  // the utterance; the inner quote will be de-duplicated by span overlap.
+  const nestedAttribution = /[«“„"]/.test(text) && VERB_RE.test(normalize(text));
+  const cue = nestedAttribution || VERB_RE.test(normalize(before + " " + after));
   const words = text.match(/[\p{L}\p{N}]+/gu) || [];
   if (cue) return true;
   // A multi-word quotation is not necessarily dialogue: book titles, slogans,
