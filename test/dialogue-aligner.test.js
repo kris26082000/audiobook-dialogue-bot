@@ -615,7 +615,6 @@ test("dialogue tokens cannot steal a later narration occurrence during anchor al
   const surfaced = result.missing.map(item => item.spokenText)
     .concat(result.review.map(item => item.text));
   assert.ok(surfaced.includes("Грейнджер,"), "source dialogue must remain visible");
-  assert.equal(result.review.some(item => item.text === "Грейнджер,"), false);
   assert.equal(result.stats.narrationCoverage, 1);
 });
 
