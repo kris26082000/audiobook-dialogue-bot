@@ -54,3 +54,37 @@ test("rejects invalid line numbers and voices", () => {
   assert.throws(() => assignLineVoice([], 1, "Имя", { referenceId: "v" }), RangeError);
   assert.throws(() => assignLineVoice([{}], 1, "Имя", {}), TypeError);
 });
+
+test("preserves unclassified dash-led fragments as review-only candidates in source order", () => {
+  const items = buildDialogueOnlyItems("chapter", () => ({
+    tokens: [
+      { sourceStart: 10, sourceEnd: 15 },
+      { sourceStart: 40, sourceEnd: 44 }
+    ],
+    segments: [
+      { spokenText: "Вторая реплика", sourceLine: "— Вторая реплика", speaker: "Драко", speakerConfidence: 0.95, tokenIndices: [1] }
+    ],
+    unclassifiedSource: [
+      { text: "— Первая, возможно реплика", start: 5, end: 30, lineIndex: 1 }
+    ]
+  }));
+  assert.deepEqual(items.map(item => item.spokenText), ["Первая, возможно реплика", "Вторая реплика"]);
+  assert.equal(items[0].candidateOnly, true);
+  assert.equal(items[0].manualApproval, false);
+  assert.equal(items[1].candidateOnly, false);
+});
+
+test("review candidates must be accepted before voice assignment and can be skipped", () => {
+  const { acceptDialogueCandidate, skipDialogueItem } = require("../src/dialogue-review");
+  const items = buildDialogueOnlyItems("chapter", () => ({
+    segments: [],
+    unclassifiedSource: [{ text: "— Возможно реплика", start: 0, end: 20 }]
+  }));
+  assert.throws(() => assignLineVoice(items, 1, "Персонаж", { referenceId: "v" }), /Accept/);
+  acceptDialogueCandidate(items, 1);
+  assignLineVoice(items, 1, "Персонаж", { referenceId: "v" });
+  assert.equal(items[0].manualApproval, true);
+  assert.equal(items[0].speaker, "Персонаж");
+  skipDialogueItem(items, 1);
+  assert.equal(items[0].skipped, true);
+});
