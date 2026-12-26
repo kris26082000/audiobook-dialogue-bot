@@ -602,13 +602,13 @@ test("uses the narrated subject rather than the object of a turn-to action", () 
   assert.equal(parsed.segments[0].speaker, "Ургхарт");
 });
 
-test("resets narrated speaker context at a blank paragraph boundary", () => {
+test("resolves a pronoun from the preceding paragraph without blindly carrying a speaker", () => {
   const parsed = extractChapterDialogue([
     "Мальсибер стоял у бара.",
     "",
     "— Что? — спросил он."
   ].join("\n"));
-  assert.equal(parsed.segments[0].speaker, null);
+  assert.equal(parsed.segments[0].speaker, "Мальсибер");
 });
 
 test("keeps the paragraph speaker across intervening character narration", () => {
@@ -627,4 +627,32 @@ test("updates narrated speaker context when a new character becomes the grammati
     "— Что? — спросил он."
   ].join("\n"));
   assert.equal(parsed.segments[0].speaker, "Драко");
+});
+
+
+test("resolves a pronoun using the following paragraph when the attribution is not local", () => {
+  const parsed = extractChapterDialogue([
+    "— Что? — спросил он.",
+    "",
+    "Драко посмотрел на Гермиону."
+  ].join("\n"));
+  assert.equal(parsed.segments[0].speaker, "Драко");
+});
+
+test("does not guess when preceding and following paragraph context conflict", () => {
+  const parsed = extractChapterDialogue([
+    "Мальсибер стоял у бара.",
+    "",
+    "— Что? — спросил он.",
+    "",
+    "Драко посмотрел на Гермиону."
+  ].join("\n"));
+  assert.equal(parsed.segments[0].speaker, null);
+});
+
+test("assigns one speaker to every dialogue line in a paragraph despite intervening asides", () => {
+  const parsed = extractChapterDialogue([
+    "— Первая реплика, — сказал Мальсибер. Гермиона отвернулась к двери. — Вторая реплика, — продолжил он."
+  ].join("\n"));
+  assert.deepEqual(parsed.segments.map(item => item.speaker), ["Мальсибер", "Мальсибер"]);
 });
