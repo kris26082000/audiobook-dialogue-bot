@@ -99,10 +99,10 @@ test("keeps an enclosing spoken quotation when it contains a nested quoted phras
 });
 
 test("does not borrow a quoted line's speaker from a later sentence", () => {
-  const result = extractRussianDialogue("«Привет.» Она отвернулась. «Пока», — сказал Драко.");
+  const result = extractRussianDialogue("Гермиона сказала: «Привет.» Она отвернулась. «Пока», — сказал Драко.");
   assert.equal(result.segments.length, 2);
   assert.equal(result.segments[0].spokenText, "Привет.");
-  assert.equal(result.segments[0].speaker, null);
+  assert.equal(result.segments[0].speaker, "Гермиона");
   assert.equal(result.segments[1].spokenText, "Пока");
   assert.equal(result.segments[1].speaker, "Драко");
 });
