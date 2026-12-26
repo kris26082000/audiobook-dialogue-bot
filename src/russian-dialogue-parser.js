@@ -88,7 +88,7 @@ function deliveryFromContext(source, start, end) {
     source.lastIndexOf("?", start - 1), source.lastIndexOf("…", start - 1),
     source.lastIndexOf("\n", start - 1), source.lastIndexOf("\r", start - 1)
   ];
-  const left = Math.max(0, ...leftCandidates) + 1;
+  const left = Math.max(-1, ...leftCandidates) + 1;
   const rightCandidates = [".", "!", "?", "…", "\n", "\r"]
     .map(marker => source.indexOf(marker, end)).filter(index => index >= 0);
   const right = rightCandidates.length ? Math.min(...rightCandidates) : source.length;
