@@ -8,7 +8,8 @@ const {
   listItemsNeedingVoice,
   assignLineVoice,
   approveDialogueItems,
-  assertDialogueReviewReady
+  assertDialogueReviewReady,
+  addDialogueLine
 } = require("../src/dialogue-review");
 
 test("builds ordered dialogue-only items and leaves uncertain speakers unresolved", () => {
@@ -91,4 +92,27 @@ test("assembly readiness fails closed for unreviewed spans, missing clips, or un
   assert.throws(() => assertDialogueReviewReady({ ...base, review: [{ text: "maybe dialogue" }] }), /human review/i);
   assert.throws(() => assertDialogueReviewReady({ missing: [{ segments: [{ audioKey: null, approved: false }] }], review: [] }), /not been generated/i);
   assert.throws(() => assertDialogueReviewReady({ missing: [{ segments: [{ audioKey: "clip.mp3", approved: false }] }], review: [] }), /not been approved/i);
+});
+
+test("manually promotes a missed source fragment into the correct dialogue order", () => {
+  const items = [
+    { number: 1, spokenText: "Первая.", sourceStart: 10, segments: [] },
+    { number: 2, spokenText: "Третья.", sourceStart: 50, segments: [] }
+  ];
+  const review = [
+    { text: "— Вторая.", sourceStart: 30, sourceEnd: 40, reason: "Possible dialogue" }
+  ];
+  const added = addDialogueLine(items, review, 1, "Гермиона", "Вторая.");
+  assert.equal(items.length, 3);
+  assert.deepEqual(items.map(item => item.spokenText), ["Первая.", "Вторая.", "Третья."]);
+  assert.equal(items[1].number, 2);
+  assert.equal(added.speaker, "Гермиона");
+  assert.equal(review.length, 0);
+});
+
+test("manual dialogue promotion requires exact text and a speaker or unknown marker", () => {
+  const items = [];
+  const review = [{ text: "— Возможно." }];
+  assert.throws(() => addDialogueLine(items, review, 1, "?", ""), /exact spoken line/i);
+  assert.throws(() => addDialogueLine(items, review, 1, "", "Возможно."), /speaker name/i);
 });
