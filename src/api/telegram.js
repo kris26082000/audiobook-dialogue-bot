@@ -80,6 +80,30 @@ async function send(chatId, text) {
     reply_markup: BOT_KEYBOARD
   });
 }
+
+async function sendLong(chatId, value, limit = 3600) {
+  const text = String(value || "");
+  const chunks = [];
+  let current = "";
+  for (const paragraph of text.split("\n")) {
+    const candidate = current ? current + "\n" + paragraph : paragraph;
+    if (candidate.length <= limit) {
+      current = candidate;
+      continue;
+    }
+    if (current) chunks.push(current);
+    current = "";
+    let rest = paragraph;
+    while (rest.length > limit) {
+      chunks.push(rest.slice(0, limit));
+      rest = rest.slice(limit);
+    }
+    current = rest;
+  }
+  if (current) chunks.push(current);
+  for (const chunk of chunks) await send(chatId, chunk);
+  return chunks.length;
+}
 async function configureBotCommands() {
   try { await telegramCall("setMyCommands", { commands: BOT_COMMANDS }); }
   catch (error) { console.error("Could not configure Telegram command menu", error.message); }
@@ -2112,18 +2136,22 @@ module.exports = async (req, res) => {
       const report = items.map((item, index) =>
         (index + 1) + ". " + (item.speaker || item.suggestedSpeaker || "Говорящий не определён") +
         (item.speaker ? "" : " — нужна проверка говорящего") +
-        "\n" + item.spokenText.slice(0, 260)
+        (item.speakerConfidence ? " (" + Math.round(item.speakerConfidence * 100) + "%)" : "") +
+        "\n" + item.spokenText +
+        "\nПодача: " + item.deliveryDirection
       );
       const audit = dialogueReview.extractionAudit;
-      const reviewNote = dialogueReview.review.length
-        ? "\nФрагментов, которые нужно проверить вручную: " + dialogueReview.review.length + "."
-        : "";
-      await send(chatId, "Из текста выделено реплик: " + items.length +
+      const header = "Из текста выделено реплик: " + items.length +
         ". Без назначенного голоса: " + pending.length +
         (audit ? ". Неуверенных говорящих: " + audit.unresolvedSpeakerCount : "") +
-        reviewNote +
-        ".\n\nСписок ниже. Для выбора голосов нажми «Назначить голоса».\n\n" +
-        report.join("\n\n").slice(0, 3400));
+        (dialogueReview.review.length ? ". Фрагментов для ручной проверки: " + dialogueReview.review.length : "") +
+        ".\n\nСписок реплик. Для выбора голосов нажми «Назначить голоса».\n\n";
+      const reviewReport = dialogueReview.review.slice(0, 12).map((fragment, index) =>
+        "Проверить фрагмент " + (index + 1) + ": " + String(fragment.text || "").slice(0, 260) +
+        (fragment.reason ? "\nПричина: " + fragment.reason : "")
+      );
+      await sendLong(chatId, header + report.join("\n\n") +
+        (reviewReport.length ? "\n\nФРАГМЕНТЫ ДЛЯ РУЧНОЙ ПРОВЕРКИ\n\n" + reviewReport.join("\n\n") : ""));
       return res.status(200).send("ok");
     }
     if (text === "/pendingvoices") {
