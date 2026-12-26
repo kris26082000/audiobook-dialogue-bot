@@ -485,3 +485,25 @@ test("keeps an actual utterance after a dash eligible for dialogue extraction", 
   assert.equal(parsed.segments.length, 1);
   assert.equal(parsed.segments[0].spokenText, "Драко, пожалуйста.");
 });
+
+test("delivery direction combines fear, speech pacing and question intonation", () => {
+  const parsed = extractChapterDialogue("— Ты серьёзно? — спросила Гермиона, дрожа от страха.");
+  assert.equal(parsed.segments.length, 1);
+  assert.match(parsed.segments[0].deliveryDirection, /тревогой или страхом/);
+  assert.match(parsed.segments[0].deliveryDirection, /вопросительной интонацией/);
+});
+
+test("delivery direction identifies anger, shouting and emotional punctuation", () => {
+  const parsed = extractChapterDialogue("— Убирайся! — крикнул Мальсибер сердито.");
+  assert.equal(parsed.segments.length, 1);
+  assert.match(parsed.segments[0].deliveryDirection, /Громко и резко/);
+  assert.match(parsed.segments[0].deliveryDirection, /раздражением или гневом/);
+});
+
+test("delivery direction identifies sadness, whisper and unfinished thought", () => {
+  const parsed = extractChapterDialogue("— Я не вернусь… — прошептала Гермиона грустно.");
+  assert.equal(parsed.segments.length, 1);
+  assert.match(parsed.segments[0].deliveryDirection, /шёпотом/);
+  assert.match(parsed.segments[0].deliveryDirection, /грустью/);
+  assert.match(parsed.segments[0].deliveryDirection, /недосказанности/);
+});
