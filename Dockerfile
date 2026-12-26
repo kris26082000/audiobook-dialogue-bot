@@ -24,6 +24,7 @@ COPY . .
 
 # Fail the image build if Node tests, the Russian model, or the upstream extractor fail.
 RUN npm test
+RUN node -e "require(\'./src/api/telegram\')"
 RUN python dialogue_engine/smoke_test.py
 
 EXPOSE 3000
