@@ -2123,15 +2123,37 @@ module.exports = async (req, res) => {
       await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
       const assignments = await getVoiceAssignments(chatId);
       const pending = listItemsNeedingVoice(items, assignments, findCharacterVoice);
-      const report = items.map((item, index) =>
-        (index + 1) + ". " + (item.speaker || item.suggestedSpeaker || "Говорящий не определён") +
+      const confirmedCount = items.filter(item => !item.candidateOnly && !item.skipped).length;
+      const candidateCount = items.filter(item => item.candidateOnly && !item.skipped).length;
+      const report = items.map(item =>
+        item.number + ". " + (item.candidateOnly ? "[КАНДИДАТ — ПРОВЕРЬ] " : "") +
+        (item.speaker || item.suggestedSpeaker || "Говорящий не определён") +
         (item.speaker ? "" : " — нужна проверка говорящего") +
         "\n" + item.spokenText.slice(0, 260)
       );
-      await send(chatId, "Из текста выделено реплик: " + items.length +
+      await sendLongMessage(chatId, "Подтверждённых реплик: " + confirmedCount +
+        ". Кандидатов для ручной проверки: " + candidateCount +
         ". Без назначенного голоса: " + pending.length +
-        ".\n\nСписок ниже. Для выбора голосов нажми «Назначить голоса».\n\n" +
-        report.join("\n\n").slice(0, 3400));
+        ".\n\nКандидатов подтверди /acceptdialogue номер или исключи /skipdialogue номер. Голоса — кнопка «Назначить голоса».\n\n" +
+        report.join("\n\n"));
+      return res.status(200).send("ok");
+    }
+    if (/^\/acceptdialogue(?:@\w+)?\s+\d+$/i.test(text)) {
+      const number = Number(text.match(/\d+$/)[0]);
+      const review = await readJson("dialogue-only/" + chatId + "/active.json");
+      if (!review || !Array.isArray(review.missing)) throw new Error("Сначала выполни /dialogue.");
+      acceptDialogueCandidate(review.missing, number);
+      await saveJson("dialogue-only/" + chatId + "/active.json", review);
+      await send(chatId, "Кандидат " + number + " принят как реплика. Теперь назначь говорящего и голос через /setlinevoice " + number + " | имя | номер_голоса.");
+      return res.status(200).send("ok");
+    }
+    if (/^\/skipdialogue(?:@\w+)?\s+\d+$/i.test(text)) {
+      const number = Number(text.match(/\d+$/)[0]);
+      const review = await readJson("dialogue-only/" + chatId + "/active.json");
+      if (!review || !Array.isArray(review.missing)) throw new Error("Сначала выполни /dialogue.");
+      skipDialogueItem(review.missing, number);
+      await saveJson("dialogue-only/" + chatId + "/active.json", review);
+      await send(chatId, "Фрагмент " + number + " исключён из диалогов и не попадёт в озвучку.");
       return res.status(200).send("ok");
     }
     if (text === "/pendingvoices") {
@@ -2149,10 +2171,10 @@ module.exports = async (req, res) => {
       const report = pending.map(item =>
         item.number + ". " + item.speaker + "\n" + item.text.slice(0, 220)
       ).join("\n\n");
-      await send(chatId, "Реплики, которым нужно назначить голос: " + pending.length +
+      await sendLongMessage(chatId, "Реплики, которым нужно назначить голос: " + pending.length +
         "\n\nОткрой каталог командой /voices, затем назначай: " +
         "/setlinevoice номер | имя персонажа | номер_голоса_из_каталога.\n\n" +
-        report.slice(0, 3300));
+        report);
       return res.status(200).send("ok");
     }
     if (/^\/voices(?:@\w+)?(?:\s|$)/i.test(text)) {
