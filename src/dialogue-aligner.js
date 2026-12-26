@@ -130,10 +130,61 @@ function explicitSpeakerFromAttribution(value) {
   return null;
 }
 
-function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarration = [], recentNarrationSpeaker = null) {
+
+function paragraphSpeakerEvidence(value) {
+  const text = String(value || "");
+  const explicit = new Set();
+  for (const fragment of text.split(/(?<=[.!?…])\s+|[—–]/u)) {
+    const speaker = explicitSpeakerFromAttribution(fragment);
+    if (speaker) explicit.add(speaker);
+  }
+  if (explicit.size === 1) return [...explicit][0];
+  if (explicit.size > 1) return null;
+  return lastNarratedActorName(text);
+}
+
+function resolveSurroundingParagraphSpeaker(currentAside, previousParagraphs = [], followingParagraphs = []) {
+  const asideText = String(currentAside || "");
+  const cue = asideText.match(/(?:(?<![\p{L}\p{N}])(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула|продолжил|продолжила|добавил|добавила|усмехнулся|усмехнулась)(?![\p{L}\p{N}])\s+(он|она)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])(он|она)(?![\p{L}\p{N}])\s+(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула))/iu);
+  if (!cue) return null;
+  const pronoun = cue[1] || cue[2];
+  const compatible = speaker => {
+    if (!speaker) return false;
+    const femaleNames = new Set(["Гермиона", "Эсма"]);
+    return pronoun === "она" ? femaleNames.has(speaker) : !femaleNames.has(speaker);
+  };
+
+  const nearest = paragraphs => {
+    for (const paragraph of paragraphs) {
+      const speaker = paragraphSpeakerEvidence(paragraph);
+      if (speaker) return compatible(speaker) ? speaker : null;
+    }
+    return null;
+  };
+  const previous = nearest(previousParagraphs);
+  const following = nearest(followingParagraphs);
+
+  if (previous && following) {
+    return previous === following
+      ? { speaker: previous, confidence: 0.94, source: "surrounding-paragraphs-agree" }
+      : { speaker: null, confidence: 0, source: "conflicting-surrounding-paragraphs" };
+  }
+  if (previous) return { speaker: previous, confidence: 0.91, source: "preceding-paragraph-context" };
+  if (following) return { speaker: following, confidence: 0.91, source: "following-paragraph-context" };
+  return null;
+}
+
+function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarration = [], recentNarrationSpeaker = null, surroundingParagraphs = {}) {
   const asideText = asides.join(" ");
   const explicit = explicitSpeakerFromAttribution(asideText);
   if (explicit) return { speaker: explicit, confidence: 0.99, source: "explicit-attribution" };
+
+  const paragraphContext = resolveSurroundingParagraphSpeaker(
+    asideText,
+    surroundingParagraphs.previous || [],
+    surroundingParagraphs.following || []
+  );
+  if (paragraphContext) return paragraphContext;
 
   // A following author sentence can identify the otherwise generic "man".
   // In this chapter the sentence immediately after "отмахнулся мужчина"
@@ -326,6 +377,23 @@ function extractChapterDialogue(chapterText) {
   const inventory = inventorySourceText(sourceText);
   assertInventoryCoverage(sourceText, inventory);
   const lines = sourceText.split(/\r\n|\n|\r/);
+  const paragraphIndexByLine = [];
+  const paragraphs = [];
+  let paragraphIndex = -1;
+  let inParagraph = false;
+  for (let index = 0; index < lines.length; index++) {
+    if (!lines[index].trim()) {
+      inParagraph = false;
+      continue;
+    }
+    if (!inParagraph) {
+      paragraphIndex++;
+      paragraphs[paragraphIndex] = "";
+      inParagraph = true;
+    }
+    paragraphIndexByLine[index] = paragraphIndex;
+    paragraphs[paragraphIndex] += (paragraphs[paragraphIndex] ? " " : "") + lines[index].trim();
+  }
   const tokens = [];
   const segments = [];
   let lastSpeaker = null;
@@ -377,6 +445,7 @@ function extractChapterDialogue(chapterText) {
       lastSpeaker = null;
       lastNonHero = null;
       previousNarration = [];
+      recentNarrationSpeaker = null;
       continue;
     }
     const standaloneDash = /^\s*[—–]\s*$/u.test(line);
@@ -478,7 +547,12 @@ function extractChapterDialogue(chapterText) {
       const inheritFutureSpeaker = !continuesAttributedTurn && !nextAsideIdentifiesSpeaker &&
         futureExplicitSpeaker && !interveningAttribution;
       const localAsides = nextAside && !continuesAttributedTurn ? [nextAside] : [];
-      const inferred = inferSpeaker(localAsides, context, lastSpeaker, lastNonHero, followingNarration, recentNarrationSpeaker);
+      const currentParagraphIndex = paragraphIndexByLine[lineIndex];
+    const surroundingParagraphs = {
+      previous: paragraphs.slice(Math.max(0, currentParagraphIndex - 2), currentParagraphIndex).reverse(),
+      following: paragraphs.slice(currentParagraphIndex + 1, currentParagraphIndex + 3)
+    };
+    const inferred = inferSpeaker(localAsides, context, lastSpeaker, lastNonHero, followingNarration, recentNarrationSpeaker, surroundingParagraphs);
       const hasNewExplicitAttribution = Boolean(nextAsideIdentifiesSpeaker && explicitSpeakerFromAttribution(nextAside));
       const resolved = hasNewExplicitAttribution
         ? { speaker: explicitSpeakerFromAttribution(nextAside), confidence: 0.95, source: "explicit-attribution" }
