@@ -585,8 +585,8 @@ function extractChapterDialogue(chapterText) {
       const localAsides = nextAside && !continuesAttributedTurn ? [nextAside] : [];
       const currentParagraphIndex = paragraphIndexByLine[lineIndex];
     const surroundingParagraphs = {
-      previous: paragraphs.slice(Math.max(0, currentParagraphIndex - 4), currentParagraphIndex).reverse(),
-      following: paragraphs.slice(currentParagraphIndex + 1, currentParagraphIndex + 5)
+      previous: paragraphs.slice(Math.max(0, currentParagraphIndex - 6), currentParagraphIndex).reverse(),
+      following: paragraphs.slice(currentParagraphIndex + 1, currentParagraphIndex + 7)
     };
     const inferred = inferSpeaker(localAsides, context, lastSpeaker, lastNonHero, followingNarration, recentNarrationSpeaker, surroundingParagraphs);
       const hasNewExplicitAttribution = Boolean(nextAsideIdentifiesSpeaker && explicitSpeakerFromAttribution(nextAside));
