@@ -4,7 +4,8 @@ function buildDialogueOnlyReview(chapterText, extractChapterDialogue) {
   if (typeof extractChapterDialogue !== "function") {
     throw new TypeError("A dialogue parser is required.");
   }
-  const source = String(chapterText || "").replace(/^\uFEFF/u;
+  const rawSource = String(chapterText || "");
+  const source = rawSource.charCodeAt(0) === 0xFEFF ? rawSource.slice(1) : rawSource;
   const parsed = extractChapterDialogue(source);
   const segments = Array.isArray(parsed?.segments) ? parsed.segments : [];
   const items = segments.map((segment, index) => {
