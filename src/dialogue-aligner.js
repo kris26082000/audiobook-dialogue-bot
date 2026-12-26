@@ -757,15 +757,35 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
       continue;
     }
 
-    // A partially matched parser-classified utterance must not disappear:
-    // at the beginning of a chapter, common words can match unrelated later
-    // narration in the global LCS. Keep it visible for manual verification,
-    // while still preventing automatic generation from an ambiguous alignment.
+    // A few isolated/common words can be matched to unrelated later narration
+    // by the global LCS, especially for opening dialogue. Only suppress a
+    // partial-overlap line when at least three consecutive source words map to
+    // consecutive ASR words and the overall overlap is substantial.
+    let longestMatchedRun = 0;
+    let currentMatchedRun = 0;
+    let previousSourceIndex = -2;
+    let previousTranscriptIndex = -2;
+    for (const sourceIndex of indices) {
+      const transcriptIndex = matched[sourceIndex];
+      if (transcriptIndex >= 0) {
+        currentMatchedRun = sourceIndex === previousSourceIndex + 1 &&
+          transcriptIndex === previousTranscriptIndex + 1
+          ? currentMatchedRun + 1 : 1;
+        longestMatchedRun = Math.max(longestMatchedRun, currentMatchedRun);
+        previousSourceIndex = sourceIndex;
+        previousTranscriptIndex = transcriptIndex;
+      } else {
+        currentMatchedRun = 0;
+        previousSourceIndex = -2;
+        previousTranscriptIndex = -2;
+      }
+    }
     if (ratio > 0.22) {
+      if (ratio >= 0.4 && longestMatchedRun >= 3) continue;
       review.push({
         text: segment.spokenText,
         speaker: segment.speaker || null,
-        reason: "Часть слов реплики совпала с расшифровкой, но совпадение неполное. Возможно, отдельные слова случайно сопоставились с более поздним повествованием; проверьте, действительно ли реплика пропущена."
+        reason: "С расшифровкой совпали только отдельные слова или короткий фрагмент. Они могли случайно сопоставиться с более поздним повествованием; проверьте, действительно ли реплика пропущена."
       });
       continue;
     }
