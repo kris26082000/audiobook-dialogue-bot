@@ -699,11 +699,19 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
       nextWordIndex
     };
 
-    if (!segment.speaker || segment.speakerConfidence < 0.85) {
+    const groundedSpeakerSources = new Set([
+      "explicit-attribution",
+      "following-turn-explicit-attribution",
+      "same-speaker-after-attribution"
+    ]);
+    const speakerIsGrounded = Boolean(segment.speaker) &&
+      groundedSpeakerSources.has(segment.speakerSource) &&
+      segment.speakerConfidence >= 0.9;
+
+    if (!speakerIsGrounded) {
       review.push({
         text: segment.spokenText,
-        speaker: segment.speaker,
-        reason: "Говорящий не определён достаточно уверенно; реплика оставлена на проверку, чтобы не назначить чужой голос."
+        reason: "В тексте нет достаточно явного указания на говорящего. Назначьте персонажа вручную перед генерацией голоса."
       });
       continue;
     }
