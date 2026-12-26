@@ -52,6 +52,12 @@ test("does not confidently invent a speaker for a generic unidentified person", 
   assert.equal(result.segments[0].speakerConfidence, 0);
 });
 
+test("derives emotional delivery from explicit narration cues", () => {
+  const result = extractRussianDialogue("«Уходи отсюда», — прорычал Драко, яростно сжимая кулаки.");
+  assert.equal(result.segments.length, 1);
+  assert.match(result.segments[0].deliveryDirection, /гневом и напряжением/);
+});
+
 test("keeps dash dialogue and does not duplicate text inside quotation marks", () => {
   const text = "— Привет, — сказала Гермиона.\nОн улыбнулся.";
   const result = extractRussianDialogue(text);
