@@ -39,7 +39,8 @@ function adaptTtcDialogue(sourceText, ttcResult, fallbackParser) {
       sourceLine: source.slice(start, end),
       sourceStart: start,
       sourceEnd: end,
-      speaker: replica.speaker || null,
+      speaker: replica.speakerCanonical || replica.speaker || null,
+      speakerLabel: replica.speaker || null,
       speakerConfidence: Number(replica.speakerConfidence || 0),
       speakerSource: replica.speakerSource || "ttc-unresolved",
       deliveryDirection: replica.deliveryDirection || "Естественно и разговорно, без излишней театральности."
