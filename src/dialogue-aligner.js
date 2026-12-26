@@ -157,13 +157,17 @@ function resolveSurroundingParagraphSpeaker(currentAside, previousParagraphs = [
   const nearest = paragraphs => {
     for (const paragraph of paragraphs) {
       const speaker = paragraphSpeakerEvidence(paragraph);
-      if (speaker) return compatible(speaker) ? speaker : null;
+      if (speaker) return speaker;
     }
     return null;
   };
   const previous = nearest(previousParagraphs);
   const following = nearest(followingParagraphs);
-
+  const anyContext = Boolean(previous || following);
+  if (!anyContext) return null;
+  if ((previous && !compatible(previous)) || (following && !compatible(following))) {
+    return { speaker: null, confidence: 0, source: "pronoun-context-gender-conflict" };
+  }
   if (previous && following) {
     return previous === following
       ? { speaker: previous, confidence: 0.94, source: "surrounding-paragraphs-agree" }
