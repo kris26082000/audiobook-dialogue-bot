@@ -14,6 +14,7 @@ const { parseSelectionSpec, applySelection, setAllSelection, resetSelection } = 
 const { parseSpeakerCorrections, applySpeakerCorrections } = require("../speaker-corrections");
 const { calculateInsertionPauses, validateAssemblyClips } = require("../assembly-quality");
 const { buildDialogueOnlyItems, listItemsNeedingVoice, assignLineVoice, acceptDialogueCandidate, skipDialogueItem } = require("../dialogue-review");
+const { extractWithTtc } = require("../ttc-bridge");
 const execFileAsync = promisify(execFile);
 let ffmpegPath = null;
 try {
@@ -1658,6 +1659,52 @@ async function assembleDialogueOnlyClips(chatId, dialogueReview) {
   }
 }
 
+async function prepareDialogueOnlyReview(chatId, chapterText) {
+  let ttcResult = null;
+  let parserWarning = "";
+  try {
+    ttcResult = await extractWithTtc(chapterText);
+    if (!Array.isArray(ttcResult.replicas) || !ttcResult.replicas.length) {
+      parserWarning = "TTC не нашёл реплик в этом тексте; использован резервный разбор. Проверь форматирование главы.";
+    }
+  } catch (error) {
+    parserWarning = "Русский NLP-движок TTC недоступен: " + String(error.message || error).slice(0, 220) +
+      ". Использован резервный разбор; спорные места помечены для ручной проверки.";
+    console.error("TTC extraction failed; using heuristic fallback", error.message);
+  }
+
+  const items = buildDialogueOnlyItems(chapterText, extractChapterDialogue, ttcResult);
+  if (!items.length) throw new Error("Не удалось выделить реплики. Проверь, что в главе используется прямая речь (тире или кавычки).");
+  const dialogueReview = {
+    mode: "dialogue-only",
+    createdAt: new Date().toISOString(),
+    sourceChars: chapterText.length,
+    parserEngine: ttcResult && ttcResult.replicas?.length ? "ttc+heuristic-crosscheck" : "heuristic-fallback",
+    parserWarning,
+    missing: items,
+    review: []
+  };
+  await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
+  const assignments = await getVoiceAssignments(chatId);
+  const pending = listItemsNeedingVoice(items, assignments, findCharacterVoice);
+  const confirmedCount = items.filter(item => !item.candidateOnly && !item.skipped).length;
+  const candidateCount = items.filter(item => item.candidateOnly && !item.skipped).length;
+  const report = items.map(item =>
+    item.number + ". " + (item.candidateOnly ? "[КАНДИДАТ — ПРОВЕРЬ] " : "") +
+    (item.speaker || item.suggestedSpeaker || "Говорящий не определён") +
+    (item.speaker ? "" : " — нужна проверка говорящего") +
+    "\n" + item.spokenText.slice(0, 260)
+  );
+  const intro = "Анализ главы завершён. Подтверждённых реплик: " + confirmedCount +
+    ". Кандидатов для ручной проверки: " + candidateCount +
+    ". Без назначенного голоса: " + pending.length + ".";
+  const warning = parserWarning ? "\n\nВнимание: " + parserWarning : "";
+  await sendLongMessage(chatId, intro + warning +
+    "\n\nКандидатов подтверди /acceptdialogue номер или исключи /skipdialogue номер. Голоса — кнопка «Назначить голоса».\n\n" +
+    report.join("\n\n"));
+  return dialogueReview;
+}
+
 async function runAssembly(chatId) {
   const job = await readJson("jobs/" + chatId + "/active.json");
   if (!job || job.status !== "done" || !job.audioKey) {
@@ -2110,32 +2157,7 @@ module.exports = async (req, res) => {
     if (text === "/dialogue") {
       const chapterBytes = await storageRequest("GET", "projects/" + chatId + "/chapter.txt");
       if (!chapterBytes) throw new Error("Сначала отправь полный текст главы файлом .txt или сообщением.");
-      const chapterText = chapterBytes.toString("utf8");
-      const items = buildDialogueOnlyItems(chapterText, extractChapterDialogue);
-      if (!items.length) throw new Error("В тексте не удалось найти реплики с тире. Проверь формат главы.");
-      const dialogueReview = {
-        mode: "dialogue-only",
-        createdAt: new Date().toISOString(),
-        sourceChars: chapterText.length,
-        missing: items,
-        review: []
-      };
-      await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
-      const assignments = await getVoiceAssignments(chatId);
-      const pending = listItemsNeedingVoice(items, assignments, findCharacterVoice);
-      const confirmedCount = items.filter(item => !item.candidateOnly && !item.skipped).length;
-      const candidateCount = items.filter(item => item.candidateOnly && !item.skipped).length;
-      const report = items.map(item =>
-        item.number + ". " + (item.candidateOnly ? "[КАНДИДАТ — ПРОВЕРЬ] " : "") +
-        (item.speaker || item.suggestedSpeaker || "Говорящий не определён") +
-        (item.speaker ? "" : " — нужна проверка говорящего") +
-        "\n" + item.spokenText.slice(0, 260)
-      );
-      await sendLongMessage(chatId, "Подтверждённых реплик: " + confirmedCount +
-        ". Кандидатов для ручной проверки: " + candidateCount +
-        ". Без назначенного голоса: " + pending.length +
-        ".\n\nКандидатов подтверди /acceptdialogue номер или исключи /skipdialogue номер. Голоса — кнопка «Назначить голоса».\n\n" +
-        report.join("\n\n"));
+      await prepareDialogueOnlyReview(chatId, chapterBytes.toString("utf8"));
       return res.status(200).send("ok");
     }
     if (/^\/acceptdialogue(?:@\w+)?\s+\d+$/i.test(text)) {
@@ -2838,13 +2860,15 @@ module.exports = async (req, res) => {
       const chapterBytes = await downloadTelegramFile(message.document.file_id);
       if (chapterBytes.length > 500000) throw new Error("Текст главы слишком большой (максимум 500 КБ).");
       await uploadToYandex("projects/" + chatId + "/chapter.txt", chapterBytes, "text/plain; charset=utf-8");
-      await send(chatId, "Текст главы сохранён (" + chapterBytes.length + " байт). После распознавания аудио выполни /align.");
+      await send(chatId, "Текст главы сохранён. Начинаю разбор реплик…");
+      await prepareDialogueOnlyReview(chatId, chapterBytes.toString("utf8"));
       return res.status(200).send("ok");
     }
     if (message.text && text && !text.startsWith("/")) {
       if (Buffer.byteLength(text, "utf8") > 500000) throw new Error("Текст главы слишком большой (максимум 500 КБ).");
       await uploadToYandex("projects/" + chatId + "/chapter.txt", Buffer.from(text, "utf8"), "text/plain; charset=utf-8");
-      await send(chatId, "Текст главы сохранён (" + text.length + " символов). Для извлечения реплик без аудио выполни /dialogue.");
+      await send(chatId, "Текст главы сохранён. Начинаю разбор реплик…");
+      await prepareDialogueOnlyReview(chatId, text);
       return res.status(200).send("ok");
     }
 
