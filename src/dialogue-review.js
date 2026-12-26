@@ -67,6 +67,7 @@ function buildDialogueOnlyItems(chapterText, extractChapterDialogue, ttcResult =
         sourceStart: start,
         sourceEnd: end,
         speaker: trustedSpeaker,
+        suggestedSpeaker,
         speakerConfidence: conflict ? 0 : (trustedSpeaker ? Number(matched.speakerConfidence) : (ttcSpeaker ? 0.65 : 0)),
         speakerSource: conflict ? "heuristic-ttc-disagreement" :
           (trustedSpeaker ? (matched.speakerSource || "heuristic-explicit") : (ttcSpeaker ? "ttc-spacy-suggestion" : "unresolved")),
