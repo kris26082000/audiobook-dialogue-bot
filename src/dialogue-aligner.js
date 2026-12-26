@@ -156,10 +156,10 @@ function resolveSurroundingParagraphSpeaker(currentAside, surroundingParagraphs 
   const asideText = String(currentAside || "");
   const cue = asideText.match(/(?:(?<![\p{L}\p{N}])(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула|продолжил|продолжила|добавил|добавила|усмехнулся|усмехнулась)(?![\p{L}\p{N}])\s+(он|она)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])(он|она)(?![\p{L}\p{N}])\s+(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула|коснулся|провел|провёл|дотронулся|обнял|поднял|качнул))/iu);
   const genericMaleCue = /(?:(?:мужчина|парень)[^.!?]{0,80}(?:качнул|пожал|отмахнулся|ответил|спросил|сказал|усмехнулся)|(?:качнул|пожал|отмахнулся|ответил|спросил|сказал|усмехнулся)[^.!?]{0,80}(?:мужчина|парень))/iu.test(asideText);
-  if (!cue && !genericMaleCue) return null;
-  const pronoun = cue ? (cue[1] || cue[2]) : "он";
+  const pronoun = cue ? (cue[1] || cue[2]) : (genericMaleCue ? "он" : null);
   const compatible = speaker => {
     if (!speaker) return false;
+    if (!pronoun) return true;
     const femaleNames = new Set(["Гермиона", "Эсма"]);
     return pronoun === "она" ? femaleNames.has(speaker) : !femaleNames.has(speaker);
   };
@@ -170,6 +170,7 @@ function resolveSurroundingParagraphSpeaker(currentAside, surroundingParagraphs 
       ? { speaker: currentSpeaker, confidence: 0.96, source: "same-paragraph-explicit-context" }
       : { speaker: null, confidence: 0, source: "pronoun-context-gender-conflict" };
   }
+  if (!cue && !genericMaleCue) return null;
 
   const nearestCompatible = paragraphs => {
     let firstIncompatible = null;
