@@ -950,7 +950,13 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
       : 0;
     const matchDensity = matchedCount / Math.max(1, transcriptSpan);
     const hasLocalNarrationAnchor = previousNarrationAnchor >= 0 || nextNarrationAnchor < m;
-    const compactLocalMatch = hasLocalNarrationAnchor && (
+    const edgeDistance = Math.max(12, candidateTokens.length * 3);
+    const nearAudioEdge = previousNarrationAnchor < 0
+      ? (!localMatchedTranscriptIndexes.length || localMatchedTranscriptIndexes[0] <= edgeDistance)
+      : nextNarrationAnchor >= m
+        ? (!localMatchedTranscriptIndexes.length || m - 1 - localMatchedTranscriptIndexes[localMatchedTranscriptIndexes.length - 1] <= edgeDistance)
+        : true;
+    const compactLocalMatch = hasLocalNarrationAnchor && nearAudioEdge && (
       matchedCount >= 3
         ? transcriptSpan <= Math.max(6, Math.ceil(indices.length * 1.6)) && matchDensity >= 0.6
         : matchedCount === indices.length && transcriptSpan <= Math.max(4, indices.length * 2)
@@ -1097,7 +1103,7 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
     missing,
     review,
     timingConflicts: 0,
-    method: "monotonic-lcs-v1",
+    method: "narration-first-local-lcs-v2",
     stats: {
       chapterTokens: n,
       transcriptWords: m,
