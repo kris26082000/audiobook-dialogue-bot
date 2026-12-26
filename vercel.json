@@ -1,8 +1,8 @@
 {
   "installCommand": "npm install --include=prod --foreground-scripts",
   "functions": {
-    "src/api/telegram.js": {
-      "includeFiles": "**/node_modules/ffmpeg-static/**"
+    "api/telegram.js": {
+      "includeFiles": "node_modules/ffmpeg-static/**"
     }
   }
 }
