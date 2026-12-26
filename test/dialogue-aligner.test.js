@@ -485,3 +485,22 @@ test("keeps an actual utterance after a dash eligible for dialogue extraction", 
   assert.equal(parsed.segments.length, 1);
   assert.equal(parsed.segments[0].spokenText, "Драко, пожалуйста.");
 });
+
+
+test("silently excludes dialogue-looking fragments when a substantial part already appears in narration ASR", () => {
+  const chapter = [
+    "Она вошла в комнату.",
+    "— Это был очень долгий и странный вечер, — сказала Гермиона.",
+    "— спросил кто-то сбоку.",
+    "Она закрыла дверь."
+  ].join("\\n");
+  const transcript = words(
+    "Она вошла в комнату. Это был очень долгий. сказала Гермиона. спросил кто-то сбоку. Она закрыла дверь."
+  );
+
+  const result = alignChapterToTranscript(chapter, transcript);
+  const allReviewText = result.review.map(item => item.text).join(" ");
+  assert.equal(result.missing.length, 0);
+  assert.doesNotMatch(allReviewText, /Часть слов реплики уже совпала/i);
+  assert.doesNotMatch(allReviewText, /спросил кто-то сбоку/i);
+});
