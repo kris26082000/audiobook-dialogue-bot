@@ -125,6 +125,21 @@ test("keeps all dialogue turns as separate missing candidates across inline asid
   assert.ok(result.missing[0].insertAtMs < result.missing[1].insertAtMs);
 });
 
+test("keeps an opening dialogue line in review when a common word matches later narration", () => {
+  const chapter = [
+    "— Да, я согласен, — сказал Драко.",
+    "Гермиона вошла в комнату.",
+    "Гермиона закрыла дверь."
+  ].join("\n");
+  const transcript = words("Гермиона вошла в комнату. Да. Гермиона закрыла дверь.");
+  const result = alignChapterToTranscript(chapter, transcript);
+  assert.ok(!result.missing.some(item => item.spokenText === "Да, я согласен,"));
+  assert.ok(result.review.some(item =>
+    item.text === "Да, я согласен," &&
+    /совпала с расшифровкой|совпадение неполное/.test(item.reason)
+  ));
+});
+
 test("accepts an opening em dash on a separate line in exported text", () => {
   const parsed = extractChapterDialogue([
     "Она вошла в комнату.",
