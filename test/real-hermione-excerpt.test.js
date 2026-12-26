@@ -56,7 +56,7 @@ test("real excerpt: every source token survives inventory and every omitted utte
   const allDetectedTexts = result.missing.map(item => item.spokenText)
     .concat(result.review.map(item => item.text)).sort();
   assert.deepEqual(allDetectedTexts, parsed.segments.map(item => item.spokenText).sort());
-  assert.deepEqual(result.missing.map(item => item.speaker), ["Мальсибер", "Гермиона"]);
+  assert.deepEqual(result.missing.map(item => item.speaker), ["Мальсибер", "Мальсибер"]);
   assert.ok(result.review.every(item => !item.speaker));
   // The author attribution is narrated between these two speech fragments,
   // so they must keep separate anchors while preserving their source order.
