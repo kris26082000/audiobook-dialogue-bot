@@ -601,3 +601,30 @@ test("uses the narrated subject rather than the object of a turn-to action", () 
   ].join("\n"));
   assert.equal(parsed.segments[0].speaker, "Ургхарт");
 });
+
+test("resets narrated speaker context at a blank paragraph boundary", () => {
+  const parsed = extractChapterDialogue([
+    "Мальсибер стоял у бара.",
+    "",
+    "— Что? — спросил он."
+  ].join("\n"));
+  assert.equal(parsed.segments[0].speaker, null);
+});
+
+test("keeps the paragraph speaker across intervening character narration", () => {
+  const parsed = extractChapterDialogue([
+    "— Первая реплика, — сказал Мальсибер.",
+    "Гермиона отвернулась к двери.",
+    "— Вторая реплика, — продолжил он."
+  ].join("\n"));
+  assert.deepEqual(parsed.segments.map(item => item.speaker), ["Мальсибер", "Мальсибер"]);
+});
+
+test("updates narrated speaker context when a new character becomes the grammatical subject", () => {
+  const parsed = extractChapterDialogue([
+    "Мальсибер стоял у бара.",
+    "Драко посмотрел на Гермиону.",
+    "— Что? — спросил он."
+  ].join("\n"));
+  assert.equal(parsed.segments[0].speaker, "Драко");
+});
