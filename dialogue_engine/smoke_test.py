@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from server import CLASSIFIER, sanitize_with_offset_map
+from server import CLASSIFIER, extract, sanitize_with_offset_map
 
 
 def main() -> None:
@@ -21,6 +21,16 @@ def main() -> None:
     play = classifier.connect_play(dialogue)
     actor = play[next(iter(dialogue.replicas))]
     assert actor is not None and "Гриш" in str(actor), str(actor)
+
+    offset_source = "🙂  Автор:  \r\n   — Что есть счастье? — вдруг громко спрашивает Гриша.\r\n"
+    extracted = extract(offset_source)
+    assert extracted["replicas"], extracted
+    first = extracted["replicas"][0]
+    assert first["text"] == "Что есть счастье?", first
+    assert offset_source[first["startUtf16"]:first["endUtf16"]] == first["text"]
+    assert first["speaker"] is not None and "Гриш" in first["speaker"], first
+    assert first["speakerConfidence"] >= 0.85, first
+    assert "Громко" in first["deliveryDirection"], first
 
     quoted = "«Далече ли до крепости?» – спросил я у своего ямщика"
     quoted_dialogue = classifier.extract_dialogue(quoted)
