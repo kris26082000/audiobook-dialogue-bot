@@ -392,7 +392,7 @@ function resolveParagraphSpeakerAssignments(segments, paragraphs, paragraphNarra
       confidence = Math.max(...items.filter(item => item.speaker === speaker).map(item => item.speakerConfidence));
       source = "strong-local-attribution";
     } else {
-      const pronounMatch = currentText.match(/(?:(?<![\p{L}\p{N}])(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула|продолжил|продолжила|добавил|добавила|усмехнулся|усмехнулась)(?![\p{L}\p{N}])\s+(он|она)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])(он|она)(?![\p{L}\p{N}])\s+(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула))/iu);
+      const pronounMatch = currentText.match(/(?:(?<![\p{L}\p{N}])(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула|продолжил|продолжила|добавил|добавила|усмехнулся|усмехнулась)(?![\p{L}\p{N}])\s+(он|она)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])(он|она)(?![\p{L}\p{N}])\s+(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула|коснулся|коснулась|провел|провела|обнял|обняла|поднял|подняла|качнул|качнула|повернулся|повернулась|обратился|обратилась|кивнул|кивнула|посмотрел|посмотрела|перевел|перевела))/iu);
       const pronoun = pronounMatch ? (pronounMatch[1] || pronounMatch[2]) : null;
       const isCompatible = candidate => {
         if (!candidate || !pronoun) return Boolean(candidate);
