@@ -415,7 +415,7 @@ function resolveParagraphSpeakerAssignments(segments, paragraphs, paragraphNarra
         speaker = currentActor;
         confidence = 0.91;
         source = "paragraph-narrated-actor";
-      } else if (pronoun) {
+      } else if (pronoun || genericMaleAttribution || genericFemaleAttribution) {
         let previousActor = null;
         let followingActor = null;
         for (let index = paragraphIndex - 1; index >= 0 && !previousActor; index--) {
