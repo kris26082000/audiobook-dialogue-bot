@@ -134,7 +134,7 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
     return { speaker: lastSpeaker, confidence: 0.9, source: "male-pronoun-dialogue-continuity" };
   }
   if (malePronounAction && lastSpeaker === "Гермиона" && lastNonHero && contextSpeaker === "Гермиона") {
-    return { speaker: lastNonHero, confidence: 0.88, source: "male-pronoun-after-Hermione-turn" };
+    return { speaker: lastNonHero, confidence: 0.9, source: "male-pronoun-after-Hermione-turn" };
   }
   if (malePronounAction && contextSpeaker) {
     return { speaker: contextSpeaker, confidence: 0.91, source: "male-pronoun-context" };
@@ -367,13 +367,15 @@ function extractChapterDialogue(chapterText) {
           ? inferred
           : nextAsideIdentifiesSpeaker && inferred.speaker && inferred.confidence >= 0.9
             ? inferred
-            : paragraphSpeaker
-              ? { speaker: paragraphSpeaker, confidence: 0.92, source: "same-speaker-within-paragraph" }
-              : continuesAttributedTurn && lastSpeaker
-                ? { speaker: lastSpeaker, confidence: 0.92, source: "same-speaker-after-attribution" }
-                : inheritFutureSpeaker
-                  ? { speaker: futureExplicitSpeaker, confidence: 0.9, source: "following-turn-explicit-attribution" }
-                  : inferred;
+            : inferred.source === "male-pronoun-after-Hermione-turn" && inferred.confidence >= 0.9
+              ? inferred
+              : paragraphSpeaker
+                ? { speaker: paragraphSpeaker, confidence: 0.92, source: "same-speaker-within-paragraph" }
+                : continuesAttributedTurn && lastSpeaker
+                  ? { speaker: lastSpeaker, confidence: 0.92, source: "same-speaker-after-attribution" }
+                  : inheritFutureSpeaker
+                    ? { speaker: futureExplicitSpeaker, confidence: 0.9, source: "following-turn-explicit-attribution" }
+                    : inferred;
       const deliveryDirection = inferDeliveryDirection(localAsides);
       if (resolved.speaker && resolved.confidence >= 0.85) {
         lastSpeaker = resolved.speaker;
