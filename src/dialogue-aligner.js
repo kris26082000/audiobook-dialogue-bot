@@ -297,7 +297,7 @@ function extractChapterDialogue(chapterText) {
       tokenizeSourceText(line, "narration", null, lineIndex, tokens);
       previousNarration.push(line);
       const namedInNarration = lastNonHeroCharacterName(line);
-      if (namedInNarration) recentNarrationSpeaker = namedInNarration;
+      if (namedInNarration && !recentNarrationSpeaker) recentNarrationSpeaker = namedInNarration;
       if (previousNarration.length > 4) previousNarration.shift();
       continue;
     }
@@ -428,9 +428,8 @@ function extractChapterDialogue(chapterText) {
     previousNarration.push(...asides);
     for (const aside of asides) {
       const namedInAside = lastNonHeroCharacterName(aside);
-      if (namedInAside) recentNarrationSpeaker = namedInAside;
+      if (namedInAside && !recentNarrationSpeaker) recentNarrationSpeaker = namedInAside;
     }
-    recentNarrationSpeaker = null;
     if (previousNarration.length > 4) previousNarration = previousNarration.slice(-4);
   }
 
