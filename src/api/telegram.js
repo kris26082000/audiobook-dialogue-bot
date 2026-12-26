@@ -2473,6 +2473,29 @@ module.exports = async (req, res) => {
       await send(chatId, "Реплика из проверки добавлена в найденные: «" + item.spokenText + "».\nГоворящий: " + item.speaker + ". Теперь можно запускать /generate.");
       return res.status(200).send("ok");
     }
+    if (/^\/setvoice(?:@\w+)?\s+\d+\s*\|/i.test(text)) {
+      const parts = text.replace(/^\/setvoice(?:@\w+)?\s*/i, "").split("|").map(value => value.trim());
+      const lineNumber = Number(parts[0]);
+      const speaker = parts[1];
+      const voiceSelector = parts[2];
+      if (!Number.isInteger(lineNumber) || lineNumber < 1 || !speaker || !voiceSelector) {
+        throw new Error("Формат для одной реплики: /setvoice 14 | Неизвестная девушка | ID_голоса.");
+      }
+      const dialogueReview = await readJson("dialogue-only/" + chatId + "/active.json");
+      if (!dialogueReview || !Array.isArray(dialogueReview.missing)) throw new Error("Сначала отправь текст главы.");
+      const catalog = await readJson("voices/" + chatId + "/catalog.json") || [];
+      const voiceIndex = Number(voiceSelector);
+      if (/^\d+$/.test(voiceSelector) && (!Number.isInteger(voiceIndex) || voiceIndex < 1 || voiceIndex > catalog.length)) {
+        throw new Error("Такого номера нет в последнем каталоге /voices. Обнови каталог или укажи Fish Audio ID.");
+      }
+      const voice = /^\d+$/.test(voiceSelector)
+        ? catalog[voiceIndex - 1]
+        : { referenceId: voiceSelector, voiceTitle: voiceSelector };
+      assignLineVoice(dialogueReview.missing, lineNumber, speaker, voice);
+      await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
+      await send(chatId, "Голос назначен только реплике " + lineNumber + ": " + speaker + ". Остальные назначения не изменены.");
+      return res.status(200).send("ok");
+    }
     if (text.startsWith("/setvoice")) {
       const parts = text.replace(/^\/setvoice(?:@\w+)?\s*/i, "").split("|").map(x => x.trim());
       if (parts.length < 2 || !parts[0] || !parts[1]) {
