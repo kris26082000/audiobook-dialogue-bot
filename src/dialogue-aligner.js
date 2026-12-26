@@ -363,13 +363,17 @@ function extractChapterDialogue(chapterText) {
       const hasNewExplicitAttribution = Boolean(nextAsideIdentifiesSpeaker && explicitSpeakerFromAttribution(nextAside));
       const resolved = hasNewExplicitAttribution
         ? { speaker: explicitSpeakerFromAttribution(nextAside), confidence: 0.95, source: "explicit-attribution" }
-        : continuesAttributedTurn && lastSpeaker
-          ? { speaker: lastSpeaker, confidence: 0.92, source: "same-speaker-after-attribution" }
-          : inheritFutureSpeaker
-            ? { speaker: futureExplicitSpeaker, confidence: 0.9, source: "following-turn-explicit-attribution" }
-            : paragraphSpeaker
-              ? { speaker: paragraphSpeaker, confidence: 0.92, source: "same-speaker-within-paragraph" }
-              : inferred;
+        : nextAsideIdentifiesSpeaker && inferred.source === "unidentified-female-speaker"
+          ? inferred
+          : nextAsideIdentifiesSpeaker && inferred.speaker && inferred.confidence >= 0.9
+            ? inferred
+            : continuesAttributedTurn && lastSpeaker
+              ? { speaker: lastSpeaker, confidence: 0.92, source: "same-speaker-after-attribution" }
+              : inheritFutureSpeaker
+                ? { speaker: futureExplicitSpeaker, confidence: 0.9, source: "following-turn-explicit-attribution" }
+                : paragraphSpeaker
+                  ? { speaker: paragraphSpeaker, confidence: 0.92, source: "same-speaker-within-paragraph" }
+                  : inferred;
       const deliveryDirection = inferDeliveryDirection(localAsides);
       if (resolved.speaker && resolved.confidence >= 0.85) {
         lastSpeaker = resolved.speaker;
