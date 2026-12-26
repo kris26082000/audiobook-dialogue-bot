@@ -130,7 +130,91 @@ function explicitSpeakerFromAttribution(value) {
   return null;
 }
 
-function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarration = [], recentNarrationSpeaker = null) {
+
+function paragraphExplicitSpeaker(value) {
+  const text = String(value || "");
+  if (!/[—–«»“”"]/u.test(text)) return null;
+  const explicit = new Set();
+  for (const fragment of text.split(/(?<=[.!?…])\s+|[—–]/u)) {
+    const speaker = explicitSpeakerFromAttribution(fragment);
+    if (speaker) explicit.add(speaker);
+  }
+  return explicit.size === 1 ? [...explicit][0] : null;
+}
+
+function resolveSurroundingParagraphSpeaker(currentAside, surroundingParagraphs = {}) {
+  const asideText = String(currentAside || "");
+  const cue = asideText.match(/(?:(?<![\p{L}\p{N}])(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула|продолжил|продолжила|добавил|добавила|усмехнулся|усмехнулась)(?![\p{L}\p{N}])\s+(он|она)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])(он|она)(?![\p{L}\p{N}])\s+(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула|коснулся|провел|провёл|дотронулся|обнял|поднял|качнул))/iu);
+  const genericMaleCue = /(?:(?:мужчина|парень)[^.!?]{0,80}(?:качнул|пожал|отмахнулся|ответил|спросил|сказал|усмехнулся)|(?:качнул|пожал|отмахнулся|ответил|спросил|сказал|усмехнулся)[^.!?]{0,80}(?:мужчина|парень))/iu.test(asideText);
+  if (!cue && !genericMaleCue) return null;
+  const pronoun = cue ? (cue[1] || cue[2]) : "он";
+  const compatible = speaker => {
+    if (!speaker) return false;
+    const femaleNames = new Set(["Гермиона", "Эсма"]);
+    return pronoun === "она" ? femaleNames.has(speaker) : !femaleNames.has(speaker);
+  };
+
+  const nearestExplicit = paragraphs => {
+    for (let index = 0; index < paragraphs.length; index++) {
+      const speaker = paragraphExplicitSpeaker(paragraphs[index]);
+      if (speaker && compatible(speaker)) return { speaker, distance: index };
+    }
+    return null;
+  };
+  const previousExplicit = nearestExplicit(surroundingParagraphs.previous || []);
+  const followingExplicit = nearestExplicit(surroundingParagraphs.following || []);
+  if (previousExplicit && followingExplicit) {
+    return previousExplicit.speaker === followingExplicit.speaker
+      ? { speaker: previousExplicit.speaker, confidence: 0.94, source: "surrounding-paragraphs-agree" }
+      : { speaker: null, confidence: 0, source: "conflicting-surrounding-paragraphs" };
+  }
+  if (previousExplicit) {
+    return {
+      speaker: previousExplicit.speaker,
+      confidence: previousExplicit.distance === 0 ? 0.92 : 0.89,
+      source: "preceding-paragraph-context"
+    };
+  }
+  if (followingExplicit) {
+    return {
+      speaker: followingExplicit.speaker,
+      confidence: followingExplicit.distance === 0 ? 0.92 : 0.89,
+      source: "following-paragraph-context"
+    };
+  }
+
+  if (!genericMaleCue) {
+    const nearestActor = paragraphs => {
+      for (const paragraph of paragraphs.slice(0, 1)) {
+        const speaker = lastNarratedActorName(paragraph);
+        if (speaker && compatible(speaker)) return speaker;
+      }
+      return null;
+    };
+    const previousActor = nearestActor(surroundingParagraphs.previous || []);
+    const followingActor = nearestActor(surroundingParagraphs.following || []);
+    if (previousActor && followingActor) {
+      return previousActor === followingActor
+        ? { speaker: previousActor, confidence: 0.93, source: "surrounding-paragraphs-agree" }
+        : { speaker: null, confidence: 0, source: "conflicting-surrounding-paragraphs" };
+    }
+    if (previousActor) return { speaker: previousActor, confidence: 0.91, source: "preceding-paragraph-context" };
+    if (followingActor) return { speaker: followingActor, confidence: 0.91, source: "following-paragraph-context" };
+  }
+
+  const surroundingText = [
+    ...(surroundingParagraphs.previous || []),
+    ...(surroundingParagraphs.following || [])
+  ].join(" ");
+  const contextualNames = characterNames(surroundingText).filter(compatible);
+  const uniqueNames = [...new Set(contextualNames)];
+  if (uniqueNames.length === 1) {
+    return { speaker: uniqueNames[0], confidence: 0.84, source: "surrounding-character-reference" };
+  }
+  return null;
+}
+
+function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarration = [], recentNarrationSpeaker = null, surroundingParagraphs = {}) {
   const asideText = asides.join(" ");
   const explicit = explicitSpeakerFromAttribution(asideText);
   if (explicit) return { speaker: explicit, confidence: 0.99, source: "explicit-attribution" };
@@ -154,6 +238,9 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
       return { speaker: seenNames[0], confidence: 0.91, source: "identified-voice" };
     }
   }
+
+  const paragraphContext = resolveSurroundingParagraphSpeaker(asideText, surroundingParagraphs);
+  if (paragraphContext) return paragraphContext;
 
   if (new RegExp(WB + "(?:сказал[аи]?|ответил[аи]?|прошептал[аи]?|спросил[аи]?|крикнул[аи]?|рявкнул[аи]?|позвал[аи]?|воскликнул[аи]?|добавил[аи]?|усмехнул(?:ся|ась|а|и)?)" + WE + "\\s+(?:какая-то\\s+)?(?:женщина|девушка|незнакомка)" + WE, "iu").test(asideText)) {
     return { speaker: null, confidence: 0, source: "unidentified-female-speaker" };
@@ -180,10 +267,11 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
   if (malePronounAction && lastSpeaker && lastSpeaker !== "Гермиона") {
     return { speaker: lastSpeaker, confidence: 0.9, source: "male-pronoun-dialogue-continuity" };
   }
-  if (malePronounAction && lastSpeaker === "Гермиона" && lastNonHero && !contextSpeaker) {
+  if (malePronounAction && lastSpeaker === "Гермиона" && lastNonHero &&
+      (!contextSpeaker || contextSpeaker === "Гермиона" || contextSpeaker === "Эсма")) {
     return { speaker: lastNonHero, confidence: 0.9, source: "male-pronoun-after-Hermione-turn" };
   }
-  if (malePronounAction && contextSpeaker) {
+  if (malePronounAction && contextSpeaker && contextSpeaker !== "Гермиона" && contextSpeaker !== "Эсма") {
     return { speaker: contextSpeaker, confidence: 0.91, source: "male-pronoun-context" };
   }
 
@@ -326,6 +414,23 @@ function extractChapterDialogue(chapterText) {
   const inventory = inventorySourceText(sourceText);
   assertInventoryCoverage(sourceText, inventory);
   const lines = sourceText.split(/\r\n|\n|\r/);
+  const paragraphIndexByLine = [];
+  const paragraphs = [];
+  let paragraphIndex = -1;
+  let inParagraph = false;
+  for (let index = 0; index < lines.length; index++) {
+    if (!lines[index].trim()) {
+      inParagraph = false;
+      continue;
+    }
+    if (!inParagraph) {
+      paragraphIndex++;
+      paragraphs[paragraphIndex] = "";
+      inParagraph = true;
+    }
+    paragraphIndexByLine[index] = paragraphIndex;
+    paragraphs[paragraphIndex] += (paragraphs[paragraphIndex] ? " " : "") + lines[index].trim();
+  }
   const tokens = [];
   const segments = [];
   let lastSpeaker = null;
@@ -377,6 +482,7 @@ function extractChapterDialogue(chapterText) {
       lastSpeaker = null;
       lastNonHero = null;
       previousNarration = [];
+      recentNarrationSpeaker = null;
       continue;
     }
     const standaloneDash = /^\s*[—–]\s*$/u.test(line);
@@ -392,9 +498,8 @@ function extractChapterDialogue(chapterText) {
     if (rawParts.length === 1 && !startsWithDash) {
       tokenizeSourceText(line, "narration", null, lineIndex, tokens);
       previousNarration.push(line);
-      const namedInNarration = lastNonHeroCharacterName(line);
-      const narratedReaction = /(?:губы|взгляд|лицо|глаза|рука|плечи|брови|голос)\s+[^.!?]{0,80}(?:ургхарт|драко|малфой|мальсибер|флинт|эсма|толганай)/iu.test(normalizeToken(line));
-      if (namedInNarration && (!recentNarrationSpeaker || narratedReaction)) recentNarrationSpeaker = namedInNarration;
+      const narratedActor = lastNarratedActorName(line);
+      if (narratedActor) recentNarrationSpeaker = narratedActor;
       if (previousNarration.length > 4) previousNarration.shift();
       continue;
     }
@@ -478,7 +583,12 @@ function extractChapterDialogue(chapterText) {
       const inheritFutureSpeaker = !continuesAttributedTurn && !nextAsideIdentifiesSpeaker &&
         futureExplicitSpeaker && !interveningAttribution;
       const localAsides = nextAside && !continuesAttributedTurn ? [nextAside] : [];
-      const inferred = inferSpeaker(localAsides, context, lastSpeaker, lastNonHero, followingNarration, recentNarrationSpeaker);
+      const currentParagraphIndex = paragraphIndexByLine[lineIndex];
+    const surroundingParagraphs = {
+      previous: paragraphs.slice(Math.max(0, currentParagraphIndex - 6), currentParagraphIndex).reverse(),
+      following: paragraphs.slice(currentParagraphIndex + 1, currentParagraphIndex + 7)
+    };
+    const inferred = inferSpeaker(localAsides, context, lastSpeaker, lastNonHero, followingNarration, recentNarrationSpeaker, surroundingParagraphs);
       const hasNewExplicitAttribution = Boolean(nextAsideIdentifiesSpeaker && explicitSpeakerFromAttribution(nextAside));
       const resolved = hasNewExplicitAttribution
         ? { speaker: explicitSpeakerFromAttribution(nextAside), confidence: 0.95, source: "explicit-attribution" }
@@ -488,13 +598,15 @@ function extractChapterDialogue(chapterText) {
             ? inferred
             : inferred.source === "male-pronoun-after-Hermione-turn" && inferred.confidence >= 0.9
               ? inferred
-              : paragraphSpeaker
-                ? { speaker: paragraphSpeaker, confidence: 0.92, source: "same-speaker-within-paragraph" }
-                : continuesAttributedTurn && lastSpeaker
-                  ? { speaker: lastSpeaker, confidence: 0.92, source: "same-speaker-after-attribution" }
-                  : inheritFutureSpeaker
-                    ? { speaker: futureExplicitSpeaker, confidence: 0.9, source: "following-turn-explicit-attribution" }
-                    : inferred;
+              : inferred.source === "surrounding-character-reference" && inferred.speaker
+                ? inferred
+                : paragraphSpeaker
+                  ? { speaker: paragraphSpeaker, confidence: 0.92, source: "same-speaker-within-paragraph" }
+                  : continuesAttributedTurn && lastSpeaker
+                    ? { speaker: lastSpeaker, confidence: 0.92, source: "same-speaker-after-attribution" }
+                    : inheritFutureSpeaker
+                      ? { speaker: futureExplicitSpeaker, confidence: 0.9, source: "following-turn-explicit-attribution" }
+                      : inferred;
       const deliveryDirection = inferDeliveryDirection(localAsides, part, deliveryContext, resolved.speaker);
       if (resolved.speaker && resolved.confidence >= 0.85) {
         lastSpeaker = resolved.speaker;
@@ -525,8 +637,8 @@ function extractChapterDialogue(chapterText) {
 
     previousNarration.push(...asides);
     for (const aside of asides) {
-      const namedInAside = lastNonHeroCharacterName(aside);
-      if (namedInAside && !recentNarrationSpeaker) recentNarrationSpeaker = namedInAside;
+      const narratedActor = lastNarratedActorName(aside);
+      if (narratedActor) recentNarrationSpeaker = narratedActor;
     }
     if (previousNarration.length > 4) previousNarration = previousNarration.slice(-4);
   }
@@ -626,9 +738,14 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
   const asrTokens = words.map(word => normalizeWordToken(word.text));
   const n = sourceTokens.length;
   const m = asrTokens.length;
+  const narrationSourceIndexes = [];
+  for (let index = 0; index < n; index++) {
+    if (sourceTokens[index].kind === "narration") narrationSourceIndexes.push(index);
+  }
+  const narrationCount = narrationSourceIndexes.length;
   const width = m + 1;
   const maxCells = Number(options.maxCells || 50000000);
-  const cells = (n + 1) * (m + 1);
+  const cells = (narrationCount + 1) * (m + 1);
 
   if (cells > maxCells) {
     return {
@@ -646,13 +763,16 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
     };
   }
 
+  // First align narration only. Dialogue words must never steal ASR matches
+  // from narration anchors: a repeated word later in the chapter is not proof
+  // that an earlier dialogue line was spoken.
   const dp = new Uint16Array(cells);
-  for (let i = n - 1; i >= 0; i--) {
+  for (let i = narrationCount - 1; i >= 0; i--) {
     const row = i * width;
     const nextRow = (i + 1) * width;
+    const sourceToken = sourceTokens[narrationSourceIndexes[i]].token;
     for (let j = m - 1; j >= 0; j--) {
       const index = row + j;
-      const sourceToken = sourceTokens[i].token;
       dp[index] = sourceToken && sourceToken === asrTokens[j]
         ? dp[nextRow + j + 1] + 1
         : Math.max(dp[nextRow + j], dp[index + 1]);
@@ -663,10 +783,11 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
   matched.fill(-1);
   let i = 0;
   let j = 0;
-  while (i < n && j < m) {
-    const sourceToken = sourceTokens[i].token;
+  while (i < narrationCount && j < m) {
+    const sourceIndex = narrationSourceIndexes[i];
+    const sourceToken = sourceTokens[sourceIndex].token;
     if (sourceToken && sourceToken === asrTokens[j]) {
-      matched[i] = j;
+      matched[sourceIndex] = j;
       i++;
       j++;
     } else if (dp[(i + 1) * width + j] > dp[i * width + j + 1]) {
@@ -675,7 +796,7 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
       j++;
     }
   }
-
+  const narrationLcsMatches = dp[0];
   // Recover omitted utterances directly from the full source-vs-ASR diff.
   // The parser is useful for speaker/style context, but it must not be the
   // gate that decides whether an unmatched source utterance exists.
@@ -745,10 +866,8 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
   const narrationMatched = sourceTokens.reduce((sum, token, index) =>
     sum + (token.kind === "narration" && matched[index] >= 0 ? 1 : 0), 0);
   const dialogueTokens = sourceTokens.length - narrationTokens;
-  const dialogueMatched = sourceTokens.reduce((sum, token, index) =>
-    sum + (token.kind === "dialogue" && matched[index] >= 0 ? 1 : 0), 0);
+  let dialogueMatched = 0;
   const narrationCoverage = narrationMatched / Math.max(1, narrationTokens);
-  const dialogueCoverage = dialogueMatched / Math.max(1, dialogueTokens);
 
   const missing = [];
   const review = (parsed.unclassifiedSource || [])
@@ -772,15 +891,15 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
     }));
   const reliableTranscript = narrationCoverage >= Number(options.minimumNarrationCoverage || 0.85);
 
+  const claimedTranscriptIndexes = new Set();
+
   for (const segment of parsed.segments) {
     const indices = segment.tokenIndices;
     if (!indices.length) continue;
 
-    // A global LCS can falsely match an opening dialogue line to identical
-    // words much later in the chapter. Count a dialogue word as spoken only
-    // when its ASR position falls between the nearest matched narration
-    // anchors surrounding that exact source position. This keeps extraction
-    // source-first and prevents later narration from erasing earlier dialogue.
+    // Locate the nearest reliable narration anchors around this exact source
+    // utterance. For an opening or closing utterance, the audio edge is the
+    // corresponding boundary; do not search the whole recording.
     let previousNarrationAnchor = -1;
     let nextNarrationAnchor = m;
     for (let k = indices[0] - 1; k >= 0; k--) {
@@ -795,27 +914,76 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
         break;
       }
     }
-    const locallyMatched = indices.filter(index =>
-      matched[index] > previousNarrationAnchor && matched[index] < nextNarrationAnchor
-    );
-    const matchedCount = locallyMatched.length;
-    const ratio = matchedCount / indices.length;
-    const matchedTranscriptIndexes = locallyMatched
-      .map(index => matched[index]).filter(Number.isInteger).sort((a, b) => a - b);
-    const transcriptSpan = matchedTranscriptIndexes.length
-      ? matchedTranscriptIndexes[matchedTranscriptIndexes.length - 1] - matchedTranscriptIndexes[0] + 1
+
+    const windowStart = previousNarrationAnchor >= 0 ? previousNarrationAnchor + 1 : 0;
+    const windowEnd = nextNarrationAnchor < m ? nextNarrationAnchor : m;
+    const candidateTokens = indices.map(index => sourceTokens[index].token).filter(Boolean);
+    const availableTranscriptIndexes = [];
+    for (let index = windowStart; index < windowEnd; index++) {
+      if (!claimedTranscriptIndexes.has(index)) availableTranscriptIndexes.push(index);
+    }
+
+    // Match each utterance only inside its local narration-bounded ASR window.
+    // This is a second, independent search, not a slice of the global LCS.
+    const localWidth = availableTranscriptIndexes.length + 1;
+    const localCells = (candidateTokens.length + 1) * localWidth;
+    let localMatchedTranscriptIndexes = [];
+    if (localCells <= 2000000 && candidateTokens.length && availableTranscriptIndexes.length) {
+      const localDp = new Uint16Array(localCells);
+      for (let a = candidateTokens.length - 1; a >= 0; a--) {
+        const row = a * localWidth;
+        const nextRow = (a + 1) * localWidth;
+        for (let b = availableTranscriptIndexes.length - 1; b >= 0; b--) {
+          const index = row + b;
+          localDp[index] = candidateTokens[a] === asrTokens[availableTranscriptIndexes[b]]
+            ? localDp[nextRow + b + 1] + 1
+            : Math.max(localDp[nextRow + b], localDp[index + 1]);
+        }
+      }
+      let a = 0;
+      let b = 0;
+      while (a < candidateTokens.length && b < availableTranscriptIndexes.length) {
+        const transcriptIndex = availableTranscriptIndexes[b];
+        if (candidateTokens[a] === asrTokens[transcriptIndex]) {
+          localMatchedTranscriptIndexes.push(transcriptIndex);
+          a++;
+          b++;
+        } else if (localDp[(a + 1) * localWidth + b] > localDp[a * localWidth + b + 1]) {
+          a++;
+        } else {
+          b++;
+        }
+      }
+    }
+
+    const matchedCount = localMatchedTranscriptIndexes.length;
+    dialogueMatched += matchedCount;
+    const ratio = matchedCount / Math.max(1, indices.length);
+    const transcriptSpan = localMatchedTranscriptIndexes.length
+      ? localMatchedTranscriptIndexes[localMatchedTranscriptIndexes.length - 1] -
+        localMatchedTranscriptIndexes[0] + 1
       : 0;
     const matchDensity = matchedCount / Math.max(1, transcriptSpan);
-    // A match is safe evidence that a line was spoken only when it is compact
-    // in the ASR stream AND bounded by narration anchors on both sides.
-    // Opening dialogue has no preceding narration anchor, so a global LCS
-    // must never silently erase it based on words found later in the chapter.
-    const hasBothNarrationAnchors = previousNarrationAnchor >= 0 && nextNarrationAnchor < m;
-    const compactLocalMatch = hasBothNarrationAnchors && (
+    const hasLocalNarrationAnchor = previousNarrationAnchor >= 0 || nextNarrationAnchor < m;
+    const edgeDistance = Math.max(12, candidateTokens.length * 3);
+    const nearAudioEdge = previousNarrationAnchor < 0
+      ? (!localMatchedTranscriptIndexes.length || localMatchedTranscriptIndexes[0] <= edgeDistance)
+      : nextNarrationAnchor >= m
+        ? (!localMatchedTranscriptIndexes.length || m - 1 - localMatchedTranscriptIndexes[localMatchedTranscriptIndexes.length - 1] <= edgeDistance)
+        : true;
+    const compactLocalMatch = hasLocalNarrationAnchor && nearAudioEdge && (
       matchedCount >= 3
         ? transcriptSpan <= Math.max(6, Math.ceil(indices.length * 1.6)) && matchDensity >= 0.6
         : matchedCount === indices.length && transcriptSpan <= Math.max(4, indices.length * 2)
     );
+
+    // Reserve transcript words already attributed to an earlier source line,
+    // so repeated dialogue cannot be matched to the same audio occurrence.
+    if (matchedCount && (ratio > 0.22 || compactLocalMatch)) {
+      for (const transcriptIndex of localMatchedTranscriptIndexes) {
+        claimedTranscriptIndexes.add(transcriptIndex);
+      }
+    }
 
     if (!reliableTranscript) {
       review.push({
@@ -898,7 +1066,11 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
       "explicit-attribution",
       "following-turn-explicit-attribution",
       "same-speaker-after-attribution",
-      "same-speaker-within-paragraph"
+      "same-speaker-within-paragraph",
+      "same-paragraph-explicit-context",
+      "preceding-paragraph-context",
+      "following-paragraph-context",
+      "surrounding-paragraphs-agree"
     ]);
     const speakerIsGrounded = Boolean(segment.speaker) &&
       groundedSpeakerSources.has(segment.speakerSource) &&
@@ -940,16 +1112,19 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
     });
   }
 
+  const dialogueCoverage = dialogueMatched / Math.max(1, dialogueTokens);
+
   return {
     missing,
     review,
     timingConflicts: 0,
-    method: "monotonic-lcs-v1",
+    method: "narration-first-local-lcs-v2",
     stats: {
       chapterTokens: n,
       transcriptWords: m,
-      lcsMatches: dp[0],
-      transcriptCoverage: Number((dp[0] / Math.max(1, m)).toFixed(4)),
+      lcsMatches: narrationLcsMatches + dialogueMatched,
+      narrationLcsMatches,
+      transcriptCoverage: Number(((narrationLcsMatches + dialogueMatched) / Math.max(1, m)).toFixed(4)),
       narrationTokens,
       narrationMatched,
       narrationCoverage: Number(narrationCoverage.toFixed(4)),

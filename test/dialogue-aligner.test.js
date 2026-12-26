@@ -601,3 +601,166 @@ test("uses the narrated subject rather than the object of a turn-to action", () 
   ].join("\n"));
   assert.equal(parsed.segments[0].speaker, "Ургхарт");
 });
+
+
+test("dialogue tokens cannot steal a later narration occurrence during anchor alignment", () => {
+  const chapter = [
+    "Она вошла в комнату.",
+    "— Грейнджер, — сказал Мальсибер.",
+    "Грейнджер закрыла дверь.",
+    "Она вышла."
+  ].join("\n");
+  const transcript = words("Она вошла в комнату. Грейнджер закрыла дверь. Она вышла.");
+  const result = alignChapterToTranscript(chapter, transcript);
+  const surfaced = result.missing.map(item => item.spokenText)
+    .concat(result.review.map(item => item.text));
+  assert.ok(surfaced.includes("Грейнджер,"), "source dialogue must remain visible");
+  assert.ok(result.stats.narrationCoverage > 0.8);
+});
+
+test("a dialogue line is considered already spoken only inside its local narration window", () => {
+  const chapter = [
+    "Она вошла в комнату.",
+    "— Привет, — сказала Гермиона.",
+    "Она закрыла дверь."
+  ].join("\n");
+  const transcript = words("Она вошла в комнату. Привет сказала Гермиона. Она закрыла дверь.");
+  const result = alignChapterToTranscript(chapter, transcript);
+  assert.equal(result.missing.length, 0);
+  assert.equal(result.review.length, 0);
+  assert.equal(result.stats.narrationCoverage, 1);
+});
+
+test("partial dialogue overlap in its local window remains in manual review", () => {
+  const chapter = [
+    "Она вошла в комнату.",
+    "— Привет, как дела? — спросила Гермиона.",
+    "Она закрыла дверь."
+  ].join("\n");
+  const transcript = words("Она вошла в комнату. Привет спросила Гермиона. Она закрыла дверь.");
+  const result = alignChapterToTranscript(chapter, transcript);
+  assert.equal(result.missing.length, 0);
+  assert.ok(result.review.some(item => item.text === "Привет, как дела?"));
+});
+
+test("one ASR occurrence cannot satisfy two repeated source dialogue lines", () => {
+  const chapter = [
+    "Она вошла в комнату.",
+    "— Повтор, — сказала Гермиона.",
+    "Она посмотрела на окно.",
+    "— Повтор, — сказала Гермиона.",
+    "Она вышла."
+  ].join("\n");
+  const transcript = words("Она вошла в комнату. Повтор сказала Гермиона. Она посмотрела на окно. Она вышла.");
+  const result = alignChapterToTranscript(chapter, transcript);
+  assert.equal(result.missing.length, 1);
+  assert.equal(result.missing[0].spokenText, "Повтор,");
+  assert.equal(result.review.length, 0);
+});
+
+test("an opening utterance is checked against the start of audio, not repeated words later", () => {
+  const chapter = [
+    "— Конечно, — сказала Гермиона.",
+    "Она подошла к окну."
+  ].join("\n");
+  const transcript = words("Конечно сказала Гермиона. Она подошла к окну.");
+  const result = alignChapterToTranscript(chapter, transcript);
+  assert.equal(result.missing.length, 0);
+  assert.equal(result.review.length, 0);
+  assert.equal(result.stats.narrationCoverage, 1);
+});
+
+
+test("resolves a pronoun from an explicitly named speaker in the preceding paragraph", () => {
+  const parsed = extractChapterDialogue([
+    "Мальсибер стоял у бара и смотрел на дверь.",
+    "",
+    "— Что? — спросил он."
+  ].join("\n"));
+  assert.equal(parsed.segments[0].speaker, "Мальсибер");
+  assert.equal(parsed.segments[0].speakerSource, "preceding-paragraph-context");
+});
+
+test("resolves a pronoun from the following paragraph's grammatical subject", () => {
+  const parsed = extractChapterDialogue([
+    "— Что? — спросил он.",
+    "",
+    "Драко посмотрел на Гермиону."
+  ].join("\n"));
+  assert.equal(parsed.segments[0].speaker, "Драко");
+  assert.equal(parsed.segments[0].speakerSource, "following-paragraph-context");
+});
+
+test("uses the grammatical subject rather than a character mentioned as the object", () => {
+  const parsed = extractChapterDialogue([
+    "— Что? — спросил он.",
+    "",
+    "Драко повернулся к Гермионе."
+  ].join("\n"));
+  assert.equal(parsed.segments[0].speaker, "Драко");
+});
+
+test("does not guess when preceding and following paragraphs identify different speakers", () => {
+  const parsed = extractChapterDialogue([
+    "Мальсибер стоял у бара.",
+    "",
+    "— Что? — спросил он.",
+    "",
+    "Драко посмотрел на Гермиону."
+  ].join("\n"));
+  assert.equal(parsed.segments[0].speaker, null);
+  assert.equal(parsed.segments[0].speakerSource, "conflicting-surrounding-paragraphs");
+});
+
+test("does not use a male character as the speaker of a feminine pronoun attribution", () => {
+  const parsed = extractChapterDialogue([
+    "Драко стоял у окна.",
+    "",
+    "— Конечно, — сказала она."
+  ].join("\n"));
+  assert.notEqual(parsed.segments[0].speaker, "Драко");
+});
+
+test("does not carry a stale narrated character across blank paragraph boundaries", () => {
+  const parsed = extractChapterDialogue([
+    "Драко стоял у окна.",
+    "",
+    "В комнате стало тихо.",
+    "",
+    "— Что? — спросила она."
+  ].join("\n"));
+  assert.equal(parsed.segments[0].speaker, null);
+});
+
+
+
+test("paragraph-context speaker is retained as a grounded missing-line assignment", () => {
+  const chapter = [
+    "Мальсибер стоял у бара.",
+    "",
+    "— Что? — спросил он.",
+    "",
+    "Она отвернулась."
+  ].join("\n");
+  const transcript = words("Мальсибер стоял у бара. спросил он. Она отвернулась.");
+  const result = alignChapterToTranscript(chapter, transcript);
+  assert.equal(result.missing.length, 1);
+  assert.equal(result.missing[0].spokenText, "Что?");
+  assert.equal(result.missing[0].speaker, "Мальсибер");
+  assert.equal(result.missing[0].speakerSource, "preceding-paragraph-context");
+});
+
+
+test("an opening phrase found far inside a long pre-anchor region is reviewed, not auto-discarded", () => {
+  const chapter = [
+    "— Конечно, — сказала Гермиона.",
+    "Она подошла к окну."
+  ].join("\n");
+  const filler = Array.from({ length: 45 }, (_, index) => "лишнее" + index).join(" ");
+  const transcript = words(filler + " Конечно сказала Гермиона. Она подошла к окну.");
+  const result = alignChapterToTranscript(chapter, transcript);
+  assert.equal(result.missing.length, 0);
+  assert.ok(result.review.some(item => item.text === "Конечно,"));
+});
+
+
