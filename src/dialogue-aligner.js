@@ -394,10 +394,13 @@ function resolveParagraphSpeakerAssignments(segments, paragraphs, paragraphNarra
     } else {
       const pronounMatch = currentText.match(/(?:(?<![\p{L}\p{N}])(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула|продолжил|продолжила|добавил|добавила|усмехнулся|усмехнулась)(?![\p{L}\p{N}])\s+(он|она)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])(он|она)(?![\p{L}\p{N}])\s+(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула|коснулся|коснулась|провел|провела|обнял|обняла|поднял|подняла|качнул|качнула|повернулся|повернулась|обратился|обратилась|кивнул|кивнула|посмотрел|посмотрела|перевел|перевела))/iu);
       const pronoun = pronounMatch ? (pronounMatch[1] || pronounMatch[2]) : null;
+      const genericMaleAttribution = /(?:мужчина|парень)/iu.test(currentText);
+      const genericFemaleAttribution = /(?:женщина|девушка|незнакомка)/iu.test(currentText);
+      const expectedPronoun = pronoun || (genericMaleAttribution ? "он" : genericFemaleAttribution ? "она" : null);
       const isCompatible = candidate => {
-        if (!candidate || !pronoun) return Boolean(candidate);
-        const female = candidate === "Гермиона" || candidate === "Эсма";
-        return pronoun === "она" ? female : !female;
+        if (!candidate || !expectedPronoun) return Boolean(candidate);
+        const female = ["Гермиона", "Эсма", "Толганай"].includes(candidate) || /[ая]$/iu.test(candidate);
+        return expectedPronoun === "она" ? female : !female;
       };
       const currentActor = paragraphNarratedActor(currentNarration);
       if (items.some(item => item.speakerSource === "unidentified-female-speaker")) {
@@ -411,7 +414,11 @@ function resolveParagraphSpeakerAssignments(segments, paragraphs, paragraphNarra
         let previousActor = null;
         let followingActor = null;
         for (let index = paragraphIndex - 1; index >= 0 && !previousActor; index--) {
-          previousActor = paragraphContextSpeaker(paragraphs[index] || "", paragraphNarrationTexts[index] || "");
+          const earlierItems = groups.get(index) || [];
+          const earlierSpeakers = [...new Set(earlierItems.map(item => item.speaker).filter(Boolean))];
+          previousActor = earlierSpeakers.length === 1 && isCompatible(earlierSpeakers[0])
+            ? earlierSpeakers[0]
+            : paragraphContextSpeaker(paragraphs[index] || "", paragraphNarrationTexts[index] || "");
           if (!isCompatible(previousActor)) previousActor = null;
         }
         if (paragraphIndex + 1 < paragraphs.length) {
