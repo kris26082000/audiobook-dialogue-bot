@@ -38,7 +38,7 @@ function resolveQuotedSpeaker(source, start, end, legacySegments) {
   const before = source.slice(Math.max(0, start - 260), start);
   const after = source.slice(end, Math.min(source.length, end + 260));
   // Do not borrow an attribution from a later sentence or paragraph.
-  const afterClause = after.split(/(?<=[.!?…])\\s+|\\r?\\n/u, 1)[0];
+  const afterClause = after.split(/(?<=[.!?…])\s+|\r?\n/u, 1)[0];
   const afterCue = afterClause.match(new RegExp(
     "(?:" + SPEECH_VERBS.join("|") + ")\\s+(?:какой-то\\s+|какая-то\\s+)?([А-ЯЁ][а-яё-]{1,35}|он|она|они|мужчина|женщина|девушка|парень)",
     "u"
@@ -194,7 +194,7 @@ function extractRussianDialogue(sourceText) {
     if (!text) continue;
     const before = source.slice(Math.max(0, span.start - 260), span.start);
     const after = source.slice(span.end, Math.min(source.length, span.end + 260));
-    const afterClause = after.split(/(?<=[.!?…])\\s+|\\r?\\n/u, 1)[0];
+    const afterClause = after.split(/(?<=[.!?…])\s+|\r?\n/u, 1)[0];
     if (!quoteLooksLikeSpeech(text, before, afterClause)) continue;
     const overlapIndex = segments.findIndex(item =>
       Number.isFinite(item.sourceStart) && Number.isFinite(item.sourceEnd) &&
