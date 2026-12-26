@@ -120,7 +120,7 @@ function addDialogueLine(items, review, fragmentNumber, speaker, spokenText) {
     sourceExcerpt: String(fragment.text || ""),
     sourceStart: Number.isFinite(fragment.sourceStart) ? fragment.sourceStart : null,
     sourceEnd: Number.isFinite(fragment.sourceEnd) ? fragment.sourceEnd : null,
-    speaker: speakerLabel === "?" ? null : speakerLabel.toLowerCase(),
+    speaker: speakerLabel === "?" ? null : speakerLabel,
     speakerLabel: speakerLabel === "?" ? null : speakerLabel,
     suggestedSpeaker: speakerLabel === "?" ? null : speakerLabel,
     speakerConfidence: speakerLabel === "?" ? 0 : 1,
