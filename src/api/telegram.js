@@ -1648,6 +1648,9 @@ async function assembleAudioTrack(originalBytes, mimeType, clips) {
 async function assembleDialogueOnlyClips(chatId, dialogueReview) {
   if (!ffmpegPath) throw new Error("FFmpeg недоступен: сборка аудио не настроена.");
   assertDialogueReviewReady(dialogueReview);
+  const allSegments = (dialogueReview.missing || []).flatMap(item =>
+    (Array.isArray(item.segments) ? item.segments : []).map(segment => ({ item, segment }))
+  );
   const clips = allSegments.map(({ item, segment }) => ({ audioKey: segment.audioKey, speaker: item.speaker || "Говорящий" }));
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "dialogue-only-"));
   try {
