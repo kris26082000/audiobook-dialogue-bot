@@ -668,3 +668,65 @@ test("an opening utterance is checked against the start of audio, not repeated w
   assert.equal(result.review.length, 0);
   assert.equal(result.stats.narrationCoverage, 1);
 });
+
+
+test("resolves a pronoun from an explicitly named speaker in the preceding paragraph", () => {
+  const parsed = extractChapterDialogue([
+    "Мальсибер стоял у бара и смотрел на дверь.",
+    "",
+    "— Что? — спросил он."
+  ].join("\n"));
+  assert.equal(parsed.segments[0].speaker, "Мальсибер");
+  assert.equal(parsed.segments[0].speakerSource, "preceding-paragraph-context");
+});
+
+test("resolves a pronoun from the following paragraph's grammatical subject", () => {
+  const parsed = extractChapterDialogue([
+    "— Что? — спросил он.",
+    "",
+    "Драко посмотрел на Гермиону."
+  ].join("\n"));
+  assert.equal(parsed.segments[0].speaker, "Драко");
+  assert.equal(parsed.segments[0].speakerSource, "following-paragraph-context");
+});
+
+test("uses the grammatical subject rather than a character mentioned as the object", () => {
+  const parsed = extractChapterDialogue([
+    "— Что? — спросил он.",
+    "",
+    "Драко повернулся к Гермионе."
+  ].join("\n"));
+  assert.equal(parsed.segments[0].speaker, "Драко");
+});
+
+test("does not guess when preceding and following paragraphs identify different speakers", () => {
+  const parsed = extractChapterDialogue([
+    "Мальсибер стоял у бара.",
+    "",
+    "— Что? — спросил он.",
+    "",
+    "Драко посмотрел на Гермиону."
+  ].join("\n"));
+  assert.equal(parsed.segments[0].speaker, null);
+  assert.equal(parsed.segments[0].speakerSource, "conflicting-surrounding-paragraphs");
+});
+
+test("does not use a male character as the speaker of a feminine pronoun attribution", () => {
+  const parsed = extractChapterDialogue([
+    "Драко стоял у окна.",
+    "",
+    "— Конечно, — сказала она."
+  ].join("\n"));
+  assert.notEqual(parsed.segments[0].speaker, "Драко");
+});
+
+test("does not carry a stale narrated character across blank paragraph boundaries", () => {
+  const parsed = extractChapterDialogue([
+    "Драко стоял у окна.",
+    "",
+    "В комнате стало тихо.",
+    "",
+    "— Что? — спросила она."
+  ].join("\n"));
+  assert.equal(parsed.segments[0].speaker, null);
+});
