@@ -416,7 +416,7 @@ async function processUploadedAudio(chatId, bytes, name, mimeType) {
   const audioHash = sha256(bytes);
   const activeJob = await readJson("jobs/" + chatId + "/active.json");
   if (activeJob && activeJob.audioHash === audioHash &&
-      (activeJob.status === "processing" || (activeJob.status === "done" && activeJob.transcriptKey))) {
+      (activeJob.status === "starting" || activeJob.status === "processing" || (activeJob.status === "done" && activeJob.transcriptKey))) {
     await send(chatId, activeJob.status === "done"
       ? "Эта запись уже распознана. Повторно отправлять её в SpeechKit не буду — использую сохранённую расшифровку. Если хочешь распознать заново, сначала отправь изменённый аудиофайл."
       : "Эта запись уже обрабатывается SpeechKit. Не запускаю повторное распознавание, чтобы не расходовать кредиты дважды.");
@@ -432,6 +432,7 @@ async function processUploadedAudio(chatId, bytes, name, mimeType) {
   await uploadToYandex(objectKey, bytes, contentType);
   const uploadedJob = { id: jobId, chatId, audioKey: objectKey, audioHash, size: bytes.length, mimeType: contentType,
     status: "starting", createdAt: new Date().toISOString() };
+  await saveJson("jobs/" + chatId + "/active.json", uploadedJob);
   try {
     const operation = await startSpeechRecognition(objectKey, contentType);
     uploadedJob.operationId = operation.id;
