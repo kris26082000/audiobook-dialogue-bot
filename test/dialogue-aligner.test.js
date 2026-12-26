@@ -127,15 +127,15 @@ test("keeps all dialogue turns as separate missing candidates across inline asid
 
 test("keeps an opening dialogue line in review when a common word matches later narration", () => {
   const chapter = [
-    "— Да, я согласен, — сказал Драко.",
-    "Гермиона вошла в комнату.",
-    "Гермиона закрыла дверь."
+    "— Он был прав, — сказал Драко.",
+    "Он подошёл к двери.",
+    "Гермиона закрыла окно."
   ].join("\n");
-  const transcript = words("Гермиона вошла в комнату. Да. Гермиона закрыла дверь.");
+  const transcript = words("Он подошёл к двери. Гермиона закрыла окно.");
   const result = alignChapterToTranscript(chapter, transcript);
-  assert.ok(!result.missing.some(item => item.spokenText === "Да, я согласен,"));
+  assert.ok(!result.missing.some(item => item.spokenText === "Он был прав,"));
   assert.ok(result.review.some(item =>
-    item.text === "Да, я согласен," &&
+    item.text === "Он был прав," &&
     /совпала с расшифровкой|совпадение неполное/.test(item.reason)
   ));
 });
