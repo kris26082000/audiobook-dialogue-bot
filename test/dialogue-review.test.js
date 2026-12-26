@@ -6,7 +6,9 @@ const {
   buildDialogueOnlyItems,
   buildDialogueOnlyReview,
   listItemsNeedingVoice,
-  assignLineVoice
+  assignLineVoice,
+  approveDialogueItems,
+  assertDialogueReviewReady
 } = require("../src/dialogue-review");
 
 test("builds ordered dialogue-only items and leaves uncertain speakers unresolved", () => {
@@ -70,4 +72,23 @@ test("assigns a voice to one line without changing another line", () => {
 test("rejects invalid line numbers and voices", () => {
   assert.throws(() => assignLineVoice([], 1, "Имя", { referenceId: "v" }), RangeError);
   assert.throws(() => assignLineVoice([{}], 1, "Имя", {}), TypeError);
+});
+
+test("approval is explicit, line-scoped, and impossible before audio exists", () => {
+  const items = [
+    { segments: [{ spokenText: "A", audioKey: "a.mp3", approved: false }] },
+    { segments: [{ spokenText: "B", audioKey: null, approved: false }] }
+  ];
+  assert.throws(() => approveDialogueItems(items, 2), /no generated audio/i);
+  assert.deepEqual(approveDialogueItems(items, 1), [1]);
+  assert.equal(items[0].segments[0].approved, true);
+  assert.equal(items[1].segments[0].approved, false);
+});
+
+test("assembly readiness fails closed for unreviewed spans, missing clips, or unapproved audio", () => {
+  const base = { missing: [{ segments: [{ audioKey: "clip.mp3", approved: true }] }], review: [] };
+  assert.deepEqual(assertDialogueReviewReady(base), { ready: true, clipCount: 1 });
+  assert.throws(() => assertDialogueReviewReady({ ...base, review: [{ text: "maybe dialogue" }] }), /human review/i);
+  assert.throws(() => assertDialogueReviewReady({ missing: [{ segments: [{ audioKey: null, approved: false }] }], review: [] }), /not been generated/i);
+  assert.throws(() => assertDialogueReviewReady({ missing: [{ segments: [{ audioKey: "clip.mp3", approved: false }] }], review: [] }), /not been approved/i);
 });
