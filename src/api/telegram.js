@@ -1618,10 +1618,17 @@ async function assembleAudioTrack(originalBytes, mimeType, clips) {
 
 async function assembleDialogueOnlyClips(chatId, dialogueReview) {
   if (!ffmpegPath) throw new Error("FFmpeg недоступен: сборка аудио не настроена.");
+  const activeItems = (dialogueReview.missing || []).filter(item => !item.skipped);
+  const unreviewed = activeItems.filter(item => item.candidateOnly || item.manualApproval === false);
+  if (unreviewed.length) throw new Error("Есть непроверенные кандидаты: " + unreviewed.map(item => item.number).join(", ") + ". Подтверди /acceptdialogue номер или исключи /skipdialogue номер.");
+  const missingAudio = activeItems.filter(item => !(item.segments || []).length || item.segments.some(segment => !segment.audioKey));
+  if (missingAudio.length) throw new Error("Не созданы аудиофайлы для реплик: " + missingAudio.map(item => item.number).join(", ") + ". Назначь голоса и выполни /generate.");
+  const unapproved = activeItems.filter(item => (item.segments || []).some(segment => segment.approved !== true));
+  if (unapproved.length) throw new Error("Не подтверждены после прослушивания реплики: " + unapproved.map(item => item.number).join(", ") + ". Используй /approve номер или /approveall.");
   const clips = [];
-  for (const item of (dialogueReview.missing || [])) {
+  for (const item of activeItems) {
     for (const segment of (item.segments || [])) {
-      if (segment.audioKey) clips.push({ audioKey: segment.audioKey, speaker: item.speaker || "Говорящий" });
+      clips.push({ audioKey: segment.audioKey, speaker: item.speaker || "Говорящий" });
     }
   }
   if (!clips.length) throw new Error("Сначала создай и проверь аудиофрагменты командой /generate.");
