@@ -86,6 +86,14 @@ function lastNarratedActorName(value) {
       if (!match[0].length) entry.pattern.lastIndex++;
     }
   }
+  const reaction = text.match(/(?:губы|взгляд|лицо|глаза|рука|плечи|брови|голос)\\s+[^.!?]{0,80}(?:скрив|дрог|напряг|побледн|улыб|сжал|застыл|изменил|потепл|похолод)[^.!?]*/iu);
+  if (reaction) {
+    const reactionSpeaker = lastCharacterName(reaction[0]);
+    if (reactionSpeaker) {
+      const reactionIndex = text.indexOf(reaction[0]);
+      if (!best || reactionIndex > best.index) best = { label: reactionSpeaker, index: reactionIndex };
+    }
+  }
   return best?.label || null;
 }
 
