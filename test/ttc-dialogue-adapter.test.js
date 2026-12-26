@@ -15,6 +15,7 @@ test("uses TTC replicas as primary output and suppresses overlapping fallback du
       startUtf16: 2,
       endUtf16: 18,
       speaker: "Гриша",
+      speakerCanonical: "гриша",
       speakerConfidence: 0.96,
       speakerSource: "ttc-explicit-attribution",
       deliveryDirection: "Громко."
@@ -25,7 +26,8 @@ test("uses TTC replicas as primary output and suppresses overlapping fallback du
     unclassifiedSource: [{ text: "— Что есть счастье?", start: 0, end: 18 }]
   }));
   assert.equal(result.segments.length, 1);
-  assert.equal(result.segments[0].speaker, "Гриша");
+  assert.equal(result.segments[0].speaker, "гриша");
+  assert.equal(result.segments[0].speakerLabel, "Гриша");
   assert.equal(result.unclassifiedSource.length, 0);
 });
 
