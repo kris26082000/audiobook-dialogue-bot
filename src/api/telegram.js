@@ -13,7 +13,7 @@ const { buildTranscriptAnchorIndex, findTranscriptWindow } = require("../transcr
 const { parseSelectionSpec, applySelection, setAllSelection, resetSelection } = require("../dialogue-selection");
 const { parseSpeakerCorrections, applySpeakerCorrections } = require("../speaker-corrections");
 const { calculateInsertionPauses, validateAssemblyClips } = require("../assembly-quality");
-const { buildDialogueOnlyItems, listItemsNeedingVoice, assignLineVoice } = require("../dialogue-review");
+const { buildDialogueOnlyItems, listItemsNeedingVoice, assignLineVoice, acceptDialogueCandidate, skipDialogueItem } = require("../dialogue-review");
 const execFileAsync = promisify(execFile);
 let ffmpegPath = null;
 try {
@@ -58,6 +58,10 @@ const BOT_COMMANDS = [
   { command: "pendingvoices", description: "Показать реплики без назначенного голоса" },
   { command: "voices", description: "Показать каталог голосов Fish Audio" },
   { command: "setlinevoice", description: "Назначить голос одной реплике" },
+  { command: "acceptdialogue", description: "Подтвердить кандидата как реплику" },
+  { command: "skipdialogue", description: "Исключить ошибочный кандидат" },
+  { command: "approve", description: "Подтвердить аудиофрагмент" },
+  { command: "approveall", description: "Подтвердить все готовые аудиофрагменты" },
   { command: "select", description: "Выбрать реплики для генерации" },
   { command: "fixspeakers", description: "Массово исправить говорящих" },
   { command: "deselect", description: "Снять выбор с реплик" },
@@ -78,6 +82,23 @@ async function send(chatId, text) {
     text: String(text).slice(0, 4000),
     reply_markup: BOT_KEYBOARD
   });
+}
+
+async function sendLongMessage(chatId, value, limit = 3500) {
+  const lines = String(value || "").split(/\r?\n/);
+  let chunk = "";
+  for (const line of lines) {
+    let remaining = line;
+    while (remaining.length > limit) {
+      if (chunk) { await send(chatId, chunk); chunk = ""; }
+      await send(chatId, remaining.slice(0, limit));
+      remaining = remaining.slice(limit);
+    }
+    const next = chunk ? chunk + "\n" + remaining : remaining;
+    if (next.length > limit) { await send(chatId, chunk); chunk = remaining; }
+    else chunk = next;
+  }
+  if (chunk) await send(chatId, chunk);
 }
 async function configureBotCommands() {
   try { await telegramCall("setMyCommands", { commands: BOT_COMMANDS }); }
