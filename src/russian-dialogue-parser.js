@@ -194,7 +194,8 @@ function extractRussianDialogue(sourceText) {
     if (!text) continue;
     const before = source.slice(Math.max(0, span.start - 260), span.start);
     const after = source.slice(span.end, Math.min(source.length, span.end + 260));
-    if (!quoteLooksLikeSpeech(text, before, after)) continue;
+    const afterClause = after.split(/(?<=[.!?…])\\s+|\\r?\\n/u, 1)[0];
+    if (!quoteLooksLikeSpeech(text, before, afterClause)) continue;
     const overlapIndex = segments.findIndex(item =>
       Number.isFinite(item.sourceStart) && Number.isFinite(item.sourceEnd) &&
       span.start < item.sourceEnd && span.end > item.sourceStart
