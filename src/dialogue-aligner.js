@@ -602,12 +602,25 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
   const dialogueCoverage = dialogueMatched / Math.max(1, dialogueTokens);
 
   const missing = [];
-  const review = (parsed.unclassifiedSource || []).map(fragment => ({
-    text: fragment.text,
-    reason: fragment.reason || "Фрагмент исходного текста не классифицирован автоматически. Проверьте, не является ли он пропущенной репликой.",
-    sourceStart: fragment.start,
-    sourceEnd: fragment.end
-  }));
+  const review = (parsed.unclassifiedSource || [])
+    .filter(fragment => {
+      const fragmentIndexes = sourceInventory.tokens
+        .filter(token => token.start >= fragment.start && token.end <= fragment.end)
+        .map(token => sourceIndexByOffset.get(token.start))
+        .filter(index => Number.isInteger(index));
+      const matchedCount = fragmentIndexes.reduce((sum, index) => sum + (matched[index] >= 0 ? 1 : 0), 0);
+      const matchedRatio = matchedCount / Math.max(1, fragmentIndexes.length);
+      // If a substantial part of an unclassified dash-led fragment is already
+      // present in the narration transcript, it is an authorial aside, not a
+      // missing utterance. Keep it out of both the candidate and review lists.
+      return matchedRatio <= 0.22;
+    })
+    .map(fragment => ({
+      text: fragment.text,
+      reason: fragment.reason || "Фрагмент исходного текста не классифицирован автоматически. Проверьте, не является ли он пропущенной репликой.",
+      sourceStart: fragment.start,
+      sourceEnd: fragment.end
+    }));
   const reliableTranscript = narrationCoverage >= Number(options.minimumNarrationCoverage || 0.85);
 
   for (const segment of parsed.segments) {
@@ -628,14 +641,11 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
       continue;
     }
 
-    if (ratio > 0.22) {
-      review.push({
-        text: segment.spokenText,
-        speaker: segment.speaker,
-        reason: "Часть слов реплики уже совпала с расшифровкой. Нужна проверка, чтобы не продублировать услышанные слова."
-      });
-      continue;
-    }
+    // A substantial transcript overlap means this dash-led span is part of
+    // the already narrated text (often an authorial aside between two spoken
+    // turns), not a missing dialogue line. Exclude it completely instead of
+    // asking the user to review or generating a duplicate.
+    if (ratio > 0.22) continue;
 
     let previousSourceIndex = -1;
     let nextSourceIndex = -1;
