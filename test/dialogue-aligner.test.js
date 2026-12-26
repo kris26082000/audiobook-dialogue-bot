@@ -139,7 +139,7 @@ test("carries an explicitly attributed speaker through later dialogue turns in t
     "— Первая реплика, — сказал Драко. — Вторая реплика. — И третья реплика.",
     "",
     "— Новая реплика без указания говорящего."
-  ].join("\\n"));
+  ].join("\n"));
   assert.equal(parsed.segments[0].speaker, "Драко");
   assert.equal(parsed.segments[1].speaker, "Драко");
   assert.equal(parsed.segments[1].speakerSource, "same-speaker-within-paragraph");
