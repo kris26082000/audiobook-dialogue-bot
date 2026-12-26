@@ -414,8 +414,8 @@ function resolveParagraphSpeakerAssignments(segments, paragraphs, paragraphNarra
           previousActor = paragraphContextSpeaker(paragraphs[index] || "", paragraphNarrationTexts[index] || "");
           if (!isCompatible(previousActor)) previousActor = null;
         }
-        for (let index = paragraphIndex + 1; index < paragraphs.length && !followingActor; index++) {
-          followingActor = paragraphContextSpeaker(paragraphs[index] || "", paragraphNarrationTexts[index] || "");
+        if (paragraphIndex + 1 < paragraphs.length) {
+          followingActor = paragraphContextSpeaker(paragraphs[paragraphIndex + 1] || "", paragraphNarrationTexts[paragraphIndex + 1] || "");
           if (!isCompatible(followingActor)) followingActor = null;
         }
         if (previousActor && followingActor && previousActor === followingActor) {
