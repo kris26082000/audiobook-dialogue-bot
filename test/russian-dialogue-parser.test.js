@@ -38,6 +38,13 @@ test("extracts a short one-word utterance when a speech verb makes it unambiguou
   assert.match(result.segments[0].deliveryDirection, /шёпотом/);
 });
 
+test("recognizes explicitly named secondary characters outside the built-in alias list", () => {
+  const result = extractRussianDialogue("«Я вернусь», — сказал Северус.");
+  assert.equal(result.segments.length, 1);
+  assert.equal(result.segments[0].speaker, "Северус");
+  assert.ok(result.segments[0].speakerConfidence >= 0.9);
+});
+
 test("does not confidently invent a speaker for a generic unidentified person", () => {
   const result = extractRussianDialogue("«Я не знаю», — сказала незнакомка.");
   assert.equal(result.segments.length, 1);
