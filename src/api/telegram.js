@@ -422,6 +422,7 @@ async function processUploadedAudio(chatId, bytes, name, mimeType) {
       : "Эта запись уже обрабатывается SpeechKit. Не запускаю повторное распознавание, чтобы не расходовать кредиты дважды.");
     return { jobId: activeJob.id, status: activeJob.status, size: bytes.length, reused: true };
   }
+  assertYandexPaidCallsEnabled();
   const safeName = String(name || "audio.mp3").replace(/[^\p{L}\p{N}._-]/gu, "_").slice(0, 100) || "audio";
   const contentType = String(mimeType || "audio/mpeg").split(";")[0].trim().toLowerCase();
   if (!contentType.startsWith("audio/") && contentType !== "application/octet-stream") {
