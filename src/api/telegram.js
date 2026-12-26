@@ -300,7 +300,7 @@ async function saveAndAnalyzeChapter(chatId, chapterText, persistSource = true) 
   const pending = listItemsNeedingVoice(result.items, assignments, findCharacterVoice);
   const pendingNumbers = new Set(pending.map(item => item.number));
   const assignedLines = result.items.filter(item => !pendingNumbers.has(item.number)).map(item =>
-    item.number + ". " + (item.speaker || item.suggestedSpeaker || "Говорящий не определён") +
+    item.number + ". " + (item.speakerLabel || item.speaker || item.suggestedSpeaker || "Говорящий не определён") +
     "\nПодача: " + item.deliveryDirection + "\n" + item.spokenText
   );
   const pendingLines = result.items.filter(item => pendingNumbers.has(item.number)).map(item =>
@@ -2324,7 +2324,7 @@ module.exports = async (req, res) => {
         segment.approved = false;
         segment.redoHistory = [...(segment.redoHistory || []), { directionNote, audioKey, createdAt: new Date().toISOString() }].slice(-10);
         await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
-        await sendAudio(chatId, audioKey, "Новая версия — реплика " + match[1], item.speaker || "Персонаж");
+        await sendAudio(chatId, audioKey, "Новая версия — реплика " + match[1], item.speakerLabel || item.speaker || "Персонаж");
         await send(chatId, "Новая версия готова. После прослушивания одобри её командой /approve " + match[1] + ".");
         return res.status(200).send("ok");
       }
@@ -2600,7 +2600,7 @@ module.exports = async (req, res) => {
           }
         }
         if (!clips.length) throw new Error("Аудиофрагменты ещё не созданы. Сначала выполни /generate.");
-        for (const clip of clips) await sendAudio(chatId, clip.segment.audioKey, clip.label, clip.item.speaker || "Неизвестный персонаж");
+        for (const clip of clips) await sendAudio(chatId, clip.segment.audioKey, clip.label, clip.item.speakerLabel || clip.item.speaker || "Неизвестный персонаж");
         await send(chatId, "Отправлено отдельных аудиофайлов: " + clips.length + ". После проверки используй /assemble.");
         return res.status(200).send("ok");
       }
