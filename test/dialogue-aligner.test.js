@@ -134,6 +134,18 @@ test("attributes a voice heard by Hermione to the nearby male character", () => 
   assert.equal(parsed.segments[0].speaker, "Драко");
 });
 
+test("carries an explicitly attributed speaker through later dialogue turns in the same paragraph only", () => {
+  const parsed = extractChapterDialogue([
+    "— Первая реплика, — сказал Драко. — Вторая реплика. — И третья реплика.",
+    "",
+    "— Новая реплика без указания говорящего."
+  ].join("\\n"));
+  assert.equal(parsed.segments[0].speaker, "Драко");
+  assert.equal(parsed.segments[1].speaker, "Драко");
+  assert.equal(parsed.segments[1].speakerSource, "same-speaker-within-paragraph");
+  assert.equal(parsed.segments[2].speaker, null);
+});
+
 test("uses following narration to resolve a generic male attribution", () => {
   const parsed = extractChapterDialogue([
     "— Тёмный Лорд точно не поощряет пустые речи, — отмахнулся мужчина, по-прежнему не спуская с неё глаз",
