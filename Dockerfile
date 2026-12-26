@@ -22,7 +22,8 @@ ENV PATH="/opt/ttc-venv/bin:$PATH"
 
 COPY . .
 
-# Fail the image build if the Russian model or upstream extractor cannot run.
+# Fail the image build if Node tests, the Russian model, or the upstream extractor fail.
+RUN npm test
 RUN python dialogue_engine/smoke_test.py
 
 EXPOSE 3000
