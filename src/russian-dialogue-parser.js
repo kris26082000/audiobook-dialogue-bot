@@ -83,7 +83,16 @@ function resolveQuotedSpeaker(source, start, end, legacySegments) {
 }
 
 function deliveryFromContext(source, start, end) {
-  const context = normalize(source.slice(Math.max(0, start - 180), Math.min(source.length, end + 180)));
+  const leftCandidates = [
+    source.lastIndexOf(".", start - 1), source.lastIndexOf("!", start - 1),
+    source.lastIndexOf("?", start - 1), source.lastIndexOf("…", start - 1),
+    source.lastIndexOf("\\n", start - 1), source.lastIndexOf("\\r", start - 1)
+  ];
+  const left = Math.max(0, ...leftCandidates) + 1;
+  const rightCandidates = [".", "!", "?", "…", "\\n", "\\r"]
+    .map(marker => source.indexOf(marker, end)).filter(index => index >= 0);
+  const right = rightCandidates.length ? Math.min(...rightCandidates) : source.length;
+  const context = normalize(source.slice(Math.max(left, start - 100), Math.min(right + 1, end + 100)));
   if (/прошептал|прошептала|шепотом|шепча|тихо произнес/.test(context)) return "Тихо, шёпотом, сдержанно.";
   if (/рявкнул|рявкнула|крикнул|крикнула|выкрикнул|воскликнул/.test(context)) return "Громко и резко, с выраженной эмоцией.";
   if (/яростно|в ярости|раздраженно|раздражённо|сердито|зло произнес|прорычал|огрызнул|отчеканил/.test(context)) return "С гневом и напряжением, чётко выделяя слова.";
