@@ -39,7 +39,7 @@ function resolveQuotedSpeaker(source, start, end, legacySegments) {
   const after = source.slice(end, Math.min(source.length, end + 260));
   const afterCue = after.match(new RegExp(
     "(?:" + SPEECH_VERBS.join("|") + ")\\s+(?:какой-то\\s+|какая-то\\s+)?([А-ЯЁ][а-яё-]{1,35}|он|она|они|мужчина|женщина|девушка|парень)",
-    "iu"
+    "u"
   ));
   if (afterCue) {
     const named = knownSpeaker(afterCue[1]);
@@ -59,7 +59,7 @@ function resolveQuotedSpeaker(source, start, end, legacySegments) {
 
   const beforeCue = before.match(new RegExp(
     "([А-ЯЁ][а-яё-]{1,35})\\s+(?:" + SPEECH_VERBS.join("|") + ")[^.!?…]{0,100}$",
-    "iu"
+    "u"
   ));
   if (beforeCue) {
     const named = knownSpeaker(beforeCue[1]);
@@ -70,7 +70,7 @@ function resolveQuotedSpeaker(source, start, end, legacySegments) {
   const namedBeforeVerb = before.match(new RegExp(
     "(?:^|[.!?…]\\s+)([А-ЯЁ][а-яё-]{1,35})(?:\\s+[а-яё-]+){0,2}\\s+(?:" +
       SPEECH_VERBS.join("|") + ")[^.!?…]{0,100}$",
-    "iu"
+    "u"
   ));
   if (namedBeforeVerb) {
     const named = knownSpeaker(namedBeforeVerb[1]);
