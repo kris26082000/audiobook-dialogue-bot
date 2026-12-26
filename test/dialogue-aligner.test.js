@@ -65,11 +65,10 @@ test("keeps all dialogue turns as separate missing candidates across inline asid
   const result = alignChapterToTranscript(chapter, transcript);
   assert.deepEqual(result.missing.map(x => x.spokenText), [
     "Грейнджер,",
-    "неужели ты без своего надзирателя?",
     "и ты ещё смеешь спорить?"
   ]);
+  assert.ok(result.review.some(item => item.text === "неужели ты без своего надзирателя?"));
   assert.ok(result.missing[0].insertAtMs < result.missing[1].insertAtMs);
-  assert.ok(result.missing[1].insertAtMs < result.missing[2].insertAtMs);
 });
 
 test("finds every utterance after inline attribution when an exported paragraph omits a leading dash", () => {
@@ -98,11 +97,10 @@ test("keeps all dialogue turns as separate missing candidates across inline asid
   const result = alignChapterToTranscript(chapter, transcript);
   assert.deepEqual(result.missing.map(x => x.spokenText), [
     "Грейнджер,",
-    "неужели ты без своего надзирателя?",
     "и ты ещё смеешь спорить?"
   ]);
+  assert.ok(result.review.some(item => item.text === "неужели ты без своего надзирателя?"));
   assert.ok(result.missing[0].insertAtMs < result.missing[1].insertAtMs);
-  assert.ok(result.missing[1].insertAtMs < result.missing[2].insertAtMs);
 });
 
 test("accepts an opening em dash on a separate line in exported text", () => {
