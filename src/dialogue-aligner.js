@@ -201,7 +201,7 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
   }
 
   if (new RegExp(WB + "(?:услышала|услышал|услышав|послышался)" + WE, "iu").test(asideText + " " + context) && (lastNonHero || contextSpeaker || followingNarration.length)) {
-    const heardSpeaker = (followingNarration.length && lastCharacterName(followingNarration[0])) || lastNonHero || contextSpeaker;
+    const heardSpeaker = (followingNarration.length && lastCharacterName(followingNarration[0])) || lastNonHeroCharacterName(asideText + " " + context) || contextSpeaker;
     if (heardSpeaker) return { speaker: heardSpeaker, confidence: 0.89, source: "heard-voice-following-identification" };
   }
 
