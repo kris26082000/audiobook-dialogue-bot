@@ -485,3 +485,25 @@ test("keeps an actual utterance after a dash eligible for dialogue extraction", 
   assert.equal(parsed.segments.length, 1);
   assert.equal(parsed.segments[0].spokenText, "Драко, пожалуйста.");
 });
+
+
+test("filters free-indirect author narration that resembles a dash-led utterance", () => {
+  const fragments = [
+    "— Такое ощущение, будто Малфой её вовсе не трогает,",
+    "— Должно быть, ей стоило напрячься.",
+    "— мог. Пожиратели были его товарищами, и ей следовало опасаться сильнее."
+  ];
+  for (const fragment of fragments) {
+    const parsed = extractChapterDialogue(fragment);
+    assert.equal(parsed.segments.length, 0, "free-indirect narration classified as dialogue: " + fragment);
+    assert.ok(parsed.tokens.every(token => token.kind === "narration"));
+    assert.equal(parsed.unclassifiedSource.length, 0);
+  }
+});
+
+test("keeps two spoken turns separate when an author aside intervenes", () => {
+  const parsed = extractChapterDialogue(
+    "— Первая реплика, — сказал Мальсибер. Авторская ремарка между репликами. — Вторая реплика."
+  );
+  assert.deepEqual(parsed.segments.map(item => item.spokenText), ["Первая реплика,", "Вторая реплика."]);
+});
