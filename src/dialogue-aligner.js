@@ -763,20 +763,20 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
     // consecutive ASR words and the overall overlap is substantial.
     let longestMatchedRun = 0;
     let currentMatchedRun = 0;
-    let previousSourceIndex = -2;
+    let previousMatchedSourceIndex = -2;
     let previousTranscriptIndex = -2;
     for (const sourceIndex of indices) {
       const transcriptIndex = matched[sourceIndex];
       if (transcriptIndex >= 0) {
-        currentMatchedRun = sourceIndex === previousSourceIndex + 1 &&
+        currentMatchedRun = sourceIndex === previousMatchedSourceIndex + 1 &&
           transcriptIndex === previousTranscriptIndex + 1
           ? currentMatchedRun + 1 : 1;
         longestMatchedRun = Math.max(longestMatchedRun, currentMatchedRun);
-        previousSourceIndex = sourceIndex;
+        previousMatchedSourceIndex = sourceIndex;
         previousTranscriptIndex = transcriptIndex;
       } else {
         currentMatchedRun = 0;
-        previousSourceIndex = -2;
+        previousMatchedSourceIndex = -2;
         previousTranscriptIndex = -2;
       }
     }
