@@ -97,9 +97,42 @@ function assignLineVoice(items, lineNumber, speaker, voice) {
   return item;
 }
 
+
+function approveDialogueItems(items, lineNumber = null) {
+  if (!Array.isArray(items)) throw new TypeError("Dialogue items are required.");
+  const selected = lineNumber === null
+    ? items.map((item, index) => ({ item, index }))
+    : [{ item: items[Number(lineNumber) - 1], index: Number(lineNumber) - 1 }];
+  if (lineNumber !== null && (!Number.isInteger(Number(lineNumber)) || Number(lineNumber) < 1 || !selected[0].item)) {
+    throw new RangeError("Dialogue line number was not found.");
+  }
+  for (const entry of selected) {
+    const segments = Array.isArray(entry.item.segments) ? entry.item.segments : [];
+    if (!segments.length || segments.some(segment => !segment.audioKey)) {
+      throw new Error("Dialogue line " + (entry.index + 1) + " has no generated audio yet.");
+    }
+    for (const segment of segments) segment.approved = true;
+  }
+  return selected.map(entry => entry.index + 1);
+}
+
+function assertDialogueReviewReady(review) {
+  if (!review || !Array.isArray(review.missing)) throw new TypeError("Dialogue review is required.");
+  if (Array.isArray(review.review) && review.review.length && review.reviewChecked !== true) {
+    throw new Error("Unclassified source fragments still need human review.");
+  }
+  const segments = review.missing.flatMap(item => Array.isArray(item.segments) ? item.segments : []);
+  if (!segments.length) throw new Error("No dialogue clips are available.");
+  if (segments.some(segment => !segment.audioKey)) throw new Error("Some dialogue clips have not been generated.");
+  if (segments.some(segment => segment.approved !== true)) throw new Error("Some dialogue clips have not been approved.");
+  return { ready: true, clipCount: segments.length };
+}
+
 module.exports = {
   buildDialogueOnlyItems,
   buildDialogueOnlyReview,
   listItemsNeedingVoice,
-  assignLineVoice
+  assignLineVoice,
+  approveDialogueItems,
+  assertDialogueReviewReady
 };
