@@ -53,6 +53,8 @@ const BOT_COMMANDS = [
   { command: "transcript", description: "Показать текст и таймкоды" },
   { command: "align", description: "Найти пропущенные реплики" },
   { command: "select", description: "Выбрать реплики для генерации" },
+  { command: "speaker", description: "Назначить или исправить говорящего" },
+  { command: "delete", description: "Удалить ошибочную реплику" },
   { command: "fixspeakers", description: "Массово исправить говорящих" },
   { command: "deselect", description: "Снять выбор с реплик" },
   { command: "selectall", description: "Выбрать все реплики" },
@@ -2152,6 +2154,99 @@ module.exports = async (req, res) => {
       }
       return res.status(200).send("ok");
     }
+    if (/^\/delete(?:@\w+)?(?:\s|$)/i.test(text)) {
+      const raw = text.replace(/^\/delete(?:@\w+)?\\s*/i, "").trim();
+      const match = raw.match(/^(found|review)\\s+(\\d+)$/i);
+      if (!match) {
+        await send(chatId, "Формат: /delete found 14 или /delete review 14. Слова found и review обязательны, чтобы номера не перепутались.");
+        return res.status(200).send("ok");
+      }
+      const scope = match[1].toLowerCase();
+      const number = Number(match[2]);
+      const job = await readJson("jobs/" + chatId + "/active.json");
+      if (!job) throw new Error("Сначала загрузи аудио и выполни /align.");
+      const alignmentKey = "jobs/" + chatId + "/" + job.id + "-alignment.json";
+      const alignment = await readJson(alignmentKey);
+      if (!alignment) throw new Error("Сначала выполни /align.");
+      const list = scope === "found" ? alignment.missing : alignment.review;
+      if (!Array.isArray(list) || number < 1 || number > list.length) {
+        throw new Error((scope === "found" ? "Реплика " : "Проверка ") + number + " не найдена. Сверь номера по последнему /align.");
+      }
+      const [removed] = list.splice(number - 1, 1);
+      await saveJson(alignmentKey, alignment);
+      const preview = String(removed.spokenText || removed.text || removed.segments?.map(x => x.spokenText || "").join(" … ") || "").slice(0, 180);
+      await send(chatId, (scope === "found" ? "Реплика " : "Проверка ") + number + " удалена из текущего результата /align." +
+        (preview ? "\\nУдалено: " + preview : "") +
+        (scope === "found" ? "\\nОстальные номера найденных реплик сдвинулись." : "\\nОстальные номера проверки сдвинулись."));
+      return res.status(200).send("ok");
+    }
+    if (/^\\/speaker(?:@\\w+)?(?:\\s|$)/i.test(text)) {
+      const raw = text.replace(/^\\/speaker(?:@\\w+)?\\s*/i, "");
+      const match = raw.match(/^(found|review)\\s+(\\d+)\\s*\\|\\s*([^|]+?)(?:\\s*\\|\\s*([0-9]+(?:[.,][0-9]+)?))?$/i);
+      if (!match) {
+        await send(chatId, "Формат: /speaker found 14 | Драко Малфой — исправить говорящего у найденной реплики.\\n/speaker review 14 | Мальсибер — назначить говорящего записи из проверки и перенести её в найденные. Если нет таймкода: /speaker review 14 | Мальсибер | 560.0.\\nОбязательно указывай found или review: номера двух списков независимы.");
+        return res.status(200).send("ok");
+      }
+      const scope = match[1].toLowerCase();
+      const number = Number(match[2]);
+      const character = match[3].trim();
+      const suppliedSeconds = match[4] ? Number(match[4].replace(",", ".")) : NaN;
+      const job = await readJson("jobs/" + chatId + "/active.json");
+      if (!job) throw new Error("Сначала загрузи аудио и выполни /align.");
+      const alignmentKey = "jobs/" + chatId + "/" + job.id + "-alignment.json";
+      const alignment = await readJson(alignmentKey);
+      if (!alignment) throw new Error("Сначала выполни /align.");
+      const assignments = await getVoiceAssignments(chatId);
+      const voice = findCharacterVoice(assignments, character);
+      if (!voice) throw new Error("Для «" + character + "» не назначен голос. Сначала назначь его через /setvoice.");
+      if (scope === "found") {
+        const item = alignment.missing?.[number - 1];
+        if (!item) throw new Error("Найденная реплика " + number + " не найдена. Сверь список /align.");
+        const previousSpeaker = item.speaker || "не определён";
+        item.speaker = voice.character || character;
+        if (previousSpeaker !== item.speaker) {
+          for (const segment of (item.segments || [])) {
+            delete segment.audioKey;
+            delete segment.voiceTitle;
+            delete segment.lastRedoAt;
+          }
+          delete item.audioKey;
+          delete item.voiceTitle;
+        }
+        await saveJson(alignmentKey, alignment);
+        await send(chatId, "Говорящий у найденной реплики " + number + " исправлен: «" + previousSpeaker + "» → «" + item.speaker + "»." +
+          (previousSpeaker !== item.speaker ? "\\nСтарые аудиофрагменты сброшены; после исправления их нужно сгенерировать заново." : ""));
+        return res.status(200).send("ok");
+      }
+      const candidate = alignment.review?.[number - 1];
+      if (!candidate) throw new Error("Запись проверки " + number + " не найдена. Сверь список /align.");
+      const hasAnchors = Array.isArray(candidate.segments) && candidate.segments.length &&
+        candidate.segments.every(segment => Number.isFinite(Number(segment.insertAtMs)));
+      if (!hasAnchors && (!Number.isFinite(suppliedSeconds) || suppliedSeconds < 0)) {
+        throw new Error("У записи проверки " + number + " нет точного таймкода. Добавь время в секундах: /speaker review " + number + " | " + character + " | 560.0.");
+      }
+      const reviewText = candidate.spokenText || candidate.text ||
+        (Array.isArray(candidate.segments) ? candidate.segments.map(segment => segment.spokenText || "").join(" … ") : "");
+      const item = { ...candidate, speaker: voice.character || character, confidence: 1, manualApproval: true,
+        selectedForGeneration: alignment.selectionMode === true ? true : undefined };
+      delete item.reason;
+      delete item.text;
+      item.spokenText = reviewText;
+      if (!hasAnchors) {
+        const insertAtMs = Math.round(suppliedSeconds * 1000);
+        item.insertAtMs = insertAtMs;
+        item.segments = [{ spokenText: reviewText, insertAtMs, replaceUntilMs: insertAtMs, confidence: 1, manualApproval: true }];
+      } else {
+        item.segments = candidate.segments.map(segment => ({ ...segment, confidence: 1, manualApproval: true }));
+      }
+      alignment.missing = [...(alignment.missing || []), item].sort((a, b) =>
+        Number(a.insertAtMs ?? a.segments?.[0]?.insertAtMs ?? Number.MAX_SAFE_INTEGER) -
+        Number(b.insertAtMs ?? b.segments?.[0]?.insertAtMs ?? Number.MAX_SAFE_INTEGER));
+      alignment.review.splice(number - 1, 1);
+      await saveJson(alignmentKey, alignment);
+      await send(chatId, "Говорящий «" + item.speaker + "» назначен записи проверки " + number + ". Она перенесена в найденные под новым номером. Теперь её можно выбрать для генерации.");
+      return res.status(200).send("ok");
+    }
     if (/^\/fixspeakers(?:@\w+)?(?:\s|$)/i.test(text)) {
       const raw = text.replace(/^\/fixspeakers(?:@\w+)?\s*/i, "");
       const job = await readJson("jobs/" + chatId + "/active.json");
@@ -2184,7 +2279,7 @@ module.exports = async (req, res) => {
       const itemNumber = Number(parts[0]);
       const character = parts[1];
       if (!Number.isInteger(itemNumber) || itemNumber < 1 || !character) {
-        await send(chatId, "Формат: /setspeaker номер_реплики | Персонаж\nНапример: /setspeaker 14 | Мальсибер");
+        await send(chatId, "Формат: /speaker found 14 | Персонаж\nНапример: /speaker found 14 | Мальсибер");
         return res.status(200).send("ok");
       }
       const job = await readJson("jobs/" + chatId + "/active.json");
@@ -2210,7 +2305,7 @@ module.exports = async (req, res) => {
       const reviewNumber = Number(parts[0]);
       const character = parts[1];
       if (!Number.isInteger(reviewNumber) || reviewNumber < 1 || !character) {
-        await send(chatId, "Формат: /acceptreview номер_проверки | Персонаж\nНапример: /acceptreview 1 | Мальсибер | 560.0 (время в секундах, если таймкода нет)");
+        await send(chatId, "Формат: /speaker review номер_проверки | Персонаж\nНапример: /speaker review 1 | Мальсибер | 560.0 (время в секундах, если таймкода нет)");
         return res.status(200).send("ok");
       }
       const job = await readJson("jobs/" + chatId + "/active.json");
@@ -2438,10 +2533,8 @@ module.exports = async (req, res) => {
             const stampValue = Number(item.insertAtMs || (item.segments && item.segments[0] && item.segments[0].insertAtMs));
             const stamp = Number.isFinite(stampValue) ? " около " + (stampValue / 1000).toFixed(1) + " сек." : "";
             const fragments = Array.isArray(item.segments) ? item.segments.map(x => String(x.spokenText || "")).filter(Boolean).join(" … ") : String(item.spokenText || item.text || "");
-            const delivery = String(item.deliveryDirection || item.segments?.[0]?.deliveryDirection || "").trim();
             reportLines.push((i + 1) + "." + stamp + "\n" +
-              String(item.speaker || "Говорящий не определён") + ": " + fragments.slice(0, 320) +
-              (delivery ? "\nПодача: " + delivery.slice(0, 260) : ""));
+              String(item.speaker || "Говорящий не определён") + ": " + fragments.slice(0, 320));
           }
           for (let i = 0; i < review.length; i++) {
             reportLines.push("Проверка " + (i + 1) + ": " + String(review[i].text || "").slice(0, 220) + " — " + String(review[i].reason || "").slice(0, 180));
@@ -2464,7 +2557,7 @@ module.exports = async (req, res) => {
       return;
     }
     if (text === "/help") {
-      await send(chatId, "Команды:\n/upload — загрузить большое аудио без нарезки\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты\n/select 1,3-5 — выбрать реплики для генерации\n/deselect 2,4 — снять выбор\n/fixspeakers — массово исправить говорящих (номер — персонаж, по одной строке)\n/selectall — выбрать все\n/deselectall — снять выбор со всех\n/selection — показать выбранные\n/resetselection — вернуть генерацию всех найденных\n/generate — озвучить выбранные реплики\n/redo номер[.часть] | инструкция — перегенерировать одну фразу с новой подачей\n/acceptreview номер | Персонаж — принять реплику из проверки с известным говорящим\n/listen — прослушать уже созданные фрагменты\n/assemble — проверить и собрать аудиокнигу\n/voices [поиск] — каталог голосов Fish Audio\n/setvoice Персонаж | ID | алиасы — назначить голос\n/characters — список назначений\n/unsetvoice Персонаж — сбросить назначение\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
+      await send(chatId, "Команды:\n/upload — загрузить большое аудио без нарезки\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты\n/select 1,3-5 — выбрать реплики для генерации\n/deselect 2,4 — снять выбор\n/fixspeakers — массово исправить говорящих (номер — персонаж, по одной строке)\n/selectall — выбрать все\n/deselectall — снять выбор со всех\n/selection — показать выбранные\n/resetselection — вернуть генерацию всех найденных\n/generate — озвучить выбранные реплики\n/redo номер[.часть] | инструкция — перегенерировать одну фразу с новой подачей\n/speaker review номер | Персонаж — назначить говорящего записи проверки и перенести её в найденные\n/delete found номер или /delete review номер — удалить ошибочную запись из нужного списка\n/listen — прослушать уже созданные фрагменты\n/assemble — проверить и собрать аудиокнигу\n/voices [поиск] — каталог голосов Fish Audio\n/setvoice Персонаж | ID | алиасы — назначить голос\n/characters — список назначений\n/unsetvoice Персонаж — сбросить назначение\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
       return res.status(200).send("ok");
     }
     if (text === "/status") {
