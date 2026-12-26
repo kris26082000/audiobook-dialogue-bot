@@ -413,6 +413,15 @@ function createLargeUploadUrl(chatId) {
 async function processUploadedAudio(chatId, bytes, name, mimeType) {
   if (!Buffer.isBuffer(bytes) || !bytes.length) throw new Error("Аудиофайл пуст.");
   if (bytes.length > 250 * 1024 * 1024) throw new Error("Максимальный размер аудио — 250 МБ.");
+  const audioHash = sha256(bytes);
+  const activeJob = await readJson("jobs/" + chatId + "/active.json");
+  if (activeJob && activeJob.audioHash === audioHash &&
+      (activeJob.status === "processing" || (activeJob.status === "done" && activeJob.transcriptKey))) {
+    await send(chatId, activeJob.status === "done"
+      ? "Эта запись уже распознана. Повторно отправлять её в SpeechKit не буду — использую сохранённую расшифровку. Если хочешь распознать заново, сначала отправь изменённый аудиофайл."
+      : "Эта запись уже обрабатывается SpeechKit. Не запускаю повторное распознавание, чтобы не расходовать кредиты дважды.");
+    return { jobId: activeJob.id, status: activeJob.status, size: bytes.length, reused: true };
+  }
   const safeName = String(name || "audio.mp3").replace(/[^\p{L}\p{N}._-]/gu, "_").slice(0, 100) || "audio";
   const contentType = String(mimeType || "audio/mpeg").split(";")[0].trim().toLowerCase();
   if (!contentType.startsWith("audio/") && contentType !== "application/octet-stream") {
@@ -421,7 +430,7 @@ async function processUploadedAudio(chatId, bytes, name, mimeType) {
   const jobId = Date.now() + "-" + crypto.randomBytes(4).toString("hex");
   const objectKey = "telegram/" + chatId + "/" + jobId + "-" + safeName;
   await uploadToYandex(objectKey, bytes, contentType);
-  const uploadedJob = { id: jobId, chatId, audioKey: objectKey, size: bytes.length, mimeType: contentType,
+  const uploadedJob = { id: jobId, chatId, audioKey: objectKey, audioHash, size: bytes.length, mimeType: contentType,
     status: "starting", createdAt: new Date().toISOString() };
   try {
     const operation = await startSpeechRecognition(objectKey, contentType);
