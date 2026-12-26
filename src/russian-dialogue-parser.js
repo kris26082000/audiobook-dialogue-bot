@@ -136,8 +136,12 @@ function quoteLooksLikeSpeech(value, before, after) {
   const cue = VERB_RE.test(normalize(before + " " + after));
   const words = text.match(/[\p{L}\p{N}]+/gu) || [];
   if (cue) return true;
-  if (words.length >= 3) return true;
-  return /[.!?…]/u.test(text) && words.length >= 2;
+  // A multi-word quotation is not necessarily dialogue: book titles, slogans,
+  // labels and quoted concepts are common in narration. Without a nearby
+  // speech cue, require sentence-ending punctuation before treating it as
+  // an utterance. This deliberately prefers a review omission over inventing
+  // spoken lines from every three-word quotation.
+  return /[.!?…][»”"]?$/u.test(text) && words.length >= 2;
 }
 
 function isAttributionOnlySegment(value) {
