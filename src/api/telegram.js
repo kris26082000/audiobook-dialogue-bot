@@ -2186,8 +2186,8 @@ module.exports = async (req, res) => {
         "/resolvefragment N | dialogue | имя говорящего — это пропущенная реплика.\n\n" + report);
       return res.status(200).send("ok");
     }
-    if (/^\\/resolvefragment(?:@\\w+)?(?:\\s|$)/i.test(text)) {
-      const parts = text.replace(/^\\/resolvefragment(?:@\\w+)?\\s*/i, "").split("|").map(value => value.trim());
+    if (/^\/resolvefragment(?:@\w+)?(?:\s|$)/i.test(text)) {
+      const parts = text.replace(/^\/resolvefragment(?:@\w+)?\s*/i, "").split("|").map(value => value.trim());
       const fragmentNumber = Number(parts[0]);
       const resolution = String(parts[1] || "").toLowerCase();
       if (!Number.isInteger(fragmentNumber) || fragmentNumber < 1 ||
