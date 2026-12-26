@@ -450,7 +450,8 @@ function extractChapterDialogue(chapterText) {
       if (nextLine.trim()) followingNarration.push(nextLine);
       if (followingNarration.length >= 3) break;
     }
-    const context = [...previousNarration, ...asides, ...followingNarration, recentNarrationSpeaker].filter(Boolean).join(" ");
+    const context = [...previousNarration, ...asides, recentNarrationSpeaker].filter(Boolean).join(" ");
+    const deliveryContext = [...previousNarration, ...asides, ...followingNarration, recentNarrationSpeaker].filter(Boolean).join(" ");
 
     for (let partIndex = 0; partIndex < parts.length; partIndex++) {
       const part = parts[partIndex].trim();
@@ -494,7 +495,7 @@ function extractChapterDialogue(chapterText) {
                   : inheritFutureSpeaker
                     ? { speaker: futureExplicitSpeaker, confidence: 0.9, source: "following-turn-explicit-attribution" }
                     : inferred;
-      const deliveryDirection = inferDeliveryDirection(localAsides, part, context, resolved.speaker);
+      const deliveryDirection = inferDeliveryDirection(localAsides, part, deliveryContext, resolved.speaker);
       if (resolved.speaker && resolved.confidence >= 0.85) {
         lastSpeaker = resolved.speaker;
         if (resolved.speaker !== "Гермиона") lastNonHero = resolved.speaker;
