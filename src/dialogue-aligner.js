@@ -353,7 +353,7 @@ function extractChapterDialogue(chapterText) {
       if (nextLine.trim()) followingNarration.push(nextLine);
       if (followingNarration.length >= 3) break;
     }
-    const context = [recentNarrationSpeaker, ...previousNarration, ...asides, ...followingNarration].filter(Boolean).join(" ");
+    const context = [...previousNarration, ...asides, ...followingNarration, recentNarrationSpeaker].filter(Boolean).join(" ");
 
     for (let partIndex = 0; partIndex < parts.length; partIndex++) {
       const part = parts[partIndex].trim();
