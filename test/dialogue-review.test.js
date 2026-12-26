@@ -4,6 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   buildDialogueOnlyItems,
+  buildDialogueOnlyReview,
   listItemsNeedingVoice,
   assignLineVoice
 } = require("../src/dialogue-review");
@@ -21,6 +22,22 @@ test("builds ordered dialogue-only items and leaves uncertain speakers unresolve
   assert.equal(items[1].speaker, null);
   assert.equal(items[1].suggestedSpeaker, "Неизвестная девушка");
   assert.equal(items[1].segments[0].spokenText, "Кто здесь?");
+  assert.equal(items[0].segments[0].approved, false);
+});
+
+test("keeps every unclassified source fragment visible in a separate review queue", () => {
+  const result = buildDialogueOnlyReview("chapter", () => ({
+    segments: [{ spokenText: "Сказал.", speaker: "Драко", speakerConfidence: 0.99 }],
+    unclassifiedSource: [
+      { text: "— возможно, это реплика", start: 20, end: 42, lineIndex: 2 },
+      { text: "— нахмурился Драко.", start: 50, end: 69, lineIndex: 4, reason: "Похоже на авторское описание." }
+    ],
+    inventoryCoverage: { complete: true, tokenCount: 9, classifiedTokenCount: 5, unclassifiedTokenCount: 4 }
+  }));
+  assert.equal(result.items.length, 1);
+  assert.equal(result.review.length, 2);
+  assert.equal(result.review[0].sourceStart, 20);
+  assert.equal(result.inventoryCoverage.complete, true);
 });
 
 test("voice queue includes unresolved and unassigned speakers, but excludes assigned voices", () => {
