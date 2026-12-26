@@ -2,7 +2,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   extractChapterDialogue,
-  alignChapterToTranscript
+  alignChapterToTranscript,
+  inferDeliveryDirection
 } = require("../src/dialogue-aligner");
 
 function words(text, start = 1000, step = 400) {
@@ -13,6 +14,27 @@ function words(text, start = 1000, step = 400) {
     return item;
   });
 }
+
+
+test("builds a contextual actor direction from scene evidence and spoken punctuation", () => {
+  const direction = inferDeliveryDirection(
+    ["Она побледнела и отшатнулась.", "Гермиона прошептала сквозь страх."],
+    "Не подходи ко мне!",
+    "Она побледнела и отшатнулась. Гермиона прошептала сквозь страх.",
+    "Гермиона"
+  );
+  assert.match(direction, /тревога или страх/);
+  assert.match(direction, /угрозу|давление/);
+  assert.match(direction, /шёпот|тихая подача/);
+  assert.match(direction, /Гермиона/);
+});
+
+test("does not invent a dramatic emotion when the scene gives no emotional cue", () => {
+  const direction = inferDeliveryDirection([], "Ты уже пришёл?", "", "Драко");
+  assert.match(direction, /вопросительную интонацию/);
+  assert.match(direction, /не делай вопрос обвинением/);
+  assert.doesNotMatch(direction, /ярость|страх|насмешка/);
+});
 
 test("extracts only spoken parts and resolves explicit character attribution", () => {
   const chapter = [
