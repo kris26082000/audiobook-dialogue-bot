@@ -143,58 +143,74 @@ function paragraphSpeakerEvidence(value) {
   return lastNarratedActorName(text);
 }
 
+function paragraphExplicitSpeaker(value) {
+  const explicit = new Set();
+  for (const fragment of String(value || "").split(/(?<=[.!?…])\s+|[—–]/u)) {
+    const speaker = explicitSpeakerFromAttribution(fragment);
+    if (speaker) explicit.add(speaker);
+  }
+  return explicit.size === 1 ? [...explicit][0] : null;
+}
+
 function resolveSurroundingParagraphSpeaker(currentAside, surroundingParagraphs = {}) {
   const asideText = String(currentAside || "");
   const cue = asideText.match(/(?:(?<![\p{L}\p{N}])(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула|продолжил|продолжила|добавил|добавила|усмехнулся|усмехнулась)(?![\p{L}\p{N}])\s+(он|она)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])(он|она)(?![\p{L}\p{N}])\s+(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула|коснулся|провел|провёл|дотронулся|обнял|поднял|качнул))/iu);
   const genericMaleCue = /(?:(?:мужчина|парень)[^.!?]{0,80}(?:качнул|пожал|отмахнулся|ответил|спросил|сказал|усмехнулся)|(?:качнул|пожал|отмахнулся|ответил|спросил|сказал|усмехнулся)[^.!?]{0,80}(?:мужчина|парень))/iu.test(asideText);
-  const pronoun = cue ? (cue[1] || cue[2]) : (genericMaleCue ? "он" : null);
+  if (!cue && !genericMaleCue) return null;
+  const pronoun = cue ? (cue[1] || cue[2]) : "он";
   const compatible = speaker => {
     if (!speaker) return false;
-    if (!pronoun) return true;
     const femaleNames = new Set(["Гермиона", "Эсма"]);
     return pronoun === "она" ? femaleNames.has(speaker) : !femaleNames.has(speaker);
   };
 
-  if (!cue && !genericMaleCue) return null;
-
-  const nearestCompatible = paragraphs => {
-    let firstIncompatible = null;
+  const nearestExplicit = paragraphs => {
     for (let index = 0; index < paragraphs.length; index++) {
-      const speaker = paragraphSpeakerEvidence(paragraphs[index]);
-      if (!speaker) continue;
-      const evidence = { speaker, distance: index, compatible: compatible(speaker) };
-      if (evidence.compatible) return evidence;
-      if (!firstIncompatible) firstIncompatible = evidence;
+      const speaker = paragraphExplicitSpeaker(paragraphs[index]);
+      if (speaker && compatible(speaker)) return { speaker, distance: index };
     }
-    return firstIncompatible;
+    return null;
   };
-  const previousEvidence = nearestCompatible(surroundingParagraphs.previous || []);
-  const followingEvidence = nearestCompatible(surroundingParagraphs.following || []);
-  const previous = previousEvidence?.compatible ? previousEvidence.speaker : null;
-  const following = followingEvidence?.compatible ? followingEvidence.speaker : null;
-
-  if (previous && following) {
-    return previous === following
-      ? { speaker: previous, confidence: 0.94, source: "surrounding-paragraphs-agree" }
+  const previousExplicit = nearestExplicit(surroundingParagraphs.previous || []);
+  const followingExplicit = nearestExplicit(surroundingParagraphs.following || []);
+  if (previousExplicit && followingExplicit) {
+    return previousExplicit.speaker === followingExplicit.speaker
+      ? { speaker: previousExplicit.speaker, confidence: 0.94, source: "surrounding-paragraphs-agree" }
       : { speaker: null, confidence: 0, source: "conflicting-surrounding-paragraphs" };
   }
-  if (previous) {
+  if (previousExplicit) {
     return {
-      speaker: previous,
-      confidence: previousEvidence.distance === 0 ? 0.91 : 0.88,
+      speaker: previousExplicit.speaker,
+      confidence: previousExplicit.distance === 0 ? 0.92 : 0.89,
       source: "preceding-paragraph-context"
     };
   }
-  if (following) {
+  if (followingExplicit) {
     return {
-      speaker: following,
-      confidence: followingEvidence.distance === 0 ? 0.91 : 0.88,
+      speaker: followingExplicit.speaker,
+      confidence: followingExplicit.distance === 0 ? 0.92 : 0.89,
       source: "following-paragraph-context"
     };
   }
 
+  const nearestActor = paragraphs => {
+    for (const paragraph of paragraphs.slice(0, 1)) {
+      const speaker = lastNarratedActorName(paragraph);
+      if (speaker && compatible(speaker)) return speaker;
+    }
+    return null;
+  };
+  const previousActor = nearestActor(surroundingParagraphs.previous || []);
+  const followingActor = nearestActor(surroundingParagraphs.following || []);
+  if (previousActor && followingActor) {
+    return previousActor === followingActor
+      ? { speaker: previousActor, confidence: 0.93, source: "surrounding-paragraphs-agree" }
+      : { speaker: null, confidence: 0, source: "conflicting-surrounding-paragraphs" };
+  }
+  if (previousActor) return { speaker: previousActor, confidence: 0.91, source: "preceding-paragraph-context" };
+  if (followingActor) return { speaker: followingActor, confidence: 0.91, source: "following-paragraph-context" };
+
   const surroundingText = [
-    surroundingParagraphs.current || "",
     ...(surroundingParagraphs.previous || []),
     ...(surroundingParagraphs.following || [])
   ].join(" ");
@@ -202,9 +218,6 @@ function resolveSurroundingParagraphSpeaker(currentAside, surroundingParagraphs 
   const uniqueNames = [...new Set(contextualNames)];
   if (uniqueNames.length === 1) {
     return { speaker: uniqueNames[0], confidence: 0.84, source: "surrounding-character-reference" };
-  }
-  if (previousEvidence || followingEvidence) {
-    return { speaker: null, confidence: 0, source: "pronoun-context-gender-conflict" };
   }
   return null;
 }
@@ -262,10 +275,11 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
   if (malePronounAction && lastSpeaker && lastSpeaker !== "Гермиона") {
     return { speaker: lastSpeaker, confidence: 0.9, source: "male-pronoun-dialogue-continuity" };
   }
-  if (malePronounAction && lastSpeaker === "Гермиона" && lastNonHero && !contextSpeaker) {
+  if (malePronounAction && lastSpeaker === "Гермиона" && lastNonHero &&
+      (!contextSpeaker || contextSpeaker === "Гермиона" || contextSpeaker === "Эсма")) {
     return { speaker: lastNonHero, confidence: 0.9, source: "male-pronoun-after-Hermione-turn" };
   }
-  if (malePronounAction && contextSpeaker) {
+  if (malePronounAction && contextSpeaker && contextSpeaker !== "Гермиона" && contextSpeaker !== "Эсма") {
     return { speaker: contextSpeaker, confidence: 0.91, source: "male-pronoun-context" };
   }
 
@@ -492,9 +506,8 @@ function extractChapterDialogue(chapterText) {
     if (rawParts.length === 1 && !startsWithDash) {
       tokenizeSourceText(line, "narration", null, lineIndex, tokens);
       previousNarration.push(line);
-      const namedInNarration = lastNonHeroCharacterName(line);
-      const narratedReaction = /(?:губы|взгляд|лицо|глаза|рука|плечи|брови|голос)\s+[^.!?]{0,80}(?:ургхарт|драко|малфой|мальсибер|флинт|эсма|толганай)/iu.test(normalizeToken(line));
-      if (namedInNarration && (!recentNarrationSpeaker || narratedReaction)) recentNarrationSpeaker = namedInNarration;
+      const narratedActor = lastNarratedActorName(line);
+      if (narratedActor) recentNarrationSpeaker = narratedActor;
       if (previousNarration.length > 4) previousNarration.shift();
       continue;
     }
@@ -581,8 +594,8 @@ function extractChapterDialogue(chapterText) {
       const currentParagraphIndex = paragraphIndexByLine[lineIndex];
     const surroundingParagraphs = {
       current: paragraphs[currentParagraphIndex] || "",
-      previous: paragraphs.slice(Math.max(0, currentParagraphIndex - 2), currentParagraphIndex).reverse(),
-      following: paragraphs.slice(currentParagraphIndex + 1, currentParagraphIndex + 3)
+      previous: paragraphs.slice(Math.max(0, currentParagraphIndex - 4), currentParagraphIndex).reverse(),
+      following: paragraphs.slice(currentParagraphIndex + 1, currentParagraphIndex + 5)
     };
     const inferred = inferSpeaker(localAsides, context, lastSpeaker, lastNonHero, followingNarration, recentNarrationSpeaker, surroundingParagraphs);
       const hasNewExplicitAttribution = Boolean(nextAsideIdentifiesSpeaker && explicitSpeakerFromAttribution(nextAside));
@@ -594,13 +607,15 @@ function extractChapterDialogue(chapterText) {
             ? inferred
             : inferred.source === "male-pronoun-after-Hermione-turn" && inferred.confidence >= 0.9
               ? inferred
-              : paragraphSpeaker
-                ? { speaker: paragraphSpeaker, confidence: 0.92, source: "same-speaker-within-paragraph" }
-                : continuesAttributedTurn && lastSpeaker
-                  ? { speaker: lastSpeaker, confidence: 0.92, source: "same-speaker-after-attribution" }
-                  : inheritFutureSpeaker
-                    ? { speaker: futureExplicitSpeaker, confidence: 0.9, source: "following-turn-explicit-attribution" }
-                    : inferred;
+              : inferred.source === "surrounding-character-reference" && inferred.speaker
+                ? inferred
+                : paragraphSpeaker
+                  ? { speaker: paragraphSpeaker, confidence: 0.92, source: "same-speaker-within-paragraph" }
+                  : continuesAttributedTurn && lastSpeaker
+                    ? { speaker: lastSpeaker, confidence: 0.92, source: "same-speaker-after-attribution" }
+                    : inheritFutureSpeaker
+                      ? { speaker: futureExplicitSpeaker, confidence: 0.9, source: "following-turn-explicit-attribution" }
+                      : inferred;
       const deliveryDirection = inferDeliveryDirection(localAsides, part, deliveryContext, resolved.speaker);
       if (resolved.speaker && resolved.confidence >= 0.85) {
         lastSpeaker = resolved.speaker;
@@ -631,8 +646,8 @@ function extractChapterDialogue(chapterText) {
 
     previousNarration.push(...asides);
     for (const aside of asides) {
-      const namedInAside = lastNonHeroCharacterName(aside);
-      if (namedInAside && !recentNarrationSpeaker) recentNarrationSpeaker = namedInAside;
+      const narratedActor = lastNarratedActorName(aside);
+      if (narratedActor) recentNarrationSpeaker = narratedActor;
     }
     if (previousNarration.length > 4) previousNarration = previousNarration.slice(-4);
   }
