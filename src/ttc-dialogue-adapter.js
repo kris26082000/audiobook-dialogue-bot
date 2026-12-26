@@ -69,7 +69,10 @@ function adaptTtcDialogue(sourceText, ttcResult, fallbackParser) {
     };
     if (primaryRanges.some(primary => overlaps(range, primary))) continue;
     const value = String(fragment.text || "").trim();
-    if (!value || candidates.some(candidate => candidate.text.trim() === value)) continue;
+    if (!value || candidates.some(candidate =>
+      candidate.text.trim() === value ||
+      overlaps(range, { start: candidate.start, end: candidate.end })
+    )) continue;
     candidates.push({
       text: value,
       reason: fragment.reason || "Резервный анализ не смог классифицировать фрагмент. Проверьте, не является ли он репликой.",
