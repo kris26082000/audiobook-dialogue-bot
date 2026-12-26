@@ -376,8 +376,14 @@ function resolveParagraphSpeakerAssignments(segments, paragraphs) {
         confidence = 0.91;
         source = "paragraph-narrated-actor";
       } else if (pronounAttribution) {
-        const previousActor = paragraphNarratedActor(paragraphs[paragraphIndex - 1] || "");
-        const followingActor = paragraphNarratedActor(paragraphs[paragraphIndex + 1] || "");
+        let previousActor = null;
+        let followingActor = null;
+        for (let index = paragraphIndex - 1; index >= 0 && !previousActor; index--) {
+          previousActor = paragraphNarratedActor(paragraphs[index] || "");
+        }
+        for (let index = paragraphIndex + 1; index < paragraphs.length && !followingActor; index++) {
+          followingActor = paragraphNarratedActor(paragraphs[index] || "");
+        }
         if (previousActor && followingActor && previousActor === followingActor) {
           speaker = previousActor;
           confidence = 0.93;
@@ -390,10 +396,12 @@ function resolveParagraphSpeakerAssignments(segments, paragraphs) {
           speaker = followingActor;
           confidence = 0.9;
           source = "following-paragraph-context";
+        } else if (previousActor && followingActor && previousActor !== followingActor) {
+          source = "conflicting-surrounding-context";
         }
       }
 
-      if (!speaker) {
+      if (!speaker && source !== "conflicting-surrounding-context") {
         const reliable = new Set(items
           .filter(item => item.speaker && item.speakerConfidence >= 0.9)
           .map(item => item.speaker));
@@ -479,6 +487,7 @@ function extractChapterDialogue(chapterText) {
       lastSpeaker = null;
       lastNonHero = null;
       previousNarration = [];
+      recentNarrationSpeaker = null;
       continue;
     }
     const standaloneDash = /^\s*[—–]\s*$/u.test(line);
