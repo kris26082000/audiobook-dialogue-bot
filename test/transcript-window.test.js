@@ -24,3 +24,18 @@ test("fails closed when a chapter fragment has no reliable transcript anchors", 
   const index = buildTranscriptAnchorIndex(words);
   assert.equal(findTranscriptWindow("utterly absent words from this recording", index), null);
 });
+
+
+test("keeps the beginning of the recording in the first chapter transcript window", () => {
+  const words = [];
+  for (let i = 0; i < 180; i++) words.push({ text: "opening" + i });
+  const passage = "hermione looked toward the door while draco quietly entered the crowded room";
+  words.push(...passage.split(" ").map(text => ({ text })));
+  for (let i = 0; i < 400; i++) words.push({ text: "later" + i });
+  const index = buildTranscriptAnchorIndex(words);
+  const ordinary = findTranscriptWindow(passage, index, { paddingWords: 10 });
+  const firstChunk = findTranscriptWindow(passage, index, { paddingWords: 10, includeStart: true });
+  assert.ok(ordinary.start > 0);
+  assert.equal(firstChunk.start, 0);
+  assert.ok(firstChunk.end >= 180 + passage.split(" ").length);
+});
