@@ -36,19 +36,67 @@ def delivery_direction(context: str) -> str:
     return "Естественно и разговорно, без излишней театральности."
 
 
+def sanitize_with_offset_map(text: str) -> tuple[str, list[int]]:
+    """Collapse horizontal whitespace while preserving line breaks and source offsets."""
+    output: list[str] = []
+    offsets: list[int] = []
+    index = 0
+    at_line_start = True
+    previous_space = False
+
+    while index < len(text):
+        char = text[index]
+        if char == "\\r" and index + 1 < len(text) and text[index + 1] == "\\n":
+            index += 1
+            continue
+        if char == "\\r":
+            char = "\\n"
+        if char == "\\n":
+            while output and output[-1] == " ":
+                output.pop()
+                offsets.pop()
+            output.append("\\n")
+            offsets.append(index)
+            at_line_start = True
+            previous_space = False
+            index += 1
+            while index < len(text) and text[index].isspace() and text[index] not in ("\\n", "\\r"):
+                index += 1
+            continue
+        if char.isspace():
+            if not at_line_start and not previous_space:
+                output.append(" ")
+                offsets.append(index)
+                previous_space = True
+            index += 1
+            continue
+        output.append(char)
+        offsets.append(index)
+        at_line_start = False
+        previous_space = False
+        index += 1
+
+    return "".join(output), offsets
+
+
 def extract(text: str) -> dict[str, Any]:
-    dialogue = CLASSIFIER.extract_dialogue(text)
+    sanitized, offset_map = sanitize_with_offset_map(text)
+    dialogue = CLASSIFIER.extract_dialogue(sanitized)
     play = CLASSIFIER.connect_play(dialogue)
     replicas: list[dict[str, Any]] = []
 
     for replica in dialogue.replicas:
-        start = int(replica.start_char)
-        end = int(replica.end_char)
+        clean_start = int(replica.start_char)
+        clean_end = int(replica.end_char)
+        if clean_start >= len(offset_map) or clean_end <= clean_start:
+            continue
+        start = offset_map[clean_start]
+        end = offset_map[clean_end - 1] + 1
         raw = text[start:end]
         left_trim = len(raw) - len(raw.lstrip())
         right_trim = len(raw.rstrip())
         start += left_trim
-        end = start + right_trim - left_trim
+        end = start + max(0, right_trim - left_trim)
         spoken = text[start:end].strip()
         if not spoken:
             continue
@@ -94,6 +142,7 @@ def extract(text: str) -> dict[str, Any]:
         "engineVersion": getattr(ttc, "__version__", "unknown"),
         "model": MODEL_SIZE,
         "sourceChars": len(text),
+        "sanitizedChars": len(sanitized),
         "replicas": replicas,
     }
 
