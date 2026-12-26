@@ -35,7 +35,7 @@ def main() -> int:
         sys.stdout,
         ensure_ascii=False,
     )
-    sys.stdout.write("\\n")
+    sys.stdout.write("\n")
     return 0
 
 
