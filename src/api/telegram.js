@@ -2438,8 +2438,10 @@ module.exports = async (req, res) => {
             const stampValue = Number(item.insertAtMs || (item.segments && item.segments[0] && item.segments[0].insertAtMs));
             const stamp = Number.isFinite(stampValue) ? " около " + (stampValue / 1000).toFixed(1) + " сек." : "";
             const fragments = Array.isArray(item.segments) ? item.segments.map(x => String(x.spokenText || "")).filter(Boolean).join(" … ") : String(item.spokenText || item.text || "");
+            const delivery = String(item.deliveryDirection || item.segments?.[0]?.deliveryDirection || "").trim();
             reportLines.push((i + 1) + "." + stamp + "\n" +
-              String(item.speaker || "Говорящий не определён") + ": " + fragments.slice(0, 420));
+              String(item.speaker || "Говорящий не определён") + ": " + fragments.slice(0, 320) +
+              (delivery ? "\nПодача: " + delivery.slice(0, 260) : ""));
           }
           for (let i = 0; i < review.length; i++) {
             reportLines.push("Проверка " + (i + 1) + ": " + String(review[i].text || "").slice(0, 220) + " — " + String(review[i].reason || "").slice(0, 180));
