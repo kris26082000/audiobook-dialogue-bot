@@ -157,16 +157,18 @@ function resolveSurroundingParagraphSpeaker(currentAside, previousParagraphs = [
   const nearest = paragraphs => {
     for (const paragraph of paragraphs) {
       const speaker = paragraphSpeakerEvidence(paragraph);
-      if (speaker) return speaker;
+      if (speaker) return { speaker, compatible: compatible(speaker) };
     }
     return null;
   };
-  const previous = nearest(previousParagraphs);
-  const following = nearest(followingParagraphs);
-  const anyContext = Boolean(previous || following);
-  if (!anyContext) return null;
-  if ((previous && !compatible(previous)) || (following && !compatible(following))) {
-    return { speaker: null, confidence: 0, source: "pronoun-context-gender-conflict" };
+  const previousEvidence = nearest(previousParagraphs);
+  const followingEvidence = nearest(followingParagraphs);
+  const previous = previousEvidence?.compatible ? previousEvidence.speaker : null;
+  const following = followingEvidence?.compatible ? followingEvidence.speaker : null;
+  if (!previous && !following) {
+    return previousEvidence || followingEvidence
+      ? { speaker: null, confidence: 0, source: "pronoun-context-gender-conflict" }
+      : null;
   }
   if (previous && following) {
     return previous === following
@@ -1067,6 +1069,8 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
       segments: [part]
     });
   }
+
+  const dialogueCoverage = dialogueMatched / Math.max(1, dialogueTokens);
 
   return {
     missing,
