@@ -2232,6 +2232,29 @@ module.exports = async (req, res) => {
         "\nОсталось реплик без голоса: " + pending.length + ".");
       return res.status(200).send("ok");
     }
+    if (/^\/approve(?:@\w+)?\s+\d+$/i.test(text)) {
+      const number = Number(text.match(/\d+$/)[0]);
+      const review = await readJson("dialogue-only/" + chatId + "/active.json");
+      if (!review || !Array.isArray(review.missing)) throw new Error("Сначала выполни /dialogue.");
+      const item = review.missing[number - 1];
+      if (!item || item.skipped || item.candidateOnly || item.manualApproval === false) throw new Error("Реплика не найдена или ещё не подтверждена как диалог.");
+      if (!(item.segments || []).length || item.segments.some(segment => !segment.audioKey)) throw new Error("Сначала создай аудио для реплики " + number + " командой /generate.");
+      for (const segment of item.segments) segment.approved = true;
+      await saveJson("dialogue-only/" + chatId + "/active.json", review);
+      await send(chatId, "Реплика " + number + " подтверждена для итоговой сборки.");
+      return res.status(200).send("ok");
+    }
+    if (text === "/approveall") {
+      const review = await readJson("dialogue-only/" + chatId + "/active.json");
+      if (!review || !Array.isArray(review.missing)) throw new Error("Сначала выполни /dialogue.");
+      const items = review.missing.filter(item => !item.skipped && !item.candidateOnly);
+      const incomplete = items.filter(item => !(item.segments || []).length || item.segments.some(segment => !segment.audioKey));
+      if (incomplete.length) throw new Error("Не все реплики озвучены. Сначала назначь голоса и выполни /generate.");
+      for (const item of items) for (const segment of item.segments) segment.approved = true;
+      await saveJson("dialogue-only/" + chatId + "/active.json", review);
+      await send(chatId, "Подтверждены все готовые реплики: " + items.length + ". Теперь можно выполнить /assemble.");
+      return res.status(200).send("ok");
+    }
     if (text === "/upload") {
       const uploadUrl = createLargeUploadUrl(chatId);
       await send(chatId, "Загрузи часовую начитку через защищённую страницу. Выбери MP3/M4A/WAV — вручную делить файл не нужно. Ссылка действует 20 минут:\n" + uploadUrl);
