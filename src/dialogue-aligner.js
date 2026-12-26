@@ -361,12 +361,12 @@ function extractChapterDialogue(chapterText) {
       const localAsides = nextAside && !continuesAttributedTurn ? [nextAside] : [];
       const inferred = inferSpeaker(localAsides, context, lastSpeaker, lastNonHero, followingNarration);
       const hasNewExplicitAttribution = Boolean(nextAsideIdentifiesSpeaker && explicitSpeakerFromAttribution(nextAside));
-      const resolved = continuesAttributedTurn && lastSpeaker
-        ? { speaker: lastSpeaker, confidence: 0.92, source: "same-speaker-after-attribution" }
-        : inheritFutureSpeaker
-          ? { speaker: futureExplicitSpeaker, confidence: 0.9, source: "following-turn-explicit-attribution" }
-          : hasNewExplicitAttribution && inferred.speaker
-            ? inferred
+      const resolved = hasNewExplicitAttribution
+        ? { speaker: explicitSpeakerFromAttribution(nextAside), confidence: 0.95, source: "explicit-attribution" }
+        : continuesAttributedTurn && lastSpeaker
+          ? { speaker: lastSpeaker, confidence: 0.92, source: "same-speaker-after-attribution" }
+          : inheritFutureSpeaker
+            ? { speaker: futureExplicitSpeaker, confidence: 0.9, source: "following-turn-explicit-attribution" }
             : paragraphSpeaker
               ? { speaker: paragraphSpeaker, confidence: 0.92, source: "same-speaker-within-paragraph" }
               : inferred;
