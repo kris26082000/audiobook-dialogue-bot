@@ -44,6 +44,13 @@ function resolveQuotedSpeaker(source, start, end, legacySegments) {
   if (afterCue) {
     const named = knownSpeaker(afterCue[1]);
     if (named) return { speaker: named, confidence: 0.98, source: "quoted-explicit-after" };
+    if (/^(?:он|она|они|мужчина|женщина|девушка|парень|незнакомец|незнакомка)$/iu.test(afterCue[1])) {
+      if (!/^(он|она|они)$/iu.test(afterCue[1])) {
+        return { speaker: null, confidence: 0, source: "quoted-generic-speaker-unresolved" };
+      }
+    } else {
+      return { speaker: afterCue[1], confidence: 0.94, source: "quoted-explicit-after" };
+    }
     if (/^(он|она|они)$/iu.test(afterCue[1])) {
       const prior = legacySegments.filter(item => Number(item.sourceEnd) <= start && item.speaker && item.speakerConfidence >= 0.85).slice(-1)[0];
       if (prior) return { speaker: prior.speaker, confidence: 0.76, source: "quoted-pronoun-continuity-review" };
@@ -57,6 +64,7 @@ function resolveQuotedSpeaker(source, start, end, legacySegments) {
   if (beforeCue) {
     const named = knownSpeaker(beforeCue[1]);
     if (named) return { speaker: named, confidence: 0.98, source: "quoted-explicit-before" };
+    return { speaker: beforeCue[1], confidence: 0.94, source: "quoted-explicit-before" };
   }
 
   const namedBeforeVerb = before.match(new RegExp(
