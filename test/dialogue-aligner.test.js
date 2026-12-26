@@ -157,7 +157,7 @@ test("keeps opening dialogue in review when its words are scattered through late
     "— Грейнджер, — протянул Мальсибер.",
     "— Неужели ты без своего надзирателя? — продолжил он.",
     "Гермиона подошла к двери."
-  ].join("\\n");
+  ].join("\n");
   const transcript = words("Ты вошла в зал, своего друга надзирателя встретила позже. Гермиона подошла к двери.");
   const result = alignChapterToTranscript(chapter, transcript);
   const candidates = result.missing.map(item => item.spokenText)
