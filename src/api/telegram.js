@@ -32,7 +32,7 @@ async function telegramCall(method, body) {
     body: JSON.stringify(body)
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok || !data.ok) throw new Error("Telegram API " + method + " failed: " + response.status);
+  if (!response.ok || !data.ok) throw new Error("Telegram API " + method + " failed: " + response.status + (data.description ? " — " + data.description : ""));
   return data.result;
 }
 
@@ -2535,7 +2535,7 @@ module.exports = async (req, res) => {
     try {
       bytes = await downloadTelegramFile(audio.fileId);
     } catch (downloadError) {
-      if (/20 MB download limit/i.test(String(downloadError.message || downloadError))) {
+      if (/(?:20 MB download limit|file is too big|file_too_big)/i.test(String(downloadError.message || downloadError))) {
         await send(chatId, "Этот файл больше лимита Telegram Bot API. Нажми ссылку ниже, чтобы загрузить его целиком без нарезки:\n" + createLargeUploadUrl(chatId));
         return res.status(200).send("ok");
       }
