@@ -50,6 +50,21 @@ function lastCharacterName(value) {
   return best?.label || null;
 }
 
+function lastNonHeroCharacterName(value) {
+  const text = normalizeToken(value);
+  let best = null;
+  for (const entry of SPEAKER_ALIASES) {
+    if (entry.label === "Гермиона") continue;
+    entry.pattern.lastIndex = 0;
+    let match;
+    while ((match = entry.pattern.exec(text)) !== null) {
+      if (!best || match.index > best.index) best = { label: entry.label, index: match.index };
+      if (!match[0].length) entry.pattern.lastIndex++;
+    }
+  }
+  return best?.label || null;
+}
+
 function explicitSpeakerFromAttribution(value) {
   const rawText = String(value || "");
   const text = normalizeToken(rawText);
@@ -281,7 +296,7 @@ function extractChapterDialogue(chapterText) {
     if (rawParts.length === 1 && !startsWithDash) {
       tokenizeSourceText(line, "narration", null, lineIndex, tokens);
       previousNarration.push(line);
-      const namedInNarration = lastCharacterName(line);
+      const namedInNarration = lastNonHeroCharacterName(line);
       if (namedInNarration) recentNarrationSpeaker = namedInNarration;
       if (previousNarration.length > 4) previousNarration.shift();
       continue;
@@ -412,7 +427,7 @@ function extractChapterDialogue(chapterText) {
 
     previousNarration.push(...asides);
     for (const aside of asides) {
-      const namedInAside = lastCharacterName(aside);
+      const namedInAside = lastNonHeroCharacterName(aside);
       if (namedInAside) recentNarrationSpeaker = namedInAside;
     }
     recentNarrationSpeaker = null;
