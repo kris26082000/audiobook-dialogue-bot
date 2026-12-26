@@ -1089,7 +1089,12 @@ async function runAlignmentLegacy(chatId, options = {}) {
   const transcriptWords = Array.isArray(transcript.words) ? transcript.words : [];
   const transcriptAnchorIndex = buildTranscriptAnchorIndex(transcriptWords);
   const transcriptForChunk = chunk => {
-    const window = findTranscriptWindow(chunk.text, transcriptAnchorIndex);
+    const window = findTranscriptWindow(chunk.text, transcriptAnchorIndex, {
+      // The first chapter chunk always begins at the start of the recording.
+      // Do not trim its opening words just because the first reliable anchor
+      // occurs more than the usual padding distance into the transcript.
+      includeStart: chunk.start === 0
+    });
     if (!window) return null;
     const words = transcriptWords.slice(window.start, window.end);
     if (!words.length) return null;
