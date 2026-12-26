@@ -191,19 +191,83 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
   return { speaker: null, confidence: 0, source: "unresolved" };
 }
 
-function inferDeliveryDirection(asides) {
-  const text = normalizeToken(asides.join(" "));
-  if (/прошептал|прошептала|шепотом|шепча/.test(text)) return "Тихо, шёпотом, сдержанно.";
-  if (/рявкнул|рявкнула|крикнул|крикнула|выкрикнул|выкрикнула|воскликнул|воскликнула/.test(text)) {
-    return "Громко и резко, с выраженной эмоцией.";
+function inferDeliveryDirection(asides, spokenText = "", context = "", speaker = "") {
+  const evidence = normalizeToken([...(Array.isArray(asides) ? asides : [asides]), context].filter(Boolean).join(" "));
+  const speech = String(spokenText || "").trim();
+  const normalizedSpeech = normalizeToken(speech);
+  const cues = [];
+
+  // Use only emotions and vocal mechanics supported by nearby narration.
+  let emotion = "";
+  if (/испугал|испуг|страш|тревож|насторож|дрожал от страха|побледнел|побледнела/.test(evidence)) {
+    emotion = "тревога или страх";
+  } else if (/ярост|раздраж|разозлил|злился|злилась|в бешенств|сквозь зубы|сжал кулак|сжала кулак/.test(evidence)) {
+    emotion = "сдерживаемое раздражение или гнев";
+  } else if (/удивил|изумил|ошараш|неожидан|замер от удивлен|не ожидал|не ожидала/.test(evidence)) {
+    emotion = "удивление, которое персонаж пытается осмыслить";
+  } else if (/груст|печал|опустил глаза|опустила глаза|голос дрогнул|с трудом сдержал слез/.test(evidence)) {
+    emotion = "печаль или уязвимость";
+  } else if (/облегчен|обрадовал|радост|счастлив|улыбнул|тепло посмотрел|ласков|нежно/.test(evidence)) {
+    emotion = "теплота или облегчение";
+  } else if (/презр|пренебреж|язвитель|насмеш|усмех|хмык|ирони|снисходитель/.test(evidence)) {
+    emotion = "ирония, насмешка или пренебрежение";
+  } else if (/уверенно|самоувер|спокойно|невозмутим|сдержанно|хладнокров/.test(evidence)) {
+    emotion = "уверенность и самообладание";
   }
-  if (/усмехнул|усмехнула|хмыкнул|хмыкнула|с иронией|язвительно|насмеш/.test(text)) {
-    return "С лёгкой насмешкой и иронией.";
+  if (emotion) cues.push("Эмоциональная основа — " + emotion + ".");
+
+  let intention = "";
+  if (/угрожал|угроз|предупредил|предупредила|пригрозил|пригрозила/.test(evidence) ||
+      /\b(?:убью|уничтожу|пожалеешь|не смей|никогда больше)\b/u.test(normalizedSpeech)) {
+    intention = "Передай предупреждение или угрозу как намеренное давление, не превращая её автоматически в крик";
+  } else if (/поддразнил|поддразнила|провоцир|язвитель|насмеш|усмех|хмык|ирони/.test(evidence)) {
+    intention = "Подтекст — поддеть или спровоцировать собеседника";
+  } else if (/успокоил|успокоила|утешил|утешила|поддержал|поддержала/.test(evidence) ||
+      /\b(?:пожалуйста|все будет хорошо|я рядом)\b/u.test(normalizedSpeech)) {
+    intention = "Подтекст — поддержать или успокоить собеседника";
+  } else if (/приказал|приказала|потребовал|потребовала|скомандовал|скомандовала/.test(evidence) ||
+      /^(?:немедленно|молчи|уйди|иди|остановись|отпусти|смотри)\b/u.test(normalizedSpeech)) {
+    intention = "Фраза звучит как требование или команда";
+  } else if (speech.includes("?")) {
+    intention = "Сохрани вопросительную интонацию; не делай вопрос обвинением или вызовом без дополнительных подсказок сцены";
+  } else if (speech.includes("!")) {
+    intention = "Подчеркни эмоциональный пик фразы, сохраняя естественную громкость";
+  } else if (/объяснил|объяснила|уточнил|уточнила|пояснил|пояснила/.test(evidence)) {
+    intention = "Подача направлена на объяснение или уточнение, с ясной смысловой структурой";
   }
-  if (/протянул|протянула/.test(text)) return "Слегка растягивая слова.";
-  if (/буркнул|буркнула|сквозь зубы/.test(text)) return "Низко и недовольно, сквозь зубы.";
-  if (/спокойно|ровно|сдержанно/.test(text)) return "Спокойно и ровно, без лишней театральности.";
-  return "Естественно и разговорно, без излишней театральности.";
+  if (intention) cues.push(intention + ".");
+
+  let mechanics = "";
+  if (/прошептал|прошептала|шепотом|шепча|едва слышно/.test(evidence)) {
+    mechanics = "Почти шёпот, близкая и тихая подача";
+  } else if (/рявкнул|рявкнула|крикнул|крикнула|выкрикнул|выкрикнула|воскликнул|воскликнула/.test(evidence)) {
+    mechanics = "Громче обычного, с резкой атакой на ключевых словах";
+  } else if (/буркнул|буркнула|пробормотал|пробормотала|сквозь зубы/.test(evidence)) {
+    mechanics = "Приглушённо и немного сжато, словно слова даются неохотно";
+  } else if (/протянул|протянула/.test(evidence)) {
+    mechanics = "Слегка растягивай отмеченные автором слова, не замедляя всю фразу";
+  } else if (/усмехнул|усмехнула|хмыкнул|хмыкнула|с усмешкой/.test(evidence)) {
+    mechanics = "Добавь слышимую усмешку в тембр, но не превращай речь в карикатуру";
+  } else if (/спокойно|ровно|сдержанно|невозмутим/.test(evidence)) {
+    mechanics = "Ровный контролируемый голос без лишней театральности";
+  }
+  if (mechanics) cues.push(mechanics + ".");
+
+  const pacing = [];
+  if (/\.\.\.|…/.test(speech)) pacing.push("сделай короткую смысловую паузу на многоточии");
+  if (speech.length > 110 || (speech.match(/[;,—]/g) || []).length >= 2) {
+    pacing.push("раздели длинную фразу на смысловые отрезки и не проглатывай окончания");
+  } else if (speech.length < 35) {
+    pacing.push("короткую реплику произнеси собранно, не растягивая её без причины");
+  }
+  if (/[!?]$/.test(speech)) pacing.push("сохрани ясное завершение фразы");
+  if (pacing.length) cues.push(pacing.join("; ") + ".");
+
+  if (!cues.length) {
+    return "Сдержанная естественная разговорная подача. Сначала ясно передай смысл фразы, затем мягко выдели её ключевые слова; не добавляй эмоцию или особую манеру, которых не подтверждает контекст.";
+  }
+  const addressee = speaker ? " Для " + speaker + " сохраняй индивидуальную, но не утрированную манеру речи." : "";
+  return cues.join(" ") + addressee;
 }
 
 function tokenizeSourceText(value, kind, segment, lineIndex, output) {
@@ -398,7 +462,7 @@ function extractChapterDialogue(chapterText) {
                   : inheritFutureSpeaker
                     ? { speaker: futureExplicitSpeaker, confidence: 0.9, source: "following-turn-explicit-attribution" }
                     : inferred;
-      const deliveryDirection = inferDeliveryDirection(localAsides);
+      const deliveryDirection = inferDeliveryDirection(localAsides, part, context, resolved.speaker);
       if (resolved.speaker && resolved.confidence >= 0.85) {
         lastSpeaker = resolved.speaker;
         if (resolved.speaker !== "Гермиона") lastNonHero = resolved.speaker;
@@ -628,7 +692,7 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
       speaker: resolved.speaker,
       speakerConfidence: resolved.confidence,
       speakerSource: "recovered-from-unmatched-source-span:" + resolved.source,
-      deliveryDirection: inferDeliveryDirection([localContext]),
+      deliveryDirection: inferDeliveryDirection([localContext], raw, localContext, resolved.speaker),
       tokenIndices: indexes,
       recoveredFromSourceDiff: true
     };
