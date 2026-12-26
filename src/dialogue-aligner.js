@@ -176,19 +176,38 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
   return { speaker: null, confidence: 0, source: "unresolved" };
 }
 
-function inferDeliveryDirection(asides) {
-  const text = normalizeToken(asides.join(" "));
-  if (/прошептал|прошептала|шепотом|шепча/.test(text)) return "Тихо, шёпотом, сдержанно.";
-  if (/рявкнул|рявкнула|крикнул|крикнула|выкрикнул|выкрикнула|воскликнул|воскликнула/.test(text)) {
-    return "Громко и резко, с выраженной эмоцией.";
+function inferDeliveryDirection(asides, spokenText = "") {
+  const raw = (Array.isArray(asides) ? asides.join(" ") : String(asides || "")) + " " + String(spokenText || "");
+  const text = normalizeToken(raw);
+  const cues = [];
+
+  if (/прошептал|прошептала|шепотом|шепча|тихо произнес/.test(text)) cues.push("Тихо, шёпотом, сдержанно");
+  else if (/рявкнул|рявкнула|крикнул|крикнула|выкрикнул|выкрикнула|воскликнул|воскликнула/.test(text)) cues.push("Громко и резко, с выраженным акцентом");
+  else if (/буркнул|буркнула|сквозь зубы|проворчал|проворчала/.test(text)) cues.push("Низко и недовольно, сквозь зубы");
+  else if (/протянул|протянула/.test(text)) cues.push("Слегка растягивая слова");
+  else if (/спокойно|ровно|сдержанно/.test(text)) cues.push("Спокойно и ровно, без лишней театральности");
+
+  if (/испуганно|испуганный голос|со страхом|в ужасе|дрожа|тревожно|с тревогой/.test(text)) cues.push("С тревогой или страхом, голос может слегка дрожать");
+  else if (/сердито|раздраженно|раздражённо|зло произнес|гневно|яростно|в ярости/.test(text)) cues.push("С раздражением или гневом, чётко и резко");
+  else if (/грустно|печально|с горечью|сквозь слезы|сквозь слёзы|плача|всхлип/.test(text)) cues.push("С грустью и сдерживаемыми эмоциями");
+  else if (/радостно|весело|счастливо|ликуя|с восторгом|смеясь/.test(text)) cues.push("Радостно и легко, с улыбкой в голосе");
+  else if (/растерянно|неуверенно|смущенно|смущённо|недоуменно|недоумённо/.test(text)) cues.push("Растерянно или неуверенно, с небольшими паузами");
+  else if (/удивленно|удивлённо|изумленно|изумлённо|ошарашенно/.test(text)) cues.push("С удивлением, с подъёмом интонации");
+  else if (/брезгливо|с отвращением|презрительно/.test(text)) cues.push("С отвращением или презрением, холодно");
+  else if (/усмехнул|усмехнула|хмыкнул|хмыкнула|с иронией|язвительно|насмеш/.test(text)) cues.push("С лёгкой насмешкой и иронией");
+  else if (/уверенно|твёрдо|твердо|решительно/.test(text)) cues.push("Уверенно и твёрдо, с ясной артикуляцией");
+  else if (/устало|утомленно|утомлённо|изнуренно|изнурённо/.test(text)) cues.push("Устало, с более медленным темпом");
+
+  const utterance = String(spokenText || "");
+  if (/[?？]/u.test(utterance)) cues.push("С отчётливой вопросительной интонацией");
+  if (/…|\.\.\./u.test(utterance)) cues.push("С паузой и ощущением недосказанности");
+  if (/[!！]/u.test(utterance) && !cues.some(cue => /громко|резко|удивлением|радостно|гневом/.test(cue))) {
+    cues.push("С эмоциональным акцентом на восклицании");
   }
-  if (/усмехнул|усмехнула|хмыкнул|хмыкнула|с иронией|язвительно|насмеш/.test(text)) {
-    return "С лёгкой насмешкой и иронией.";
-  }
-  if (/протянул|протянула/.test(text)) return "Слегка растягивая слова.";
-  if (/буркнул|буркнула|сквозь зубы/.test(text)) return "Низко и недовольно, сквозь зубы.";
-  if (/спокойно|ровно|сдержанно/.test(text)) return "Спокойно и ровно, без лишней театральности.";
-  return "Естественно и разговорно, без излишней театральности.";
+
+  return cues.length
+    ? cues.join(". ") + "."
+    : "Естественно и разговорно, без излишней театральности.";
 }
 
 function tokenizeSourceText(value, kind, segment, lineIndex, output) {
@@ -358,7 +377,7 @@ function extractChapterDialogue(chapterText) {
         : inheritFutureSpeaker
           ? { speaker: futureExplicitSpeaker, confidence: 0.9, source: "following-turn-explicit-attribution" }
           : inferSpeaker(localAsides, context, lastSpeaker, lastNonHero, followingNarration);
-      const deliveryDirection = inferDeliveryDirection(localAsides);
+      const deliveryDirection = inferDeliveryDirection(localAsides, part);
       if (resolved.speaker && resolved.confidence >= 0.85) {
         lastSpeaker = resolved.speaker;
         if (resolved.speaker !== "Гермиона") lastNonHero = resolved.speaker;
@@ -576,7 +595,7 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
       speaker: resolved.speaker,
       speakerConfidence: resolved.confidence,
       speakerSource: "recovered-from-unmatched-source-span:" + resolved.source,
-      deliveryDirection: inferDeliveryDirection([localContext]),
+      deliveryDirection: inferDeliveryDirection([localContext], segment.spokenText),
       tokenIndices: indexes,
       recoveredFromSourceDiff: true
     };
