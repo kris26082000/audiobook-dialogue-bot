@@ -131,18 +131,6 @@ function explicitSpeakerFromAttribution(value) {
 }
 
 
-function paragraphSpeakerEvidence(value) {
-  const text = String(value || "");
-  const explicit = new Set();
-  for (const fragment of text.split(/(?<=[.!?…])\s+|[—–]/u)) {
-    const speaker = explicitSpeakerFromAttribution(fragment);
-    if (speaker) explicit.add(speaker);
-  }
-  if (explicit.size === 1) return [...explicit][0];
-  if (explicit.size > 1) return null;
-  return lastNarratedActorName(text);
-}
-
 function paragraphExplicitSpeaker(value) {
   const text = String(value || "");
   if (!/[—–«»“”"]/u.test(text)) return null;
@@ -597,7 +585,6 @@ function extractChapterDialogue(chapterText) {
       const localAsides = nextAside && !continuesAttributedTurn ? [nextAside] : [];
       const currentParagraphIndex = paragraphIndexByLine[lineIndex];
     const surroundingParagraphs = {
-      current: paragraphs[currentParagraphIndex] || "",
       previous: paragraphs.slice(Math.max(0, currentParagraphIndex - 4), currentParagraphIndex).reverse(),
       following: paragraphs.slice(currentParagraphIndex + 1, currentParagraphIndex + 5)
     };
