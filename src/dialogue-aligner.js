@@ -69,7 +69,7 @@ function lastNonHeroCharacterName(value) {
 
 function lastNarratedActorName(value) {
   const text = normalizeToken(value);
-  const actorVerb = /^(?:сказал[аи]?|ответил[аи]?|спросил[аи]?|прошептал[аи]?|крикнул[аи]?|рявкнул[аи]?|буркнул[аи]?|воскликнул[аи]?|добавил[аи]?|позвал[аи]?|усмехнул(?:ся|ась|а|и)?|хмыкнул(?:ся|ась|а|и)?|повернул[аи]?|повернулся|обернул[аи]?|обернулся|посмотрел[аи]?|взглянул[аи]?|наклонил(?:ся|ась|а|и)?|подошел|подошла|должен[аоы]?|предупреждал[аи]?|стоял[аи]?|находил[аи]?|знал[аи]?|чувствовал[аи]?|почувствовал[аи]?|заметил[аи]?|увидел[аи]?|услышал[аи]?|кивнул[аи]?|пожал[аи]?|отступил[аи]?|улыбнул(?:ся|ась|а|и)?|сжал[аи]?|обратился|перевел[аи]?|перевела)(?![\p{L}\p{N}])/iu;
+  const actorVerb = /^(?:сказал[аи]?|ответил[аи]?|спросил[аи]?|прошептал[аи]?|крикнул[аи]?|рявкнул[аи]?|буркнул[аи]?|воскликнул[аи]?|добавил[аи]?|позвал[аи]?|усмехнул(?:ся|ась|а|и)?|хмыкнул(?:ся|ась|а|и)?|повернул[аи]?|повернулся|обернул[аи]?|обернулся|посмотрел[аи]?|взглянул[аи]?|наклонил(?:ся|ась|а|и)?|подошел|подошла|должен[аоы]?|предупреждал[аи]?|стоял[аи]?|находил[аи]?|знал[аи]?|думал[аи]?|полагал[аи]?|считал[аи]?|хотел[аи]?|решил[аи]?|понимал[аи]?|помнил[аи]?|предполагал[аи]?|чувствовал[аи]?|почувствовал[аи]?|заметил[аи]?|увидел[аи]?|услышал[аи]?|кивнул[аи]?|пожал[аи]?|отступил[аи]?|улыбнул(?:ся|ась|а|и)?|сжал[аи]?|обратился|перевел[аи]?|перевела)(?![\p{L}\p{N}])/iu;
   const preposition = /^(?:к|ко|на|у|от|для|с|со|о|об|из|в|во|за|перед|между|над|под|при)$/iu;
   let best = null;
   for (const entry of SPEAKER_ALIASES) {
@@ -341,6 +341,13 @@ function paragraphExplicitSpeakers(text) {
   return [...candidates];
 }
 
+function paragraphContextSpeaker(text) {
+  const explicit = paragraphExplicitSpeakers(text);
+  if (explicit.length === 1) return explicit[0];
+  if (explicit.length > 1) return null;
+  return paragraphNarratedActor(text);
+}
+
 function resolveParagraphSpeakerAssignments(segments, paragraphs) {
   const groups = new Map();
   for (const segment of segments) {
@@ -379,10 +386,10 @@ function resolveParagraphSpeakerAssignments(segments, paragraphs) {
         let previousActor = null;
         let followingActor = null;
         for (let index = paragraphIndex - 1; index >= 0 && !previousActor; index--) {
-          previousActor = paragraphNarratedActor(paragraphs[index] || "");
+          previousActor = paragraphContextSpeaker(paragraphs[index] || "");
         }
         for (let index = paragraphIndex + 1; index < paragraphs.length && !followingActor; index++) {
-          followingActor = paragraphNarratedActor(paragraphs[index] || "");
+          followingActor = paragraphContextSpeaker(paragraphs[index] || "");
         }
         if (previousActor && followingActor && previousActor === followingActor) {
           speaker = previousActor;
