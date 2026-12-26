@@ -137,6 +137,21 @@ test("keeps an opening dialogue line in review when a common word matches later 
   assert.ok(result.review.some(item => String(item.text || "").includes("Он был прав")));
 });
 
+test("does not mistake later narration for an opening dialogue line", () => {
+  const chapter = [
+    "— Да, — сказала Гермиона.",
+    "Гермиона подошла к двери.",
+    "Да, она знала ответ."
+  ].join("\n");
+  const transcript = words("Гермиона подошла к двери. Да, она знала ответ.");
+  const result = alignChapterToTranscript(chapter, transcript);
+  assert.ok(
+    result.review.some(item => String(item.text || "").includes("Да,")) ||
+    result.missing.some(item => String(item.spokenText || item.text || "").includes("Да,")),
+    "opening dialogue must remain a candidate when its words occur only in later narration"
+  );
+});
+
 test("accepts an opening em dash on a separate line in exported text", () => {
   const parsed = extractChapterDialogue([
     "Она вошла в комнату.",
