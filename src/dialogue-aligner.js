@@ -757,11 +757,18 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
       continue;
     }
 
-    // A substantial transcript overlap means this dash-led span is part of
-    // the already narrated text (often an authorial aside between two spoken
-    // turns), not a missing dialogue line. Exclude it completely instead of
-    // asking the user to review or generating a duplicate.
-    if (ratio > 0.22) continue;
+    // A partially matched parser-classified utterance must not disappear:
+    // at the beginning of a chapter, common words can match unrelated later
+    // narration in the global LCS. Keep it visible for manual verification,
+    // while still preventing automatic generation from an ambiguous alignment.
+    if (ratio > 0.22) {
+      review.push({
+        text: segment.spokenText,
+        speaker: segment.speaker || null,
+        reason: "Часть слов реплики совпала с расшифровкой, но совпадение неполное. Возможно, отдельные слова случайно сопоставились с более поздним повествованием; проверьте, действительно ли реплика пропущена."
+      });
+      continue;
+    }
 
     let previousSourceIndex = -1;
     let nextSourceIndex = -1;
