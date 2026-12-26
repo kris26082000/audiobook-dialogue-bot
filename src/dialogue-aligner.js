@@ -742,7 +742,30 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
   for (const segment of parsed.segments) {
     const indices = segment.tokenIndices;
     if (!indices.length) continue;
-    const matchedCount = indices.reduce((sum, index) => sum + (matched[index] >= 0 ? 1 : 0), 0);
+
+    // A global LCS can falsely match an opening dialogue line to identical
+    // words much later in the chapter. Count a dialogue word as spoken only
+    // when its ASR position falls between the nearest matched narration
+    // anchors surrounding that exact source position. This keeps extraction
+    // source-first and prevents later narration from erasing earlier dialogue.
+    let previousNarrationAnchor = -1;
+    let nextNarrationAnchor = m;
+    for (let k = indices[0] - 1; k >= 0; k--) {
+      if (sourceTokens[k].kind === "narration" && matched[k] >= 0) {
+        previousNarrationAnchor = matched[k];
+        break;
+      }
+    }
+    for (let k = indices[indices.length - 1] + 1; k < n; k++) {
+      if (sourceTokens[k].kind === "narration" && matched[k] >= 0) {
+        nextNarrationAnchor = matched[k];
+        break;
+      }
+    }
+    const locallyMatched = indices.filter(index =>
+      matched[index] > previousNarrationAnchor && matched[index] < nextNarrationAnchor
+    );
+    const matchedCount = locallyMatched.length;
     const ratio = matchedCount / indices.length;
 
     // Treat only near-complete ASR coverage as already spoken. Partial
