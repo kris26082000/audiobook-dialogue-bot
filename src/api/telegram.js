@@ -2177,10 +2177,10 @@ module.exports = async (req, res) => {
       const report = pending.map(item =>
         item.number + ". " + item.speaker + "\n" + item.text.slice(0, 220)
       ).join("\n\n");
-      await send(chatId, "Реплики, которым нужно назначить голос: " + pending.length +
+      await sendLong(chatId, "Реплики, которым нужно назначить голос: " + pending.length +
         "\n\nОткрой каталог командой /voices, затем назначай: " +
         "/setlinevoice номер | имя персонажа | номер_голоса_из_каталога.\n\n" +
-        report.slice(0, 3300));
+        report);
       return res.status(200).send("ok");
     }
     if (/^\/voices(?:@\w+)?(?:\s|$)/i.test(text)) {
@@ -2206,8 +2206,8 @@ module.exports = async (req, res) => {
       const report = voices.map((voice, index) =>
         (index + 1) + ". " + voice.voiceTitle + " [" + voice.state + "]\nID: " + voice.referenceId
       ).join("\n\n");
-      await send(chatId, "Твои голоса Fish Audio (" + voices.length + "):\n\n" +
-        report.slice(0, 3400) +
+      await sendLong(chatId, "Твои голоса Fish Audio (" + voices.length + "):\n\n" +
+        report +
         "\n\nЧтобы назначить голос: /setlinevoice 14 | Неизвестная девушка | 3");
       return res.status(200).send("ok");
     }
