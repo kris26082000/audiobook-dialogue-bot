@@ -17,13 +17,11 @@ COPY package.json ./
 RUN npm install --omit=dev
 
 # TTC is GPL-3.0-or-later and includes the Russian spaCy model dependency.
-RUN uv pip install --system "git+https://github.com/F1uctus/ttc.git"
+RUN uv pip install --system "git+https://github.com/F1uctus/ttc.git@4cb71a855f7439815e4eff217c0231dc8381255c"
 
 COPY . .
 
-# Exercise the real Russian model during image build, not only the package import.
-RUN python3 -c 'import json; print(json.dumps({"text":"— Привет! — сказала Гермиона.\n— Здравствуй! — ответил Драко."}, ensure_ascii=False))' \
-    | python3 scripts/ttc_extract.py > /tmp/ttc-smoke.json \
-    && python3 -c 'import json; data=json.load(open("/tmp/ttc-smoke.json", encoding="utf-8")); assert data.get("engine") == "ttc" and len(data.get("replicas", [])) >= 1, data'
+# Exercise the Python model through the same Node bridge used by Telegram.
+RUN node -e 'const {extractWithTtc}=require("./src/ttc-bridge"); extractWithTtc("— Привет! — сказала Гермиона.\\n— Здравствуй! — ответил Драко.").then(result => { if (!result.replicas.length) throw new Error("TTC smoke test extracted no replicas"); console.log("TTC smoke test passed:", result.replicas.length); }).catch(error => { console.error(error); process.exit(1); })'
 
 CMD ["node", "server.js"]
