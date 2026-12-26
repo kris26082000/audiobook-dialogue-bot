@@ -58,6 +58,7 @@ const BOT_COMMANDS = [
   { command: "dialogue", description: "Выделить диалоги из текста главы без аудио" },
   { command: "pendingvoices", description: "Показать реплики без назначенного голоса" },
   { command: "voices", description: "Показать каталог голосов Fish Audio" },
+  { command: "setvoice", description: "Назначить голос персонажу или одной реплике" },
   { command: "setlinevoice", description: "Назначить голос одной реплике" },
   { command: "select", description: "Выбрать реплики для генерации" },
   { command: "fixspeakers", description: "Массово исправить говорящих" },
@@ -296,18 +297,30 @@ async function saveAndAnalyzeChapter(chatId, chapterText, persistSource = true) 
   await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
   const assignments = await getVoiceAssignments(chatId);
   const pending = listItemsNeedingVoice(result.items, assignments, findCharacterVoice);
-  const lines = result.items.map(item =>
+  const pendingNumbers = new Set(pending.map(item => item.number));
+  const assignedLines = result.items.filter(item => !pendingNumbers.has(item.number)).map(item =>
     item.number + ". " + (item.speaker || item.suggestedSpeaker || "Говорящий не определён") +
-    (item.speaker ? "" : " — проверить говорящего") +
-    "\nПодача: " + item.deliveryDirection +
-    "\n" + item.spokenText
+    "\nПодача: " + item.deliveryDirection + "\n" + item.spokenText
+  );
+  const pendingLines = result.items.filter(item => pendingNumbers.has(item.number)).map(item =>
+    item.number + ". " + (item.speaker || item.suggestedSpeaker || "Говорящий не определён") +
+    " — назначить/проверить голос" +
+    "\nПодача: " + item.deliveryDirection + "\n" + item.spokenText
   );
   const reviewLines = result.review.map((item, index) =>
     "ПРОВЕРКА " + (index + 1) + ". " + item.text + "\nПричина: " + item.reason
   );
-  const allLines = ["Глава принята. Найдено реплик: " + result.items.length +
-    ". Без назначенного голоса: " + pending.length +
-    ". Фрагментов для ручной проверки: " + result.review.length + ".", ...lines, ...reviewLines];
+  const allLines = [
+    "Глава принята. Реплик: " + result.items.length +
+      ". Голос уже назначен: " + assignedLines.length +
+      ". Требуют назначения: " + pendingLines.length +
+      ". Фрагментов для ручной проверки: " + result.review.length + ".",
+    "РЕПЛИКИ С НАЗНАЧЕННЫМ ГОЛОСОМ",
+    ...(assignedLines.length ? assignedLines : ["Пока нет."]),
+    "РЕПЛИКИ БЕЗ НАЗНАЧЕННОГО ГОЛОСА",
+    ...(pendingLines.length ? pendingLines : ["Нет."]),
+    ...reviewLines
+  ];
   let chunk = "";
   for (const line of allLines) {
     const next = (chunk ? chunk + "\n\n" : "") + line;
@@ -2250,7 +2263,7 @@ module.exports = async (req, res) => {
       ).join("\n\n");
       await send(chatId, "Твои голоса Fish Audio (" + voices.length + "):\n\n" +
         report.slice(0, 3400) +
-        "\n\nЧтобы назначить голос: /setlinevoice 14 | Неизвестная девушка | 3");
+        "\n\nЧтобы назначить голос одной реплике: /setvoice 14 | Неизвестная девушка | 3");
       return res.status(200).send("ok");
     }
     if (/^\/setlinevoice(?:@\w+)?(?:\s|$)/i.test(text)) {
