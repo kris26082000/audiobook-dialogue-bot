@@ -1415,6 +1415,7 @@ async function runAlignmentSingle(chatId, chapter, transcript, job) {
       max_tokens: 8000,
       temperature: 0,
       stream: false,
+      response_format: { type: "json_object" },
       messages: [{ role: "user", content: prompt }]
     })
   });
@@ -1462,6 +1463,7 @@ async function runAlignmentSingle(chatId, chapter, transcript, job) {
         max_tokens: 8000,
         temperature: 0,
         stream: false,
+        response_format: { type: "json_object" },
         messages: [{ role: "user", content: [
           "Исправь ответ в строгий валидный JSON без Markdown и пояснений.",
           "Сохрани все данные и структуру. Обязательные корневые массивы missing и review.",
