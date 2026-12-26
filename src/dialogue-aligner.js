@@ -144,8 +144,10 @@ function paragraphSpeakerEvidence(value) {
 }
 
 function paragraphExplicitSpeaker(value) {
+  const text = String(value || "");
+  if (!/[—–«»“”"]/u.test(text)) return null;
   const explicit = new Set();
-  for (const fragment of String(value || "").split(/(?<=[.!?…])\s+|[—–]/u)) {
+  for (const fragment of text.split(/(?<=[.!?…])\s+|[—–]/u)) {
     const speaker = explicitSpeakerFromAttribution(fragment);
     if (speaker) explicit.add(speaker);
   }
@@ -193,22 +195,24 @@ function resolveSurroundingParagraphSpeaker(currentAside, surroundingParagraphs 
     };
   }
 
-  const nearestActor = paragraphs => {
-    for (const paragraph of paragraphs.slice(0, 1)) {
-      const speaker = lastNarratedActorName(paragraph);
-      if (speaker && compatible(speaker)) return speaker;
+  if (!genericMaleCue) {
+    const nearestActor = paragraphs => {
+      for (const paragraph of paragraphs.slice(0, 1)) {
+        const speaker = lastNarratedActorName(paragraph);
+        if (speaker && compatible(speaker)) return speaker;
+      }
+      return null;
+    };
+    const previousActor = nearestActor(surroundingParagraphs.previous || []);
+    const followingActor = nearestActor(surroundingParagraphs.following || []);
+    if (previousActor && followingActor) {
+      return previousActor === followingActor
+        ? { speaker: previousActor, confidence: 0.93, source: "surrounding-paragraphs-agree" }
+        : { speaker: null, confidence: 0, source: "conflicting-surrounding-paragraphs" };
     }
-    return null;
-  };
-  const previousActor = nearestActor(surroundingParagraphs.previous || []);
-  const followingActor = nearestActor(surroundingParagraphs.following || []);
-  if (previousActor && followingActor) {
-    return previousActor === followingActor
-      ? { speaker: previousActor, confidence: 0.93, source: "surrounding-paragraphs-agree" }
-      : { speaker: null, confidence: 0, source: "conflicting-surrounding-paragraphs" };
+    if (previousActor) return { speaker: previousActor, confidence: 0.91, source: "preceding-paragraph-context" };
+    if (followingActor) return { speaker: followingActor, confidence: 0.91, source: "following-paragraph-context" };
   }
-  if (previousActor) return { speaker: previousActor, confidence: 0.91, source: "preceding-paragraph-context" };
-  if (followingActor) return { speaker: followingActor, confidence: 0.91, source: "following-paragraph-context" };
 
   const surroundingText = [
     ...(surroundingParagraphs.previous || []),
