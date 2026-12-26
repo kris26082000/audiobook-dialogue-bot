@@ -37,7 +37,9 @@ function knownSpeaker(value) {
 function resolveQuotedSpeaker(source, start, end, legacySegments) {
   const before = source.slice(Math.max(0, start - 260), start);
   const after = source.slice(end, Math.min(source.length, end + 260));
-  const afterCue = after.match(new RegExp(
+  // Do not borrow an attribution from a later sentence or paragraph.
+  const afterClause = after.split(/(?<=[.!?…])\\s+|\\r?\\n/u, 1)[0];
+  const afterCue = afterClause.match(new RegExp(
     "(?:" + SPEECH_VERBS.join("|") + ")\\s+(?:какой-то\\s+|какая-то\\s+)?([А-ЯЁ][а-яё-]{1,35}|он|она|они|мужчина|женщина|девушка|парень)",
     "u"
   ));
@@ -77,7 +79,7 @@ function resolveQuotedSpeaker(source, start, end, legacySegments) {
     if (named) return { speaker: named, confidence: 0.97, source: "quoted-subject-before" };
   }
 
-  const generic = after.match(/(?:сказал[аи]?|ответил[аи]?|спросил[аи]?|прошептал[аи]?|крикнул[аи]?|рявкнул[аи]?)\s+(мужчина|женщина|девушка|парень|незнакомец|незнакомка)/iu);
+  const generic = afterClause.match(/(?:сказал[аи]?|ответил[аи]?|спросил[аи]?|прошептал[аи]?|крикнул[аи]?|рявкнул[аи]?)\s+(мужчина|женщина|девушка|парень|незнакомец|незнакомка)/iu);
   if (generic) return { speaker: null, confidence: 0, source: "quoted-generic-speaker-unresolved" };
   return { speaker: null, confidence: 0, source: "quoted-speaker-unresolved" };
 }
