@@ -46,21 +46,21 @@ def sanitize_with_offset_map(text: str) -> tuple[str, list[int]]:
 
     while index < len(text):
         char = text[index]
-        if char == "\\r" and index + 1 < len(text) and text[index + 1] == "\\n":
+        if char == "\r" and index + 1 < len(text) and text[index + 1] == "\n":
             index += 1
             continue
-        if char == "\\r":
-            char = "\\n"
-        if char == "\\n":
+        if char == "\r":
+            char = "\n"
+        if char == "\n":
             while output and output[-1] == " ":
                 output.pop()
                 offsets.pop()
-            output.append("\\n")
+            output.append("\n")
             offsets.append(index)
             at_line_start = True
             previous_space = False
             index += 1
-            while index < len(text) and text[index].isspace() and text[index] not in ("\\n", "\\r"):
+            while index < len(text) and text[index].isspace() and text[index] not in ("\n", "\r"):
                 index += 1
             continue
         if char.isspace():
