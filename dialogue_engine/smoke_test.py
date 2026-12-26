@@ -7,9 +7,9 @@ def main() -> None:
     classifier = CLASSIFIER
 
 
-    messy = "🙂  Автор:  \\r\\n   — Привет!   \\r\\n"
+    messy = "🙂  Автор:  \r\n   — Привет!   \r\n"
     clean, offsets = sanitize_with_offset_map(messy)
-    assert clean == "🙂 Автор:\\n— Привет!\\n", repr(clean)
+    assert clean == "🙂 Автор:\n— Привет!\n", repr(clean)
     start = clean.index("Привет!")
     original_start = offsets[start]
     assert messy[original_start:original_start + len("Привет!")] == "Привет!"
