@@ -143,15 +143,6 @@ function paragraphSpeakerEvidence(value) {
   return lastNarratedActorName(text);
 }
 
-function paragraphExplicitSpeaker(value) {
-  const explicit = new Set();
-  for (const fragment of String(value || "").split(/(?<=[.!?…])\s+|[—–]/u)) {
-    const speaker = explicitSpeakerFromAttribution(fragment);
-    if (speaker) explicit.add(speaker);
-  }
-  return explicit.size === 1 ? [...explicit][0] : null;
-}
-
 function resolveSurroundingParagraphSpeaker(currentAside, surroundingParagraphs = {}) {
   const asideText = String(currentAside || "");
   const cue = asideText.match(/(?:(?<![\p{L}\p{N}])(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула|продолжил|продолжила|добавил|добавила|усмехнулся|усмехнулась)(?![\p{L}\p{N}])\s+(он|она)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])(он|она)(?![\p{L}\p{N}])\s+(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула|коснулся|провел|провёл|дотронулся|обнял|поднял|качнул))/iu);
@@ -164,12 +155,6 @@ function resolveSurroundingParagraphSpeaker(currentAside, surroundingParagraphs 
     return pronoun === "она" ? femaleNames.has(speaker) : !femaleNames.has(speaker);
   };
 
-  const currentSpeaker = paragraphExplicitSpeaker(surroundingParagraphs.current || "");
-  if (currentSpeaker) {
-    return compatible(currentSpeaker)
-      ? { speaker: currentSpeaker, confidence: 0.96, source: "same-paragraph-explicit-context" }
-      : { speaker: null, confidence: 0, source: "pronoun-context-gender-conflict" };
-  }
   if (!cue && !genericMaleCue) return null;
 
   const nearestCompatible = paragraphs => {
@@ -229,9 +214,6 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
   const explicit = explicitSpeakerFromAttribution(asideText);
   if (explicit) return { speaker: explicit, confidence: 0.99, source: "explicit-attribution" };
 
-  const paragraphContext = resolveSurroundingParagraphSpeaker(asideText, surroundingParagraphs);
-  if (paragraphContext) return paragraphContext;
-
   // A following author sentence can identify the otherwise generic "man".
   // In this chapter the sentence immediately after "отмахнулся мужчина"
   // names Malsiber as the person whose reaction is being described.
@@ -251,6 +233,9 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
       return { speaker: seenNames[0], confidence: 0.91, source: "identified-voice" };
     }
   }
+
+  const paragraphContext = resolveSurroundingParagraphSpeaker(asideText, surroundingParagraphs);
+  if (paragraphContext) return paragraphContext;
 
   if (new RegExp(WB + "(?:сказал[аи]?|ответил[аи]?|прошептал[аи]?|спросил[аи]?|крикнул[аи]?|рявкнул[аи]?|позвал[аи]?|воскликнул[аи]?|добавил[аи]?|усмехнул(?:ся|ась|а|и)?)" + WE + "\\s+(?:какая-то\\s+)?(?:женщина|девушка|незнакомка)" + WE, "iu").test(asideText)) {
     return { speaker: null, confidence: 0, source: "unidentified-female-speaker" };
