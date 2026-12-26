@@ -18,7 +18,8 @@ function buildDialogueOnlyReview(chapterText, extractChapterDialogue) {
       sourceStart: Number.isFinite(segment.sourceStart) ? segment.sourceStart : null,
       sourceEnd: Number.isFinite(segment.sourceEnd) ? segment.sourceEnd : null,
       speaker: Number(segment.speakerConfidence || 0) >= 0.85 ? (segment.speaker || null) : null,
-      suggestedSpeaker: segment.speaker || null,
+      speakerLabel: segment.speakerLabel || segment.speaker || null,
+      suggestedSpeaker: segment.speakerLabel || segment.speaker || null,
       speakerConfidence: Number(segment.speakerConfidence || 0),
       speakerSource: segment.speakerSource || "unresolved",
       deliveryDirection: segment.deliveryDirection || "Естественно и разговорно, без излишней театральности.",
@@ -73,7 +74,7 @@ function listItemsNeedingVoice(items, assignments, findCharacterVoice) {
     })
     .map(({ item, index }) => ({
       number: index + 1,
-      speaker: item.speaker || item.suggestedSpeaker || "Говорящий не определён",
+      speaker: item.speakerLabel || item.speaker || item.suggestedSpeaker || "Говорящий не определён",
       text: item.spokenText || item.text || ""
     }));
 }
@@ -87,6 +88,7 @@ function assignLineVoice(items, lineNumber, speaker, voice) {
   if (!voice?.referenceId) throw new TypeError("A Fish Audio voice reference ID is required.");
   const item = items[index];
   item.speaker = String(speaker).trim();
+  item.speakerLabel = item.speaker;
   item.voiceOverride = {
     character: item.speaker,
     referenceId: String(voice.referenceId),
@@ -118,7 +120,8 @@ function addDialogueLine(items, review, fragmentNumber, speaker, spokenText) {
     sourceExcerpt: String(fragment.text || ""),
     sourceStart: Number.isFinite(fragment.sourceStart) ? fragment.sourceStart : null,
     sourceEnd: Number.isFinite(fragment.sourceEnd) ? fragment.sourceEnd : null,
-    speaker: speakerLabel === "?" ? null : speakerLabel,
+    speaker: speakerLabel === "?" ? null : speakerLabel.toLowerCase(),
+    speakerLabel: speakerLabel === "?" ? null : speakerLabel,
     suggestedSpeaker: speakerLabel === "?" ? null : speakerLabel,
     speakerConfidence: speakerLabel === "?" ? 0 : 1,
     speakerSource: "manual-review-confirmation",
