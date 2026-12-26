@@ -345,6 +345,11 @@ function paragraphContextSpeaker(text, narrationText) {
   const explicit = paragraphExplicitSpeakers(text);
   if (explicit.length === 1) return explicit[0];
   if (explicit.length > 1) return null;
+  const addressed = String(narrationText || "").match(/(?:повернул(?:ся|ась)|обратил(?:ся|ась)|кивнул(?:ся|ась)?|посмотрел[аи]?|обратил взгляд)[^.!?]{0,100}\\s+к\\s+([а-яё-]+)/iu);
+  if (addressed) {
+    const target = characterNames(addressed[1]);
+    if (target.length === 1) return target[0];
+  }
   return paragraphNarratedActor(narrationText);
 }
 
