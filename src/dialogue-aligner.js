@@ -262,6 +262,9 @@ function extractChapterDialogue(chapterText) {
       // A blank line starts a new paragraph: do not carry the previous
       // paragraph's speaker into the next one.
       paragraphSpeaker = null;
+      lastSpeaker = null;
+      lastNonHero = null;
+      previousNarration = [];
       continue;
     }
     const standaloneDash = /^\s*[—–]\s*$/u.test(line);
