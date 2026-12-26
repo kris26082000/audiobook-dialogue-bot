@@ -250,7 +250,7 @@ async function getVoiceAssignments(chatId) {
 }
 
 async function saveAndAnalyzeChapter(chatId, chapterText, persistSource = true) {
-  const source = String(chapterText || "").replace(/^\\uFEFF/u, "").replace(/\\u0000/gu, "").trim();
+  const source = String(chapterText || "").replace(/^\uFEFF/u, "").replace(/\u0000/gu, "").trim();
   if (!source) throw new Error("Файл главы пустой. Отправь текст в UTF-8.");
   if (Buffer.byteLength(source, "utf8") > 500000) throw new Error("Текст главы слишком большой (максимум 500 КБ).");
   if (persistSource) {
@@ -2162,9 +2162,9 @@ module.exports = async (req, res) => {
       await send(chatId, "Ручная проверка спорных фрагментов отмечена. Можно продолжать.");
       return res.status(200).send("ok");
     }
-    if (/^\\/approve(?:all|@\\w+)?(?:\\s|$)/i.test(text)) {
-      const all = /^\\/approveall(?:@\\w+)?$/i.test(text);
-      const number = all ? null : Number(text.replace(/^\\/approve(?:@\\w+)?\\s*/i, "").trim());
+    if (/^\/approve(?:all|@\w+)?(?:\s|$)/i.test(text)) {
+      const all = /^\/approveall(?:@\w+)?$/i.test(text);
+      const number = all ? null : Number(text.replace(/^\/approve(?:@\w+)?\s*/i, "").trim());
       const dialogueReview = await readJson("dialogue-only/" + chatId + "/active.json");
       if (!dialogueReview || !Array.isArray(dialogueReview.missing)) throw new Error("Сначала отправь главу и запусти разбор.");
       const approved = approveDialogueItems(dialogueReview.missing, number);
@@ -2802,7 +2802,7 @@ module.exports = async (req, res) => {
       return res.status(200).send("ok");
     }
 
-    if (message.document && (message.document.mime_type === "text/plain" || /\\.txt$/i.test(message.document.file_name || ""))) {
+    if (message.document && (message.document.mime_type === "text/plain" || /\.txt$/i.test(message.document.file_name || ""))) {
       const chapterBytes = await downloadTelegramFile(message.document.file_id);
       if (chapterBytes.length > 500000) throw new Error("Текст главы слишком большой (максимум 500 КБ).");
       await saveAndAnalyzeChapter(chatId, chapterBytes.toString("utf8"), true);
