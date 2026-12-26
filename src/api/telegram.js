@@ -2155,8 +2155,8 @@ module.exports = async (req, res) => {
       return res.status(200).send("ok");
     }
     if (/^\/delete(?:@\w+)?(?:\s|$)/i.test(text)) {
-      const raw = text.replace(/^\/delete(?:@\w+)?\\s*/i, "").trim();
-      const match = raw.match(/^(found|review)\\s+(\\d+)$/i);
+      const raw = text.replace(/^\/delete(?:@\w+)?\s*/i, "").trim();
+      const match = raw.match(/^(found|review)\s+(\d+)$/i);
       if (!match) {
         await send(chatId, "Формат: /delete found 14 или /delete review 14. Слова found и review обязательны, чтобы номера не перепутались.");
         return res.status(200).send("ok");
@@ -2176,15 +2176,15 @@ module.exports = async (req, res) => {
       await saveJson(alignmentKey, alignment);
       const preview = String(removed.spokenText || removed.text || removed.segments?.map(x => x.spokenText || "").join(" … ") || "").slice(0, 180);
       await send(chatId, (scope === "found" ? "Реплика " : "Проверка ") + number + " удалена из текущего результата /align." +
-        (preview ? "\\nУдалено: " + preview : "") +
-        (scope === "found" ? "\\nОстальные номера найденных реплик сдвинулись." : "\\nОстальные номера проверки сдвинулись."));
+        (preview ? "\nУдалено: " + preview : "") +
+        (scope === "found" ? "\nОстальные номера найденных реплик сдвинулись." : "\nОстальные номера проверки сдвинулись."));
       return res.status(200).send("ok");
     }
-    if (/^\\/speaker(?:@\\w+)?(?:\\s|$)/i.test(text)) {
-      const raw = text.replace(/^\\/speaker(?:@\\w+)?\\s*/i, "");
-      const match = raw.match(/^(found|review)\\s+(\\d+)\\s*\\|\\s*([^|]+?)(?:\\s*\\|\\s*([0-9]+(?:[.,][0-9]+)?))?$/i);
+    if (/^\/speaker(?:@\w+)?(?:\s|$)/i.test(text)) {
+      const raw = text.replace(/^\/speaker(?:@\w+)?\s*/i, "");
+      const match = raw.match(/^(found|review)\s+(\d+)\s*\|\s*([^|]+?)(?:\s*\|\s*([0-9]+(?:[.,][0-9]+)?))?$/i);
       if (!match) {
-        await send(chatId, "Формат: /speaker found 14 | Драко Малфой — исправить говорящего у найденной реплики.\\n/speaker review 14 | Мальсибер — назначить говорящего записи из проверки и перенести её в найденные. Если нет таймкода: /speaker review 14 | Мальсибер | 560.0.\\nОбязательно указывай found или review: номера двух списков независимы.");
+        await send(chatId, "Формат: /speaker found 14 | Драко Малфой — исправить говорящего у найденной реплики.\n/speaker review 14 | Мальсибер — назначить говорящего записи из проверки и перенести её в найденные. Если нет таймкода: /speaker review 14 | Мальсибер | 560.0.\nОбязательно указывай found или review: номера двух списков независимы.");
         return res.status(200).send("ok");
       }
       const scope = match[1].toLowerCase();
@@ -2215,7 +2215,7 @@ module.exports = async (req, res) => {
         }
         await saveJson(alignmentKey, alignment);
         await send(chatId, "Говорящий у найденной реплики " + number + " исправлен: «" + previousSpeaker + "» → «" + item.speaker + "»." +
-          (previousSpeaker !== item.speaker ? "\\nСтарые аудиофрагменты сброшены; после исправления их нужно сгенерировать заново." : ""));
+          (previousSpeaker !== item.speaker ? "\nСтарые аудиофрагменты сброшены; после исправления их нужно сгенерировать заново." : ""));
         return res.status(200).send("ok");
       }
       const candidate = alignment.review?.[number - 1];
