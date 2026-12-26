@@ -22,6 +22,6 @@ RUN uv pip install --system "git+https://github.com/F1uctus/ttc.git@4cb71a855f74
 COPY . .
 
 # Exercise the Python model through the same Node bridge used by Telegram.
-RUN node -e 'const {extractWithTtc}=require("./src/ttc-bridge"); extractWithTtc("— Привет! — сказала Гермиона.\n— Здравствуй! — ответил Драко.").then(result => { if (!result.replicas.length) throw new Error("TTC smoke test extracted no replicas"); console.log("TTC smoke test passed:", result.replicas.length); }).catch(error => { console.error(error); process.exit(1); })'
+RUN node -e 'const {extractWithTtc}=require("./src/ttc-bridge"); extractWithTtc("— Привет! — сказала Гермиона.\n— Здравствуй! — ответил Драко.").then(result => { if (result.replicas.length < 2) throw new Error("TTC smoke test expected two dialogue replicas, got " + result.replicas.length); console.log("TTC smoke test passed:", result.replicas.length); }).catch(error => { console.error(error); process.exit(1); })'
 
 CMD ["node", "server.js"]
