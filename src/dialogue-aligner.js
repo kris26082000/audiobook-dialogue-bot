@@ -758,30 +758,11 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
     }
 
     // A few isolated/common words can be matched to unrelated later narration
-    // by the global LCS, especially for opening dialogue. Only suppress a
-    // partial-overlap line when at least three consecutive source words map to
-    // consecutive ASR words and the overall overlap is substantial.
-    let longestMatchedRun = 0;
-    let currentMatchedRun = 0;
-    let previousMatchedSourceIndex = -2;
-    let previousTranscriptIndex = -2;
-    for (const sourceIndex of indices) {
-      const transcriptIndex = matched[sourceIndex];
-      if (transcriptIndex >= 0) {
-        currentMatchedRun = sourceIndex === previousMatchedSourceIndex + 1 &&
-          transcriptIndex === previousTranscriptIndex + 1
-          ? currentMatchedRun + 1 : 1;
-        longestMatchedRun = Math.max(longestMatchedRun, currentMatchedRun);
-        previousMatchedSourceIndex = sourceIndex;
-        previousTranscriptIndex = transcriptIndex;
-      } else {
-        currentMatchedRun = 0;
-        previousMatchedSourceIndex = -2;
-        previousTranscriptIndex = -2;
-      }
-    }
+    // by the global LCS, especially for opening dialogue. Suppress a partial
+    // overlap only when at least three source words match and the overall
+    // overlap is substantial; otherwise retain the utterance for review.
     if (ratio > 0.22) {
-      if (ratio >= 0.4 && longestMatchedRun >= 3) continue;
+      if (ratio >= 0.4 && matchedCount >= 3) continue;
       review.push({
         text: segment.spokenText,
         speaker: segment.speaker || null,
