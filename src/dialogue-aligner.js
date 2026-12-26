@@ -1045,7 +1045,11 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
       "explicit-attribution",
       "following-turn-explicit-attribution",
       "same-speaker-after-attribution",
-      "same-speaker-within-paragraph"
+      "same-speaker-within-paragraph",
+      "same-paragraph-explicit-context",
+      "preceding-paragraph-context",
+      "following-paragraph-context",
+      "surrounding-paragraphs-agree"
     ]);
     const speakerIsGrounded = Boolean(segment.speaker) &&
       groundedSpeakerSources.has(segment.speakerSource) &&
