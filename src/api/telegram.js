@@ -2270,6 +2270,40 @@ module.exports = async (req, res) => {
         await send(chatId, "Формат: /redo номер[.часть] | новая инструкция по подаче\nНапример: /redo 7 | Тихо, с придыханием, без крика\nДля второй части реплики: /redo 7.2 | Более насмешливо, с паузой перед последними словами");
         return res.status(200).send("ok");
       }
+      const dialogueReview = await readJson("dialogue-only/" + chatId + "/active.json");
+      if (dialogueReview && dialogueReview.mode === "dialogue-only") {
+        const itemIndex = Number(match[1]) - 1;
+        const item = dialogueReview.missing?.[itemIndex];
+        if (!item || item.skipped || item.candidateOnly || item.manualApproval === false) throw new Error("Реплика " + match[1] + " не найдена или ещё не подтверждена.");
+        const segments = Array.isArray(item.segments) ? item.segments : [];
+        let segmentIndex;
+        if (match[2]) segmentIndex = Number(match[2]) - 1;
+        else if (segments.length === 1) segmentIndex = 0;
+        else throw new Error("Укажи часть реплики: /redo " + match[1] + ".1 | новая подача");
+        const segment = segments[segmentIndex];
+        if (!segment || !String(segment.spokenText || "").trim()) throw new Error("Указанная часть реплики не найдена.");
+        const assignments = await getVoiceAssignments(chatId);
+        const override = segment.voiceOverride || item.voiceOverride;
+        const voice = override?.referenceId ? override : findCharacterVoice(assignments, item.speaker);
+        if (!voice?.referenceId) throw new Error("Для реплики " + match[1] + " не назначен голос. Сначала используй /setlinevoice.");
+        const originalDirection = String(segment.deliveryDirection || item.deliveryDirection || "").trim();
+        const combinedDirection = [originalDirection, "Уточнение пользователя для этой перегенерации: " + directionNote]
+          .filter(Boolean).join(" Дополнительная режиссёрская поправка: ");
+        const audio = await synthesizeFish(String(segment.spokenText).trim(), voice.referenceId, combinedDirection);
+        const audioKey = "dialogue-only/" + chatId + "/clips/" +
+          String(itemIndex + 1).padStart(4, "0") + "-" +
+          String(segmentIndex + 1).padStart(2, "0") + "-redo-" + Date.now() + ".mp3";
+        await uploadToYandex(audioKey, audio, "audio/mpeg");
+        segment.audioKey = audioKey;
+        segment.voiceTitle = voice.voiceTitle || voice.referenceId;
+        segment.deliveryDirection = combinedDirection;
+        segment.approved = false;
+        segment.lastRedoAt = new Date().toISOString();
+        await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
+        await send(chatId, "Перегенерирована только реплика " + match[1] + ". После прослушивания подтверди её командой /approve " + match[1] + ".");
+        await sendAudio(chatId, audioKey, "Перегенерация — реплика " + match[1], item.speaker || "Персонаж");
+        return res.status(200).send("ok");
+      }
       const job = await readJson("jobs/" + chatId + "/active.json");
       if (!job || job.status !== "done") throw new Error("Сначала загрузи главу и дождись распознавания.");
       const alignmentKey = "jobs/" + chatId + "/" + job.id + "-alignment.json";
