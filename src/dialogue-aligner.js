@@ -130,7 +130,7 @@ function explicitSpeakerFromAttribution(value) {
   return null;
 }
 
-function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarration = []) {
+function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarration = [], recentNarrationSpeaker = null) {
   const asideText = asides.join(" ");
   const explicit = explicitSpeakerFromAttribution(asideText);
   if (explicit) return { speaker: explicit, confidence: 0.99, source: "explicit-attribution" };
@@ -163,7 +163,7 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
     return { speaker: "Гермиона", confidence: 0.9, source: "female-pronoun-attribution" };
   }
 
-  const contextSpeaker = lastNarratedActorName(context);
+  const contextSpeaker = lastNarratedActorName(context) || recentNarrationSpeaker;
   const addressed = context.match(/(?:повернулся|обратился|кивнул|посмотрел|обратил взгляд)[^.!?]{0,100}\s+к\s+([а-яё-]+)/iu);
   if (addressed && new RegExp(WB + "(?:пожал|ответил|мужчина)" + WE, "iu").test(asideText)) {
     const target = characterNames(addressed[1]);
@@ -180,7 +180,7 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
   if (malePronounAction && lastSpeaker && lastSpeaker !== "Гермиона") {
     return { speaker: lastSpeaker, confidence: 0.9, source: "male-pronoun-dialogue-continuity" };
   }
-  if (malePronounAction && lastSpeaker === "Гермиона" && lastNonHero) {
+  if (malePronounAction && lastSpeaker === "Гермиона" && lastNonHero && !contextSpeaker) {
     return { speaker: lastNonHero, confidence: 0.9, source: "male-pronoun-after-Hermione-turn" };
   }
   if (malePronounAction && contextSpeaker) {
@@ -478,7 +478,7 @@ function extractChapterDialogue(chapterText) {
       const inheritFutureSpeaker = !continuesAttributedTurn && !nextAsideIdentifiesSpeaker &&
         futureExplicitSpeaker && !interveningAttribution;
       const localAsides = nextAside && !continuesAttributedTurn ? [nextAside] : [];
-      const inferred = inferSpeaker(localAsides, context, lastSpeaker, lastNonHero, followingNarration);
+      const inferred = inferSpeaker(localAsides, context, lastSpeaker, lastNonHero, followingNarration, recentNarrationSpeaker);
       const hasNewExplicitAttribution = Boolean(nextAsideIdentifiesSpeaker && explicitSpeakerFromAttribution(nextAside));
       const resolved = hasNewExplicitAttribution
         ? { speaker: explicitSpeakerFromAttribution(nextAside), confidence: 0.95, source: "explicit-attribution" }
