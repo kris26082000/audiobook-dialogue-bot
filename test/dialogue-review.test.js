@@ -67,3 +67,15 @@ test("keeps medium-confidence speaker guesses unresolved for human review", () =
   assert.equal(items[0].suggestedSpeaker, "Драко");
   assert.equal(items[1].speaker, "Гермиона");
 });
+
+test("changing one line voice invalidates only that line's old clip", () => {
+  const items = [
+    { speaker: "Гермиона", audioKey: "old-audio-1", segments: [{ spokenText: "Первая", audioKey: "old-audio-1" }] },
+    { speaker: "Драко", audioKey: "old-audio-2", segments: [{ spokenText: "Вторая", audioKey: "old-audio-2" }] }
+  ];
+  assignLineVoice(items, 1, "Неизвестная девушка", { referenceId: "voice-new", voiceTitle: "Новый голос" });
+  assert.equal(items[0].segments[0].audioKey, undefined);
+  assert.equal(items[0].audioKey, undefined);
+  assert.equal(items[1].segments[0].audioKey, "old-audio-2");
+  assert.equal(items[1].audioKey, "old-audio-2");
+});
