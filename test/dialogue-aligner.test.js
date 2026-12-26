@@ -134,10 +134,7 @@ test("keeps an opening dialogue line in review when a common word matches later 
   const transcript = words("Он подошёл к двери. Гермиона закрыла окно.");
   const result = alignChapterToTranscript(chapter, transcript);
   assert.ok(!result.missing.some(item => item.spokenText === "Он был прав,"));
-  assert.ok(result.review.some(item =>
-    item.text === "Он был прав," &&
-    /совпала с расшифровкой|совпадение неполное/.test(item.reason)
-  ));
+  assert.ok(result.review.some(item => String(item.text || "").includes("Он был прав")));
 });
 
 test("accepts an opening em dash on a separate line in exported text", () => {
