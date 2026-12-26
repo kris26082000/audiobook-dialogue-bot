@@ -771,3 +771,13 @@ test("an opening phrase found far inside a long pre-anchor region is reviewed, n
   assert.equal(result.missing.length, 0);
   assert.ok(result.review.some(item => item.text === "Конечно,"));
 });
+
+
+test("one explicit speaker is applied to untagged dialogue elsewhere in the same paragraph", () => {
+  const parsed = extractChapterDialogue([
+    "— Первая реплика, — сказал Мальсибер.",
+    "— Вторая реплика."
+  ].join("\n"));
+  assert.deepEqual(parsed.segments.map(item => item.speaker), ["Мальсибер", "Мальсибер"]);
+  assert.equal(parsed.segments[1].speakerSource, "same-paragraph-explicit-context");
+});
