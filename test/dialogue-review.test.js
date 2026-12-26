@@ -116,3 +116,17 @@ test("manual dialogue promotion requires exact text and a speaker or unknown mar
   assert.throws(() => addDialogueLine(items, review, 1, "?", ""), /exact spoken line/i);
   assert.throws(() => addDialogueLine(items, review, 1, "", "Возможно."), /speaker name/i);
 });
+
+test("uses canonical speaker keys for voice lookup but preserves the original display name", () => {
+  const items = [{
+    speaker: "гермиона",
+    speakerLabel: "Гермионе",
+    suggestedSpeaker: "Гермионе",
+    spokenText: "Я здесь."
+  }];
+  const assignments = { hermione: { character: "Гермиона", referenceId: "hermione-voice" } };
+  const pending = listItemsNeedingVoice(items, assignments, (map, speaker) =>
+    Object.values(map).find(value => value.character.toLowerCase() === speaker.toLowerCase()) || null
+  );
+  assert.equal(pending.length, 0);
+});
