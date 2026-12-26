@@ -107,11 +107,18 @@ function buildDialogueOnlyItems(chapterText, extractChapterDialogue, ttcResult =
   for (const fragment of (Array.isArray(parsed?.unclassifiedSource) ? parsed.unclassifiedSource : [])) {
     const spokenText = String(fragment.text || "").replace(/^[—–]\s*/u, "").trim();
     if (!spokenText) continue;
+    const fragmentStart = Number.isFinite(fragment.start) ? fragment.start : Number(fragment.lineIndex || 0);
+    const fragmentEnd = Number.isFinite(fragment.end) ? fragment.end : null;
+    const alreadyCovered = fragmentEnd !== null && extracted.some(item =>
+      Number.isFinite(item.sourceStart) && Number.isFinite(item.sourceEnd) &&
+      Math.max(0, Math.min(fragmentEnd, item.sourceEnd) - Math.max(fragmentStart, item.sourceStart)) > 0
+    );
+    if (alreadyCovered) continue;
     extracted.push({
       spokenText,
       sourceLine: String(fragment.text || ""),
-      sourceStart: Number.isFinite(fragment.start) ? fragment.start : Number(fragment.lineIndex || 0),
-      sourceEnd: Number.isFinite(fragment.end) ? fragment.end : null,
+      sourceStart: fragmentStart,
+      sourceEnd: fragmentEnd,
       speaker: null,
       speakerConfidence: 0,
       speakerSource: "unclassified-source-candidate",
