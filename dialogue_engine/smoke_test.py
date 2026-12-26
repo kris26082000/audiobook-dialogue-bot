@@ -31,6 +31,7 @@ def main() -> None:
     utf16 = offset_source.encode("utf-16-le")
     assert utf16[first["startUtf16"] * 2:first["endUtf16"] * 2].decode("utf-16-le") == first["text"]
     assert first["speaker"] is not None and "Гриш" in first["speaker"], first
+    assert first["speakerCanonical"] == "гриша", first
     assert first["speakerConfidence"] >= 0.85, first
     assert "Громко" in first["deliveryDirection"], first
 
