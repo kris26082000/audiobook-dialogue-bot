@@ -341,16 +341,18 @@ function paragraphExplicitSpeakers(text) {
   return [...candidates];
 }
 
+function paragraphReplyTarget(narrationText) {
+  const addressed = String(narrationText || "").match(/(?:повернул(?:ся|ась)|обратил(?:ся|ась)|кивнул(?:ся|ась)?|посмотрел[аи]?|обратил взгляд)[^.!?]{0,100}\s+к\s+([а-яё-]+)/iu);
+  if (!addressed) return null;
+  const target = characterNames(addressed[1]);
+  return target.length === 1 ? target[0] : null;
+}
+
 function paragraphContextSpeaker(text, narrationText) {
   const explicit = paragraphExplicitSpeakers(text);
   if (explicit.length === 1) return explicit[0];
   if (explicit.length > 1) return null;
-  const addressed = String(narrationText || "").match(/(?:повернул(?:ся|ась)|обратил(?:ся|ась)|кивнул(?:ся|ась)?|посмотрел[аи]?|обратил взгляд)[^.!?]{0,100}\s+к\s+([а-яё-]+)/iu);
-  if (addressed) {
-    const target = characterNames(addressed[1]);
-    if (target.length === 1) return target[0];
-  }
-  return paragraphNarratedActor(narrationText);
+  return paragraphReplyTarget(narrationText) || paragraphNarratedActor(narrationText);
 }
 
 function resolveParagraphSpeakerAssignments(segments, paragraphs, paragraphNarrationTexts) {
@@ -417,14 +419,21 @@ function resolveParagraphSpeakerAssignments(segments, paragraphs, paragraphNarra
         source = "paragraph-narrated-actor";
       } else if (pronoun || genericMaleAttribution || genericFemaleAttribution) {
         let previousActor = null;
+        let previousReplyTarget = false;
         let followingActor = null;
         for (let index = paragraphIndex - 1; index >= 0 && !previousActor; index--) {
           const earlierItems = groups.get(index) || [];
           const earlierSpeakers = [...new Set(earlierItems.map(item => item.speaker).filter(Boolean))];
-          previousActor = earlierSpeakers.length === 1 && isCompatible(earlierSpeakers[0])
-            ? earlierSpeakers[0]
-            : paragraphContextSpeaker(paragraphs[index] || "", paragraphNarrationTexts[index] || "");
-          if (!isCompatible(previousActor)) previousActor = null;
+          const replyTarget = paragraphReplyTarget(paragraphNarrationTexts[index] || "");
+          if (replyTarget && isCompatible(replyTarget)) {
+            previousActor = replyTarget;
+            previousReplyTarget = true;
+          } else {
+            previousActor = earlierSpeakers.length === 1 && isCompatible(earlierSpeakers[0])
+              ? earlierSpeakers[0]
+              : paragraphContextSpeaker(paragraphs[index] || "", paragraphNarrationTexts[index] || "");
+            if (!isCompatible(previousActor)) previousActor = null;
+          }
         }
         if (paragraphIndex + 1 < paragraphs.length) {
           followingActor = paragraphContextSpeaker(paragraphs[paragraphIndex + 1] || "", paragraphNarrationTexts[paragraphIndex + 1] || "");
@@ -437,7 +446,7 @@ function resolveParagraphSpeakerAssignments(segments, paragraphs, paragraphNarra
         } else if (previousActor && !followingActor) {
           speaker = previousActor;
           confidence = 0.9;
-          source = "preceding-paragraph-context";
+          source = previousReplyTarget ? "reply-to-addressed-character" : "preceding-paragraph-context";
         } else if (followingActor && !previousActor) {
           speaker = followingActor;
           confidence = 0.9;
