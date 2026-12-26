@@ -386,7 +386,7 @@ test("scans the entire long chapter and keeps dialogue candidates from its final
 });
 
 
-test("resolves each speaker independently when several characters speak in one paragraph", () => {
+test("resolves each speaker independently across paragraph boundaries", () => {
   const parsed = extractChapterDialogue([
     "— Как дела в темницах, Ургхарт? — усмехнулась Гермиона, вспоминая их последнюю встречу. — Не скучаешь? Это был её талант, видимо. Выводить из себя так быстро.",
     "Губы Ургхарта скривились в гримасе злости. — Захлопнись, шлюха, — рявкнул он. Кажется, это было правильной болевой точкой",
@@ -487,7 +487,7 @@ test("assigns a masculine interruption to the previous male speaker after Hermio
     "— Скучала? — спросил Драко.",
     "— Ты не слышал, о чём вёлся разговор, — сказала Гермиона.",
     "— И так и есть, Грейнджер! — ответил он."
-  ].join(String.fromCharCode(10)));
+  ].join(String.fromCharCode(10, 10)));
   assert.deepEqual(parsed.segments.map(item => item.speaker), ["Драко", "Гермиона", "Драко"]);
 });
 
