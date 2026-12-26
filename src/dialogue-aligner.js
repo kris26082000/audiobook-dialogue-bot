@@ -137,7 +137,7 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
     return { speaker: lastNonHero, confidence: 0.88, source: "male-pronoun-after-Hermione-turn" };
   }
   if (malePronounAction && contextSpeaker) {
-    return { speaker: contextSpeaker, confidence: 0.88, source: "male-pronoun-context" };
+    return { speaker: contextSpeaker, confidence: 0.91, source: "male-pronoun-context" };
   }
 
   if (new RegExp(WB + "(?:мужчина|парень)" + WE, "iu").test(asideText)) {
@@ -367,12 +367,12 @@ function extractChapterDialogue(chapterText) {
           ? inferred
           : nextAsideIdentifiesSpeaker && inferred.speaker && inferred.confidence >= 0.9
             ? inferred
-            : continuesAttributedTurn && lastSpeaker
-              ? { speaker: lastSpeaker, confidence: 0.92, source: "same-speaker-after-attribution" }
-              : inheritFutureSpeaker
-                ? { speaker: futureExplicitSpeaker, confidence: 0.9, source: "following-turn-explicit-attribution" }
-                : paragraphSpeaker
-                  ? { speaker: paragraphSpeaker, confidence: 0.92, source: "same-speaker-within-paragraph" }
+            : paragraphSpeaker
+              ? { speaker: paragraphSpeaker, confidence: 0.92, source: "same-speaker-within-paragraph" }
+              : continuesAttributedTurn && lastSpeaker
+                ? { speaker: lastSpeaker, confidence: 0.92, source: "same-speaker-after-attribution" }
+                : inheritFutureSpeaker
+                  ? { speaker: futureExplicitSpeaker, confidence: 0.9, source: "following-turn-explicit-attribution" }
                   : inferred;
       const deliveryDirection = inferDeliveryDirection(localAsides);
       if (resolved.speaker && resolved.confidence >= 0.85) {
