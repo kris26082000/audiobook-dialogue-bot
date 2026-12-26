@@ -1469,7 +1469,7 @@ async function runAlignmentSingle(chatId, chapter, transcript, job) {
           "Если ответ обрезан и восстановить его нельзя, верни объект с пустым missing и одним review, объясняющим, что исходный ответ повреждён.",
           "ОТВЕТ ДЛЯ ИСПРАВЛЕНИЯ:",
           String(answer).slice(0, 24000)
-        ].join("\\n") }]
+        ].join("\n") }]
       })
     });
     const repairedData = await repairResponse.json().catch(() => ({}));
@@ -2179,11 +2179,11 @@ module.exports = async (req, res) => {
       }
       const report = dialogueReview.review.map((fragment, index) =>
         (index + 1) + ". " + String(fragment.text || "").slice(0, 700) +
-        (fragment.reason ? "\\nПричина: " + fragment.reason : "")
-      ).join("\\n\\n");
+        (fragment.reason ? "\nПричина: " + fragment.reason : "")
+      ).join("\n\n");
       await sendLong(chatId, "Нужно проверить фрагментов: " + dialogueReview.review.length +
         ". Для каждого выбери: /resolvefragment N | narration — это повествование; " +
-        "/resolvefragment N | dialogue | имя говорящего — это пропущенная реплика.\\n\\n" + report);
+        "/resolvefragment N | dialogue | имя говорящего — это пропущенная реплика.\n\n" + report);
       return res.status(200).send("ok");
     }
     if (/^\\/resolvefragment(?:@\\w+)?(?:\\s|$)/i.test(text)) {
