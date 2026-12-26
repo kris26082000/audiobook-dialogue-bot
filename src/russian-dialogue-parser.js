@@ -146,11 +146,17 @@ function extractRussianDialogue(sourceText) {
     const before = source.slice(Math.max(0, span.start - 260), span.start);
     const after = source.slice(span.end, Math.min(source.length, span.end + 260));
     if (!quoteLooksLikeSpeech(text, before, after)) continue;
-    const overlaps = segments.some(item =>
+    const overlapIndex = segments.findIndex(item =>
       Number.isFinite(item.sourceStart) && Number.isFinite(item.sourceEnd) &&
       span.start < item.sourceEnd && span.end > item.sourceStart
     );
-    if (overlaps) continue;
+    if (overlapIndex >= 0) {
+      const existing = segments[overlapIndex];
+      const quoteOwnsExistingSegment = span.start <= existing.sourceStart &&
+        span.end >= existing.sourceEnd;
+      if (quoteOwnsExistingSegment) segments.splice(overlapIndex, 1);
+      else continue;
+    }
     const resolved = resolveQuotedSpeaker(source, span.start, span.end, segments);
     segments.push({
       id: -1,
