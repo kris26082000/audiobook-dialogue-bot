@@ -134,7 +134,7 @@ function buildDialogueOnlyItems(chapterText, extractChapterDialogue, ttcResult =
       spokenText,
       sourceExcerpt: String(segment.sourceLine || ""),
       speaker: !candidateOnly && confidence >= 0.85 ? (segment.speaker || null) : null,
-      suggestedSpeaker: segment.speaker || null,
+      suggestedSpeaker: segment.suggestedSpeaker || segment.speaker || null,
       speakerConfidence: confidence,
       speakerSource: segment.speakerSource || "unresolved",
       extractionSource: segment.extractionSource || "heuristic",
