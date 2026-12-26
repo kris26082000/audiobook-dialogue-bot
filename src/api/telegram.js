@@ -1599,10 +1599,19 @@ async function assembleAudioTrack(originalBytes, mimeType, clips) {
 async function assembleDialogueOnlyClips(chatId, dialogueReview) {
   if (!ffmpegPath) throw new Error("FFmpeg недоступен: сборка аудио не настроена.");
   const clips = [];
-  for (const item of (dialogueReview.missing || [])) {
-    for (const segment of (item.segments || [])) {
+  const missing = [];
+  for (let itemIndex = 0; itemIndex < (dialogueReview.missing || []).length; itemIndex++) {
+    const item = dialogueReview.missing[itemIndex];
+    const parts = Array.isArray(item.segments) ? item.segments : [];
+    if (!parts.length) missing.push(itemIndex + 1);
+    for (const segment of parts) {
       if (segment.audioKey) clips.push({ audioKey: segment.audioKey, speaker: item.speaker || "Говорящий" });
+      else missing.push(itemIndex + 1);
     }
+  }
+  if (missing.length) {
+    throw new Error("Сборка остановлена: ещё не созданы аудиофрагменты реплик " +
+      [...new Set(missing)].join(", ") + ". Назначь недостающие голоса и повтори /generate.");
   }
   if (!clips.length) throw new Error("Сначала создай и проверь аудиофрагменты командой /generate.");
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "dialogue-only-"));
@@ -1618,7 +1627,9 @@ async function assembleDialogueOnlyClips(chatId, dialogueReview) {
       list.push("file '" + clipPath.replace(/'/g, "'\\''") + "'");
     }
     await fs.writeFile(listPath, list.join("\n") + "\n", "utf8");
-    await execFileAsync(ffmpegPath, ["-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", listPath, "-c", "copy", outputPath]);
+    await execFileAsync(ffmpegPath, ["-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", listPath,
+      "-c:a", "libmp3lame", "-b:a", "128k", "-ar", "44100", "-ac", "2", outputPath],
+      { timeout: 240000, maxBuffer: 8 * 1024 * 1024 });
     const output = await fs.readFile(outputPath);
     const key = "dialogue-only/" + chatId + "/assembled-" + Date.now() + ".mp3";
     await uploadToYandex(key, output, "audio/mpeg");
@@ -2206,6 +2217,24 @@ module.exports = async (req, res) => {
         await send(chatId, "Формат: /redo номер[.часть] | новая инструкция по подаче\nНапример: /redo 7 | Тихо, с придыханием, без крика\nДля второй части реплики: /redo 7.2 | Более насмешливо, с паузой перед последними словами");
         return res.status(200).send("ok");
       }
+      const dialogueReview = await readJson("dialogue-only/" + chatId + "/active.json");
+      if (dialogueReview && dialogueReview.mode === "dialogue-only") {
+        const itemIndex = Number(match[1]) - 1;
+        const item = dialogueReview.missing?.[itemIndex];
+        if (!item) throw new Error("Реплика " + match[1] + " не найдена.");
+        const segmentIndex = match[2] ? Number(match[2]) - 1 : 0;
+        const segment = item.segments?.[segmentIndex];
+        if (!segment) throw new Error("Часть реплики " + match[1] + "." + (segmentIndex + 1) + " не найдена.");
+        segment.deliveryDirection = directionNote;
+        delete segment.audioKey;
+        delete segment.voiceTitle;
+        delete dialogueReview.assembledAudioKey;
+        delete dialogueReview.assembledAt;
+        await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
+        await send(chatId, "Подача реплики " + match[1] + (match[2] ? "." + match[2] : "") +
+          " обновлена. Старый фрагмент помечен на замену. Запусти /generate, чтобы создать новую версию.");
+        return res.status(200).send("ok");
+      }
       const job = await readJson("jobs/" + chatId + "/active.json");
       if (!job || job.status !== "done") throw new Error("Сначала загрузи главу и дождись распознавания.");
       const alignmentKey = "jobs/" + chatId + "/" + job.id + "-alignment.json";
@@ -2740,7 +2769,7 @@ module.exports = async (req, res) => {
       await send(chatId, "Текст главы сохранён (" + chapterBytes.length + " байт). Для выделения реплик выполни /dialogue.");
       return res.status(200).send("ok");
     }
-    if (text.length > 300) {
+    if (text && !text.startsWith("/")) {
       if (Buffer.byteLength(text, "utf8") > 500000) throw new Error("Текст главы слишком большой (максимум 500 КБ).");
       await uploadToYandex("projects/" + chatId + "/chapter.txt", Buffer.from(text, "utf8"), "text/plain; charset=utf-8");
       await send(chatId, "Текст главы сохранён (" + text.length + " символов). Для выделения реплик выполни /dialogue.");
