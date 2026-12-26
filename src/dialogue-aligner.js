@@ -767,29 +767,44 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
     );
     const matchedCount = locallyMatched.length;
     const ratio = matchedCount / indices.length;
-
-    // Treat only near-complete ASR coverage as already spoken. Partial
-    // recognition is reviewed rather than silently dropping the missing tail.
-    if (ratio >= 0.95) continue;
+    const matchedTranscriptIndexes = locallyMatched
+      .map(index => matched[index]).filter(Number.isInteger).sort((a, b) => a - b);
+    const transcriptSpan = matchedTranscriptIndexes.length
+      ? matchedTranscriptIndexes[matchedTranscriptIndexes.length - 1] - matchedTranscriptIndexes[0] + 1
+      : 0;
+    const matchDensity = matchedCount / Math.max(1, transcriptSpan);
+    // A match is safe evidence that a line was spoken only when it is compact
+    // in the ASR stream AND bounded by narration anchors on both sides.
+    // Opening dialogue has no preceding narration anchor, so a global LCS
+    // must never silently erase it based on words found later in the chapter.
+    const hasBothNarrationAnchors = previousNarrationAnchor >= 0 && nextNarrationAnchor < m;
+    const compactLocalMatch = hasBothNarrationAnchors && (
+      matchedCount >= 3
+        ? transcriptSpan <= Math.max(6, Math.ceil(indices.length * 1.6)) && matchDensity >= 0.6
+        : matchedCount === indices.length && transcriptSpan <= Math.max(4, indices.length * 2)
+    );
 
     if (!reliableTranscript) {
       review.push({
         text: segment.spokenText,
+        speaker: segment.speaker || null,
         reason: "Расшифровка недостаточно точно совпадает с авторским повествованием; таймкод реплики нельзя назначить автоматически."
       });
       continue;
     }
 
-    // A few isolated/common words can be matched to unrelated later narration
-    // by the global LCS, especially for opening dialogue. Suppress a partial
-    // overlap only when at least three source words match and the overall
-    // overlap is substantial; otherwise retain the utterance for review.
+    // Never discard a source utterance because its words happen to occur
+    // elsewhere in the ASR sequence. A complete or substantial overlap is
+    // considered already spoken only when it forms a compact local match
+    // between the surrounding narration anchors.
+    if (ratio >= 0.95 && compactLocalMatch) continue;
+
     if (ratio > 0.22) {
-      if (ratio >= 0.4 && matchedCount >= 3) continue;
+      if (ratio >= 0.4 && matchedCount >= 3 && compactLocalMatch) continue;
       review.push({
         text: segment.spokenText,
         speaker: segment.speaker || null,
-        reason: "С расшифровкой совпали только отдельные слова или короткий фрагмент. Они могли случайно сопоставиться с более поздним повествованием; проверьте, действительно ли реплика пропущена."
+        reason: "Слова реплики частично совпали с расшифровкой, но их локальное расположение не подтверждено соседними фрагментами повествования. Проверьте, действительно ли реплика уже звучит в начитке."
       });
       continue;
     }
