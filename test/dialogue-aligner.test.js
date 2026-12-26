@@ -732,3 +732,13 @@ test("does not carry a stale narrated character across blank paragraph boundarie
   ].join("\n"));
   assert.equal(parsed.segments[0].speaker, null);
 });
+
+
+test("resolves an early pronoun from an explicit attribution later in the same paragraph", () => {
+  const parsed = extractChapterDialogue([
+    "— Что? — спросил он.",
+    "— Продолжил Драко, не отводя взгляда."
+  ].join("\n"));
+  assert.equal(parsed.segments[0].speaker, "Драко");
+  assert.equal(parsed.segments[0].speakerSource, "same-paragraph-explicit-context");
+});
