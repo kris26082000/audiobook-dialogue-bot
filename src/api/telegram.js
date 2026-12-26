@@ -56,6 +56,8 @@ const BOT_COMMANDS = [
   { command: "transcript", description: "Показать текст и таймкоды" },
   { command: "dialogue", description: "Выделить диалоги из текста главы без аудио" },
   { command: "pendingvoices", description: "Показать реплики без назначенного голоса" },
+  { command: "reviewfragments", description: "Проверить неоднозначные фрагменты главы" },
+  { command: "resolvefragment", description: "Отметить фрагмент как повествование или реплику" },
   { command: "voices", description: "Показать каталог голосов Fish Audio" },
   { command: "setlinevoice", description: "Назначить голос одной реплике" },
   { command: "select", description: "Выбрать реплики для генерации" },
@@ -1632,6 +1634,10 @@ async function assembleDialogueOnlyClips(chatId, dialogueReview) {
       else missing.push(itemIndex + 1);
     }
   }
+  if (Array.isArray(dialogueReview.review) && dialogueReview.review.length) {
+    throw new Error("Сборка остановлена: осталось " + dialogueReview.review.length +
+      " фрагментов исходного текста для проверки. Выполни /reviewfragments и разреши каждый командой /resolvefragment N | narration или /resolvefragment N | dialogue | имя говорящего.");
+  }
   if (missing.length) {
     throw new Error("Сборка остановлена: ещё не созданы аудиофрагменты реплик " +
       [...new Set(missing)].join(", ") + ". Назначь недостающие голоса и повтори /generate.");
@@ -2104,7 +2110,7 @@ async function processDialogueChapter(chatId, chapterText) {
     (audit ? ". Неуверенных говорящих: " + audit.unresolvedSpeakerCount : "") +
     (reviewFragments.length ? ". Фрагментов для ручной проверки: " + reviewFragments.length : "") +
     ".\n\nСписок реплик. Для выбора голосов нажми «Назначить голоса».\n\n";
-  const reviewReport = reviewFragments.slice(0, 12).map((fragment, index) =>
+  const reviewReport = reviewFragments.map((fragment, index) =>
     "Проверить фрагмент " + (index + 1) + ": " + String(fragment.text || "").slice(0, 260) +
     (fragment.reason ? "\nПричина: " + fragment.reason : "")
   );
@@ -2159,6 +2165,85 @@ module.exports = async (req, res) => {
       const chapterBytes = await storageRequest("GET", "projects/" + chatId + "/chapter.txt");
       if (!chapterBytes) throw new Error("Сначала отправь полный текст главы файлом .txt или сообщением.");
       await processDialogueChapter(chatId, chapterBytes.toString("utf8"));
+      return res.status(200).send("ok");
+    }
+    if (text === "/reviewfragments") {
+      const dialogueReview = await readJson("dialogue-only/" + chatId + "/active.json");
+      if (!dialogueReview || !Array.isArray(dialogueReview.review)) {
+        await send(chatId, "Сначала отправь полный текст главы.");
+        return res.status(200).send("ok");
+      }
+      if (!dialogueReview.review.length) {
+        await send(chatId, "Неразобранных фрагментов нет. Можно продолжать.");
+        return res.status(200).send("ok");
+      }
+      const report = dialogueReview.review.map((fragment, index) =>
+        (index + 1) + ". " + String(fragment.text || "").slice(0, 700) +
+        (fragment.reason ? "\\nПричина: " + fragment.reason : "")
+      ).join("\\n\\n");
+      await sendLong(chatId, "Нужно проверить фрагментов: " + dialogueReview.review.length +
+        ". Для каждого выбери: /resolvefragment N | narration — это повествование; " +
+        "/resolvefragment N | dialogue | имя говорящего — это пропущенная реплика.\\n\\n" + report);
+      return res.status(200).send("ok");
+    }
+    if (/^\\/resolvefragment(?:@\\w+)?(?:\\s|$)/i.test(text)) {
+      const parts = text.replace(/^\\/resolvefragment(?:@\\w+)?\\s*/i, "").split("|").map(value => value.trim());
+      const fragmentNumber = Number(parts[0]);
+      const resolution = String(parts[1] || "").toLowerCase();
+      if (!Number.isInteger(fragmentNumber) || fragmentNumber < 1 ||
+          !["narration", "dialogue"].includes(resolution) ||
+          (resolution === "dialogue" && !parts[2])) {
+        await send(chatId, "Формат: /resolvefragment N | narration или /resolvefragment N | dialogue | имя говорящего");
+        return res.status(200).send("ok");
+      }
+      const dialogueReview = await readJson("dialogue-only/" + chatId + "/active.json");
+      if (!dialogueReview || !Array.isArray(dialogueReview.review)) throw new Error("Сначала отправь текст главы.");
+      if ((dialogueReview.missing || []).some(item => (item.segments || []).some(segment => segment.audioKey))) {
+        throw new Error("Проверку фрагментов нужно завершить до генерации аудио, чтобы не менять нумерацию уже созданных файлов.");
+      }
+      const fragment = dialogueReview.review[fragmentNumber - 1];
+      if (!fragment) throw new Error("Фрагмент " + fragmentNumber + " не найден. Обнови список: /reviewfragments.");
+      if (!Array.isArray(dialogueReview.resolvedReview)) dialogueReview.resolvedReview = [];
+      if (resolution === "narration") {
+        dialogueReview.resolvedReview.push({ ...fragment, resolution: "narration", resolvedAt: new Date().toISOString() });
+      } else {
+        const speaker = parts[2];
+        const spokenText = String(fragment.text || "").trim();
+        if (!spokenText) throw new Error("В выбранном фрагменте нет текста.");
+        const item = {
+          number: (dialogueReview.missing || []).length + 1,
+          text: spokenText,
+          spokenText,
+          sourceExcerpt: spokenText,
+          speaker,
+          suggestedSpeaker: speaker,
+          speakerConfidence: 1,
+          speakerSource: "manual-review-fragment",
+          sourceStart: fragment.sourceStart ?? null,
+          sourceEnd: fragment.sourceEnd ?? null,
+          extractionOrigin: "manual-review",
+          deliveryDirection: "Естественно и разговорно, без излишней театральности.",
+          confidence: 1,
+          manualApproval: true,
+          voiceOverride: null,
+          segments: [{
+            spokenText,
+            deliveryDirection: "Естественно и разговорно, без излишней театральности.",
+            confidence: 1,
+            manualApproval: true,
+            audioKey: null,
+            voiceOverride: null
+          }]
+        };
+        dialogueReview.missing.push(item);
+        dialogueReview.resolvedReview.push({ ...fragment, resolution: "dialogue", speaker, resolvedAt: new Date().toISOString() });
+      }
+      dialogueReview.review.splice(fragmentNumber - 1, 1);
+      dialogueReview.missing.forEach((item, index) => { item.number = index + 1; });
+      await saveJson("dialogue-only/" + chatId + "/active.json", dialogueReview);
+      await send(chatId, resolution === "narration"
+        ? "Фрагмент " + fragmentNumber + " отмечен как повествование. Осталось проверить: " + dialogueReview.review.length + "."
+        : "Фрагмент добавлен как реплика №" + dialogueReview.missing.length + " для «" + parts[2] + "». Осталось проверить: " + dialogueReview.review.length + ". Назначь голос через /pendingvoices.");
       return res.status(200).send("ok");
     }
     if (text === "/pendingvoices") {
