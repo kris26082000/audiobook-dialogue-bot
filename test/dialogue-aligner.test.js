@@ -746,7 +746,7 @@ test("paragraph-context speaker is retained as a grounded missing-line assignmen
     "",
     "Она отвернулась."
   ].join("\n");
-  const transcript = words("Мальсибер стоял у бара. Она отвернулась.");
+  const transcript = words("Мальсибер стоял у бара. спросил он. Она отвернулась.");
   const result = alignChapterToTranscript(chapter, transcript);
   assert.equal(result.missing.length, 1);
   assert.equal(result.missing[0].spokenText, "Что?");
