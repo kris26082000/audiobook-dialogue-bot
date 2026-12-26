@@ -221,6 +221,7 @@ function extractChapterDialogue(chapterText) {
   let lastNonHero = null;
   let paragraphSpeaker = null;
   let previousNarration = [];
+  let recentNarrationSpeaker = null;
   let pendingStandaloneDash = false;
 
   const isAttributionClause = value => {
@@ -280,6 +281,8 @@ function extractChapterDialogue(chapterText) {
     if (rawParts.length === 1 && !startsWithDash) {
       tokenizeSourceText(line, "narration", null, lineIndex, tokens);
       previousNarration.push(line);
+      const namedInNarration = lastCharacterName(line);
+      if (namedInNarration) recentNarrationSpeaker = namedInNarration;
       if (previousNarration.length > 4) previousNarration.shift();
       continue;
     }
@@ -335,7 +338,7 @@ function extractChapterDialogue(chapterText) {
       if (nextLine.trim()) followingNarration.push(nextLine);
       if (followingNarration.length >= 3) break;
     }
-    const context = previousNarration.concat(asides, followingNarration).join(" ");
+    const context = [recentNarrationSpeaker, ...previousNarration, ...asides, ...followingNarration].filter(Boolean).join(" ");
 
     for (let partIndex = 0; partIndex < parts.length; partIndex++) {
       const part = parts[partIndex].trim();
@@ -408,6 +411,11 @@ function extractChapterDialogue(chapterText) {
     }
 
     previousNarration.push(...asides);
+    for (const aside of asides) {
+      const namedInAside = lastCharacterName(aside);
+      if (namedInAside) recentNarrationSpeaker = namedInAside;
+    }
+    recentNarrationSpeaker = null;
     if (previousNarration.length > 4) previousNarration = previousNarration.slice(-4);
   }
 
