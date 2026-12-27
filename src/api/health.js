@@ -14,10 +14,23 @@ module.exports = async (req, res) => {
   const configured = {};
   for (const [label, key] of Object.entries(required)) configured[label] = Boolean(process.env[key]);
 
-  let telegram = { tokenConfigured: configured.telegramBotToken, webhookChecked: false };
+  let telegram = { tokenConfigured: configured.telegramBotToken, webhookChecked: false, identityChecked: false };
   if (configured.telegramBotToken) {
+    const base = "https://api.telegram.org/bot" + process.env.TELEGRAM_BOT_TOKEN + "/";
     try {
-      const response = await fetch("https://api.telegram.org/bot" + process.env.TELEGRAM_BOT_TOKEN + "/getWebhookInfo");
+      const meResponse = await fetch(base + "getMe");
+      const me = await meResponse.json();
+      telegram.identityChecked = meResponse.ok && me.ok === true;
+      if (telegram.identityChecked) {
+        telegram.botId = me.result.id;
+        telegram.botUsername = me.result.username || null;
+        telegram.botName = me.result.first_name || null;
+      }
+    } catch (_) {
+      telegram.identityError = "Telegram bot identity check failed";
+    }
+    try {
+      const response = await fetch(base + "getWebhookInfo");
       const data = await response.json();
       telegram.webhookChecked = response.ok && data.ok === true;
       if (telegram.webhookChecked) {
@@ -33,7 +46,7 @@ module.exports = async (req, res) => {
       } else {
         telegram.apiError = "Telegram getWebhookInfo returned an error";
       }
-    } catch (error) {
+    } catch (_) {
       telegram.apiError = "Telegram API check failed";
     }
   }
