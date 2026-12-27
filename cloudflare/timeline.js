@@ -3,8 +3,8 @@
 function buildTimeline(manifest) {
   const clips = Array.isArray(manifest?.generated) ? manifest.generated : [];
   const entries = clips.map((clip, index) => {
-    const insertAtMs = Number(clip.insertAtMs);
-    const chapterOrder = Number(clip.chapterOrder);
+    const insertAtMs = clip.insertAtMs == null ? NaN : Number(clip.insertAtMs);
+    const chapterOrder = clip.chapterOrder == null ? NaN : Number(clip.chapterOrder);
     return {
       id: String(clip.id || ""),
       speaker: String(clip.speaker || ""),
