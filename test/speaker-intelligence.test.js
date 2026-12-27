@@ -110,6 +110,23 @@ test("aligner accepts only an explicit verified AI speaker override, without cha
   assert.equal(item.spokenText, "Кто там?");
 });
 
+test("includes pronoun-derived continuations in AI review instead of trusting inherited labels", async () => {
+  const oldKey = process.env.YANDEX_API_KEY;
+  const oldFolder = process.env.YANDEX_FOLDER_ID;
+  delete process.env.YANDEX_API_KEY;
+  delete process.env.YANDEX_FOLDER_ID;
+  try {
+    const chapter = "Гермиона посмотрела на него. — Я думаю, — сказала она, — что ты прав.";
+    const parsed = require("../src/dialogue-aligner").extractChapterDialogue(chapter);
+    const result = await telegramTest.reviewSpeakerAttributionsWithAi(chapter, parsed);
+    assert.deepEqual(Object.keys(result), ["0", "1"]);
+    assert.equal(result[1].source, "ai-review-unavailable");
+  } finally {
+    if (oldKey === undefined) delete process.env.YANDEX_API_KEY; else process.env.YANDEX_API_KEY = oldKey;
+    if (oldFolder === undefined) delete process.env.YANDEX_FOLDER_ID; else process.env.YANDEX_FOLDER_ID = oldFolder;
+  }
+});
+
 test("YandexGPT and DeepSeek independent passes agree on exact same-paragraph evidence", async () => {
   const originalFetch = global.fetch;
   const oldKey = process.env.YANDEX_API_KEY;
