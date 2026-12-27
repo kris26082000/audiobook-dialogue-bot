@@ -33,7 +33,7 @@ button.addEventListener("click",async()=>{
  if(!file.type.startsWith("audio/")&&!/\.(mp3|m4a|wav|flac|ogg)$/i.test(file.name)){status.textContent="Выбери аудиофайл MP3, M4A, WAV, FLAC или OGG.";return}
  button.disabled=true;status.textContent="Подготавливаю защищённую загрузку…";
  try{
-  await upload(file.name,file,{access:"public",handleUploadUrl:"/api/telegram",clientPayload:token,
+  await upload(file.name,file,{access:"private",handleUploadUrl:"/api/telegram",clientPayload:token,
    onUploadProgress(e){const pct=Math.round(e.percentage||0);progress.value=pct;status.textContent="Загрузка в хранилище: "+pct+"%"},
   });
   progress.value=100;status.textContent="Файл передан в хранилище. Запускаю распознавание; вернись в Telegram и дождись сообщения от бота.";button.textContent="Файл загружен";
@@ -73,7 +73,7 @@ module.exports = async (req, res) => {
         const payload = JSON.parse(tokenPayload || "{}");
         const chatId = String(payload.chatId || "");
         if (!/^-?\\d{1,20}$/.test(chatId)) throw new Error("Не удалось подтвердить владельца загрузки.");
-        const response = await fetch(blob.url);
+        const response = await fetch(blob.url, { headers: { authorization: "Bearer " + process.env.BLOB_READ_WRITE_TOKEN } });
         if (!response.ok) throw new Error("Не удалось получить загруженный файл из хранилища: " + response.status);
         const declaredType = String(blob.contentType || "application/octet-stream").toLowerCase();
         if (!ALLOWED_TYPES.includes(declaredType)) throw new Error("Недопустимый тип аудиофайла.");
