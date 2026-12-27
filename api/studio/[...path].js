@@ -1,6 +1,7 @@
 "use strict";
 
 const crypto = require("node:crypto");
+const { analyzeWithOpenAI } = require("../../studio/openai-analysis.js");
 
 const MAX_AUDIO = 250 * 1024 * 1024;
 const MAX_TEXT = 10 * 1024 * 1024;
@@ -104,6 +105,22 @@ module.exports=async function handler(req,res){
    m.files[k]={key:b.key,filename:cleanName(b.filename),contentType:String(b.contentType||"application/octet-stream"),size:actual,uploadedAt:new Date().toISOString()};
    await writeManifest(id,m);return json(res,200,{ok:true,file:m.files[k]});
   }
+  if(action==="analysis"&&(req.method==="POST"||req.method==="GET")){
+   if(req.method==="GET"){
+    if(!m.analysis)return json(res,404,{error:"Анализ ещё не запускался."});
+    return json(res,200,{ok:true,analysis:m.analysis});
+   }
+   if(!process.env.OPENAI_API_KEY)return json(res,503,{error:"Для анализа через ChatGPT добавьте OPENAI_API_KEY в Vercel Environment Variables."});
+   if(!m.files?.chapter)return json(res,400,{error:"Сначала загрузите текст главы."});
+   if(!m.transcription?.done||!m.transcription?.result?.words?.length)return json(res,409,{error:"Сначала завершите распознавание начитки через SpeechKit."});
+   if(!/^text\\/(plain|markdown)$/.test(String(m.files.chapter.contentType||"")))return json(res,415,{error:"Для AI-анализа пока нужен TXT или Markdown. DOCX сначала сохраните как TXT."});
+   const chapterBytes=await storage("GET",m.files.chapter.key);
+   const chapterText=chapterBytes.toString("utf8").replace(/^\\uFEFF/,"");
+   const analysis=await analyzeWithOpenAI({apiKey:process.env.OPENAI_API_KEY,model:process.env.OPENAI_MODEL||"gpt-6.3-astra",chapterText,transcript:m.transcription.result});
+   m.analysis={...analysis,createdAt:new Date().toISOString()};
+   await writeManifest(id,m);
+   return json(res,200,{ok:true,analysis:m.analysis});
+  }
   if(action==="transcription"&&(req.method==="POST"||req.method==="GET")){
    if(!process.env.YANDEX_API_KEY||!process.env.YANDEX_FOLDER_ID)return json(res,503,{error:"SpeechKit не настроен."});
    if(req.method==="POST"){
@@ -138,8 +155,18 @@ module.exports=async function handler(req,res){
    if(!r.ok)return json(res,502,{error:"Fish Audio TTS ("+r.status+"): "+(await r.text()).slice(0,250)});
    const audio=Buffer.from(await r.arrayBuffer());if(!audio.length)return json(res,502,{error:"Fish Audio вернул пустой файл."});
    const clipId=crypto.randomBytes(8).toString("hex"),key="chatgpt-studio/"+id+"/generated/"+clipId+".mp3";
-   await storage("PUT",key,audio,"audio/mpeg");m.generated=m.generated||[];m.generated.push({id:clipId,key,size:audio.length,createdAt:new Date().toISOString(),text,referenceId});await writeManifest(id,m);
+   await storage("PUT",key,audio,"audio/mpeg");m.generated=m.generated||[];m.generated.push({id:clipId,key,size:audio.length,createdAt:new Date().toISOString(),text,referenceId,speaker:String(b.speaker||"").slice(0,80),insertAtMs:Number.isFinite(Number(b.insertAtMs))?Math.max(0,Math.round(Number(b.insertAtMs))):null,chapterOrder:Number.isFinite(Number(b.chapterOrder))?Math.max(0,Math.round(Number(b.chapterOrder))):null,deliveryDirection:direction});await writeManifest(id,m);
    return json(res,200,{ok:true,clipId,size:audio.length,downloadUrl:"/api/studio/projects/"+id+"/generated/"+clipId+"?token="+encodeURIComponent(tokenFrom(req))});
+  }
+  if(action==="timeline"&&req.method==="GET"){
+   const entries=(m.generated||[]).map(clip=>({
+    id:clip.id,text:clip.text,speaker:clip.speaker||null,referenceId:clip.referenceId,
+    insertAtMs:Number.isInteger(clip.insertAtMs)?clip.insertAtMs:null,
+    chapterOrder:Number.isInteger(clip.chapterOrder)?clip.chapterOrder:null,
+    createdAt:clip.createdAt,downloadUrl:presignGet(clip.key),
+    warnings:[...(Number.isInteger(clip.insertAtMs)?[]:["missing-timestamp"])]
+   })).sort((a,b)=>(a.insertAtMs??Number.MAX_SAFE_INTEGER)-(b.insertAtMs??Number.MAX_SAFE_INTEGER)||(a.chapterOrder??0)-(b.chapterOrder??0));
+   return json(res,200,{ok:true,timeline:{generatedCount:entries.length,scheduledCount:entries.filter(x=>x.insertAtMs!==null).length,needsReviewCount:entries.filter(x=>x.warnings.length||!x.speaker).length,entries}});
   }
   if(action==="files"&&req.method==="GET"){
    const f=m.files?.[kind];if(!f)return json(res,404,{error:"Файл не найден."});
