@@ -11,7 +11,13 @@ module.exports = async (req, res) => {
   }
   const token = process.env.TELEGRAM_BOT_TOKEN;
   const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
-  const host = process.env.VERCEL_PROJECT_PRODUCTION_URL || "audiobook-dialogue-bot.vercel.app";
+  const productionHost = process.env.VERCEL_PROJECT_PRODUCTION_URL || "audiobook-dialogue-bot.vercel.app";
+  const requestedHost = String(req.query?.host || new URL(req.url, "https://vercel.invalid").searchParams.get("host") || "");
+  const allowedHosts = new Set([productionHost, "audiobook-dialogue-bot-production.up.railway.app"]);
+  if (requestedHost && !allowedHosts.has(requestedHost)) {
+    return res.status(400).json({ ok: false, error: "Webhook host is not allowed." });
+  }
+  const host = requestedHost || productionHost;
   if (!token || !secret) return res.status(503).json({ ok: false, error: "Telegram credentials are not configured." });
   const url = "https://" + host + "/api/telegram";
   try {
