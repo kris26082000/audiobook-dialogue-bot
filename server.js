@@ -298,6 +298,12 @@ async function configureTelegramWebhook() {
   }
 
   const host = process.env.RAILWAY_PUBLIC_DOMAIN || "audiobook-dialogue-bot-production.up.railway.app";
+  // A Railway sandbox inherits production secrets. Never let a sandbox or preview
+  // overwrite the real Telegram bot webhook when it starts.
+  if (host !== "audiobook-dialogue-bot-production.up.railway.app") {
+    console.log("Telegram webhook setup skipped for non-production host:", host);
+    return;
+  }
   const url = "https://" + host + "/api/telegram";
   try {
     const response = await fetch("https://api.telegram.org/bot" + token + "/setWebhook", {
