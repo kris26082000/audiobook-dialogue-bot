@@ -655,6 +655,17 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
   }
 
   const parsed = extractChapterDialogue(chapterText);
+  // AI may adjust speaker labels only; transcript matching and timing remain deterministic.
+  if (options.speakerOverrides && typeof options.speakerOverrides === "object") {
+    for (const segment of parsed.segments) {
+      const override = options.speakerOverrides[segment.id];
+      if (!override || typeof override !== "object") continue;
+      segment.speaker = typeof override.speaker === "string" && override.speaker.trim()
+        ? override.speaker.trim() : null;
+      segment.speakerConfidence = Number(override.confidence) || 0;
+      segment.speakerSource = String(override.source || "ai-speaker-review");
+    }
+  }
   const sourceTokens = parsed.tokens;
   const asrTokens = words.map(word => normalizeWordToken(word.text));
   const n = sourceTokens.length;
@@ -990,6 +1001,7 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
       "same-speaker-after-attribution",
       "same-speaker-within-paragraph",
       "same-paragraph-explicit-context",
+      "ai-verified-local-attribution"
     ]);
     const speakerIsGrounded = Boolean(segment.speaker) &&
       groundedSpeakerSources.has(segment.speakerSource) &&
