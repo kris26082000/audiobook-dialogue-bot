@@ -158,7 +158,7 @@ function inferSpeaker(asides, context = "", followingNarration = [], recentNarra
   const nearestSentence = contextSentences[contextSentences.length - 1] || contextText;
   const nearestActor = lastNarratedActorName(nearestSentence);
   const nearestNames = characterNames(nearestSentence);
-  const heardNamedVoice = /(?:услышал[аи]?|услышав|послышался)[^.!?]{0,100}(?:знакомый|знакомую|знакомое)?\\s*голос/iu.test(contextText);
+  const heardNamedVoice = /(?:услышал[аи]?|услышав|послышался)[^.!?]{0,100}(?:знакомый|знакомую|знакомое)?\s*голос/iu.test(contextText);
   const wrappedVoiceName = lastCharacterName(nearestSentence);
   if (heardNamedVoice && wrappedVoiceName) {
     return { speaker: wrappedVoiceName, confidence: 0.92, source: "same-paragraph-heard-voice-identification" };
