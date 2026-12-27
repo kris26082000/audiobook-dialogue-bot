@@ -41,7 +41,7 @@ The page supports uploading the narration and chapter, running SpeechKit, review
 - Chapter-to-transcript matching currently uses deterministic token alignment, not an LLM or ChatGPT scene-understanding call.
 - Speaker labels are heuristic hints from nearby narration. Ambiguous speakers are sent to the manual-review list; verify every line and voice before generating audio.
 - The system does not yet have a validated end-to-end accuracy result on the supplied 58-minute recording.
-- Generated clips retain proposed insertion timestamps, but there is no final timeline editor or MP3 assembler yet.
+- Generated clips retain proposed insertion timestamps. The timeline endpoint now returns a deterministic, reviewable edit decision list (EDL) with clip links and warnings. It does not merge or encode audio; there is still no final MP3 assembler.
 
 ## Deployment and integration blockers
 
