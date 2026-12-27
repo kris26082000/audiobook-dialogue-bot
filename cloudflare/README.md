@@ -65,8 +65,7 @@ Create these repository Actions secrets at https://github.com/kris26082000/audio
 - `CLOUDFLARE_ACCOUNT_ID` — Cloudflare account ID.
 - `STUDIO_ACCESS_PASSWORD` — a new, strong private password for opening the studio page.
 - `ENCRYPTION_KEY` — base64 encoding of exactly 32 random bytes. Generate it in a trusted local environment; do not send it in chat or commit it to Git.
-- `WORKER_URL` — the full deployed Worker URL, for example `https://audiobook-gateway.<your-workers-subdomain>.workers.dev`.
 
-The KV namespace binding is already declared in `cloudflare/wrangler.jsonc`; it must exist in the same Cloudflare account as the token. After saving the secrets, open the repository Actions tab, choose **Deploy audiobook Worker to Cloudflare**, select the `cloudflare-gateway` branch, and run the workflow. Do not enter Yandex or Fish Audio API keys into the page until the health check succeeds and the bucket CORS policy has been configured.
+The KV namespace binding is already declared in `cloudflare/wrangler.jsonc`; it must exist in the same Cloudflare account as the token. After saving the secrets, open the repository Actions tab, choose **Deploy audiobook Worker to Cloudflare**, select the `cloudflare-gateway` branch, and run the workflow. The deployed Worker URL will appear in the deployment log. Do not enter Yandex or Fish Audio API keys into the page until deployment succeeds and the bucket CORS policy has been configured.
 
 This workflow only deploys the service. It does not validate real SpeechKit/Fish Audio requests or prove that long MP3 assembly works on iPhone Safari. Those still require live integration tests.
