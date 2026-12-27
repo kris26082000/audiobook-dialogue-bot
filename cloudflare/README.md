@@ -1,24 +1,38 @@
-# Cloudflare API credential gateway
+# Cloudflare audiobook gateway
 
-Minimal Cloudflare Worker for securely receiving the user's Yandex SpeechKit and Fish Audio credentials. It intentionally does not claim to provide ChatGPT with access to private data or automatically assemble an audiobook.
+This Worker is an early deployment scaffold, not yet a working audiobook-processing service.
 
-## Provision
-1. Create a Cloudflare Workers KV namespace and replace the placeholder namespace ID in `wrangler.toml`.
-2. From this directory run `npx wrangler secret put STUDIO_ACCESS_PASSWORD` and set a strong private page password.
-3. Generate a 32-byte encryption key locally (base64) and set it with `npx wrangler secret put ENCRYPTION_KEY`.
-4. Run `npx wrangler deploy`.
+## Required Cloudflare resources
 
-The Worker encrypts submitted API credentials with AES-256-GCM before storing them in KV. The encryption key remains a Worker secret. Credentials are never returned by an API endpoint.
+- Worker named `audiobook-gateway`.
+- Workers KV namespace bound as `CREDENTIALS` using the namespace ID already provided by the user.
+- Worker secrets:
+  - `STUDIO_ACCESS_PASSWORD`: private password used to protect the credential-entry page.
+  - `ENCRYPTION_KEY`: base64 encoding of exactly 32 cryptographically random bytes.
 
-## Current scope
-- Mobile-friendly credential entry page.
-- Protected credential submission.
-- Encryption at rest and opaque connection ID.
+## Credentials collected by the page
+
+The page accepts and encrypts:
+- Yandex SpeechKit API key and folder ID.
+- Fish Audio API key.
+- Yandex Object Storage bucket, access key ID, secret access key, region, and HTTPS endpoint.
+
+Storage credentials are required because the narration file is too large to safely pass through a Worker request. The planned upload flow uses short-lived S3-compatible presigned URLs so the browser can upload directly to Yandex Object Storage.
+
+## Implemented
+
+- Mobile-friendly credential form.
+- Password-protected credential submission.
+- AES-256-GCM encryption before writing the credential bundle to Workers KV.
 - Health endpoint.
 
-## Not implemented yet
-- Credential retrieval/use by an authenticated processing workflow.
-- Audio upload/storage, SpeechKit transcription, Fish Audio generation, timestamped dialogue assembly.
-- A supported authenticated ChatGPT connector. A Worker URL and saved credentials alone do not grant this chat access.
+## Not implemented
 
-Do not deploy with placeholder KV ID or missing secrets. Do not send API keys through chat.
+- Decryption and use of the stored credentials by the processing routes.
+- Project creation, upload URL creation, upload verification, and file manifests.
+- Yandex SpeechKit v3 recognition and timestamp extraction.
+- Fish Audio TTS clip generation.
+- Dialogue timeline review and final MP3 assembly.
+- A supported authenticated ChatGPT connector. A Worker URL and saved credentials alone do not grant this chat access to private files or API keys.
+
+Do not deploy yet. The page is only the secure credential intake stage; it is not the finished platform. No API credentials should be sent in ChatGPT messages.
