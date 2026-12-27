@@ -326,13 +326,13 @@ test("keeps a short spoken fragment before a speech-verb attribution", () => {
   assert.ok(parsed.tokens.some(token => token.kind === "narration" && token.raw === "рявкнул"));
 });
 
-test("uses the nearest following narration to resolve a generic male attribution", () => {
+test("does not use later narration to resolve a generic male attribution", () => {
   const parsed = extractChapterDialogue([
     "— Вряд ли Тёмный Лорд поощряет особое отношение, — сказал Ургхарт.",
     "— Тёмный Лорд точно не поощряет пустые речи, — отмахнулся мужчина, по-прежнему не спуская с неё глаз",
     "Гермиона знала, что Ургхарта душила месть, но Мальсиберу хватило бы её."
   ].join("\n"));
-  assert.equal(parsed.segments[1].speaker, "Мальсибер");
+  assert.equal(parsed.segments[1].speaker, null);
 });
 
 
@@ -414,12 +414,12 @@ test("keeps Draco as the speaker through intervening references to other charact
   ]);
 });
 
-test("identifies Malsiber from the narration immediately following a generic man's attribution", () => {
+test("does not identify a generic man from a later character mention", () => {
   const parsed = extractChapterDialogue([
     "— Тёмный Лорд точно не поощряет пустые речи, — отмахнулся мужчина, по-прежнему не спуская с неё глаз",
     "Гермиона знала, что Ургхарта душила месть, но Мальсиберу хватило бы её."
   ].join("\n"));
-  assert.equal(parsed.segments[0].speaker, "Мальсибер");
+  assert.equal(parsed.segments[0].speaker, null);
 });
 
 
