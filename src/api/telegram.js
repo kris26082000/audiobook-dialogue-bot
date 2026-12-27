@@ -2419,6 +2419,9 @@ async function confirmChatGptDialogue(chatId, decisions) {
   const alignment = await readJson(key);
   if (!alignment || !Array.isArray(alignment.missing)) throw new Error("Сначала выполни сопоставление главы.");
   if (decisions.length !== alignment.missing.length) throw new Error("Нужно подтвердить каждую найденную реплику: передай решение для всех " + alignment.missing.length + " пунктов.");
+  if (new Set(decisions.map(item => Number(item && item.number))).size !== decisions.length) {
+    throw new Error("В списке подтверждений есть повторяющиеся номера.");
+  }
   let selectedCount = 0;
   const changed = [];
   for (const decision of decisions) {
@@ -2448,8 +2451,12 @@ async function acceptChatGptReview(chatId, decisions) {
   const alignment = await readJson(key);
   if (!alignment || !Array.isArray(alignment.review)) throw new Error("Сначала выполни сопоставление главы.");
   const assignments = await getVoiceAssignments(chatId);
+  if (new Set(decisions.map(item => Number(item && item.number))).size !== decisions.length) {
+    throw new Error("В списке принятия есть повторяющиеся номера.");
+  }
   const accepted = [];
-  for (const decision of decisions) {
+  const orderedDecisions = decisions.slice().sort((a, b) => Number(b.number) - Number(a.number));
+  for (const decision of orderedDecisions) {
     const number = Number(decision && decision.number);
     if (!Number.isInteger(number) || number < 1 || number > alignment.review.length) {
       throw new Error("Не найдена запись проверки №" + number + ".");
@@ -2460,7 +2467,7 @@ async function acceptChatGptReview(chatId, decisions) {
     const voice = findCharacterVoice(assignments, speaker);
     if (!voice) throw new Error("Для персонажа «" + speaker + "» сначала назначь Fish Audio voice ID.");
     const parts = Array.isArray(candidate.segments) ? candidate.segments : [];
-    const hasAnchors = parts.length > 0 && parts.every(part => Number.isFinite(Number(part.insertAtMs)));
+    const hasAnchors = parts.length > 0 && parts.every(part => part.insertAtMs !== null && part.insertAtMs !== undefined && part.insertAtMs !== "" && Number.isFinite(Number(part.insertAtMs)));
     const text = candidate.spokenText || candidate.text || parts.map(part => part.spokenText || "").join(" … ");
     if (!String(text || "").trim()) throw new Error("У записи проверки нет текста произносимой реплики.");
     const suppliedTime = Number(decision.insert_at_ms);
@@ -2479,14 +2486,11 @@ async function acceptChatGptReview(chatId, decisions) {
       item.segments = parts.map(part => ({ ...part, confidence: 1, manualApproval: true }));
     }
     alignment.missing.push(item);
-    accepted.push({ number, speaker: item.speaker, text: item.spokenText, insertAtMs: item.insertAtMs ?? item.segments[0].insertAtMs });
+    accepted.push({ number, generationNumber: alignment.missing.length, speaker: item.speaker, text: item.spokenText, insertAtMs: item.insertAtMs ?? item.segments[0].insertAtMs });
     alignment.review.splice(number - 1, 1);
   }
-  alignment.missing.sort((a, b) =>
-    Number(a.insertAtMs ?? a.segments?.[0]?.insertAtMs ?? Number.MAX_SAFE_INTEGER) -
-    Number(b.insertAtMs ?? b.segments?.[0]?.insertAtMs ?? Number.MAX_SAFE_INTEGER));
   await saveJson(key, alignment);
-  return { accepted, remainingReviewCount: alignment.review.length, candidateCount: alignment.missing.length };
+  return { accepted: accepted.reverse(), remainingReviewCount: alignment.review.length, candidateCount: alignment.missing.length };
 }
 
 async function getMcpJobSnapshot(chatId) {
