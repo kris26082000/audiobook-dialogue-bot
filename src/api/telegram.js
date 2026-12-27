@@ -2795,7 +2795,16 @@ module.exports = async (req, res) => {
           const alignment = await runAlignment(chatId);
           const missing = alignment.missing || [];
           const review = alignment.review || [];
-          const header = "Найдено возможных реплик: " + missing.length + ". На проверку: " + review.length + ".\n\n";
+          const speakerStats = alignment.stats || {};
+          const speakerSummary = Number(speakerStats.aiSpeakerReviewCount || 0) > 0
+            ? "Говорящие: ИИ проверил " + speakerStats.aiSpeakerReviewCount +
+              ", подтвердил " + Number(speakerStats.aiSpeakerVerifiedCount || 0) +
+              ", оставил без назначения " + Number(speakerStats.aiSpeakerReviewRejectedCount || 0) +
+              (Number(speakerStats.aiSpeakerReviewUnavailableCount || 0) > 0
+                ? " (проверка недоступна для " + speakerStats.aiSpeakerReviewUnavailableCount + ")" : "") + ".\n"
+            : "";
+          const header = "Найдено возможных реплик: " + missing.length + ". На проверку: " + review.length + ".\n" +
+            speakerSummary + "\n";
           const reportLines = [];
           for (let i = 0; i < missing.length; i++) {
             const item = missing[i];
