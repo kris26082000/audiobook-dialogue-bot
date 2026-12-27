@@ -119,9 +119,9 @@ module.exports=async function handler(req,res){
    if(!process.env.OPENAI_API_KEY)return json(res,503,{error:"Для анализа через ChatGPT добавьте OPENAI_API_KEY в Vercel Environment Variables."});
    if(!m.files?.chapter)return json(res,400,{error:"Сначала загрузите текст главы."});
    if(!m.transcription?.done||!m.transcription?.result?.words?.length)return json(res,409,{error:"Сначала завершите распознавание начитки через SpeechKit."});
-   if(!/^text\\/(plain|markdown)$/.test(String(m.files.chapter.contentType||"")))return json(res,415,{error:"Для AI-анализа пока нужен TXT или Markdown. DOCX сначала сохраните как TXT."});
+   if(!/^text\/(plain|markdown)$/.test(String(m.files.chapter.contentType||"")))return json(res,415,{error:"Для AI-анализа пока нужен TXT или Markdown. DOCX сначала сохраните как TXT."});
    const chapterBytes=await storage("GET",m.files.chapter.key);
-   const chapterText=chapterBytes.toString("utf8").replace(/^\\uFEFF/,"");
+   const chapterText=chapterBytes.toString("utf8").replace(/^\uFEFF/,"");
    const analysis=await analyzeWithOpenAI({apiKey:process.env.OPENAI_API_KEY,model:process.env.OPENAI_MODEL||"gpt-6.3-astra",chapterText,transcript:m.transcription.result});
    m.analysis={...analysis,createdAt:new Date().toISOString()};
    await writeManifest(id,m);
