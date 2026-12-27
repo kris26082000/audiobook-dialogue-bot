@@ -12,6 +12,22 @@ test("accepts exact same-paragraph evidence linking a pronoun to a named charact
   );
 });
 
+test("accepts a same-paragraph attribution cue even when the evidence phrase does not repeat the dialogue", () => {
+  const paragraph = "Гермиона посмотрела на него. — Так бережёт? — спросила она.";
+  assert.equal(
+    telegramTest.hasVerifiableLocalEvidence(paragraph, "Так бережёт?", "Гермиона", "спросила она"),
+    true
+  );
+});
+
+test("rejects an attribution cue when the dialogue itself is not in the paragraph", () => {
+  const paragraph = "— Что? — спросил он.";
+  assert.equal(
+    telegramTest.hasVerifiableLocalEvidence(paragraph, "Так бережёт?", "Гермиона", "спросила она"),
+    false
+  );
+});
+
 test("rejects evidence that exists only outside the current paragraph", () => {
   const paragraph = "— Что? — спросил он.";
   assert.equal(
