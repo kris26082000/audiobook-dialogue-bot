@@ -691,13 +691,13 @@ test("does not resolve a pronoun from a character named only in the following pa
   assert.equal(parsed.segments[0].speakerSource, "unresolved");
 });
 
-test("uses the grammatical subject rather than a character mentioned as the object", () => {
+test("does not infer a speaker from the grammatical subject in the following paragraph", () => {
   const parsed = extractChapterDialogue([
     "— Что? — спросил он.",
     "",
     "Драко повернулся к Гермионе."
   ].join("\n"));
-  assert.equal(parsed.segments[0].speaker, "Драко");
+  assert.equal(parsed.segments[0].speaker, null);
 });
 
 test("does not inspect neighboring paragraphs even when they identify different characters", () => {
