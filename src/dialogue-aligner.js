@@ -442,10 +442,14 @@ function extractChapterDialogue(chapterText) {
       const nextAsideIdentifiesSpeaker = nextAside && (isAttributionClause(nextAside) ||
         /(?:услышал|услышала|услышав|послышался)/iu.test(nextAside));
       const priorDialogue = partIndex >= 2 && kinds[partIndex - 2] === "dialogue" ? parts[partIndex - 2] : "";
+      const nextAsidePronoun = nextAside.match(/(?:сказал[аи]?|ответил[аи]?|прошептал[аи]?|спросил[аи]?|крикнул[аи]?|рявкнул[аи]?|буркнул[аи]?|добавил[аи]?|продолжил[аи]?|усмехнул(?:ся|ась|а|и)?)\\s+(он|она|они)(?:$|[\\s,.!?])/iu)?.[1] || null;
+      const previousSpeakerIsFemale = lastSpeaker === "Гермиона" || lastSpeaker === "Эсма";
+      const pronounContinuesPreviousSpeaker = nextAsidePronoun === "она" && previousSpeakerIsFemale ||
+        nextAsidePronoun === "он" && lastSpeaker && !previousSpeakerIsFemale;
       const continuesAttributedTurn = Boolean(previousAside &&
         ATTRIBUTION_VERB.test(normalizeToken(previousAside)) &&
-        /[,;]\s*$/u.test(previousAside) &&
-        !nextAsideIdentifiesSpeaker);
+        /[,;]\\s*$/u.test(previousAside) &&
+        (!nextAsideIdentifiesSpeaker || pronounContinuesPreviousSpeaker));
       const localAsides = nextAside && !continuesAttributedTurn ? [nextAside] : [];
       const precedingNarration = [
         ...previousNarration,
