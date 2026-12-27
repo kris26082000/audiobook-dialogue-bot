@@ -53,17 +53,17 @@ test("real excerpt: every source token survives inventory and every omitted utte
   const transcript = transcriptFromNarration(parsed);
   const result = alignChapterToTranscript(chapter, transcript);
   assert.equal(result.stats.narrationCoverage, 1);
-  assert.equal(result.missing.length, 1);
-  assert.equal(result.review.length, 5);
+  assert.equal(result.missing.length, 2);
+  assert.equal(result.review.length, 4);
   const allDetectedTexts = result.missing.map(item => item.spokenText)
     .concat(result.review.map(item => item.text)).sort();
   assert.deepEqual(allDetectedTexts, parsed.segments.map(item => item.spokenText).sort());
-  assert.deepEqual(result.missing.map(item => item.speaker), ["Мальсибер"]);
+  assert.deepEqual(result.missing.map(item => item.speaker), ["Мальсибер", "Мальсибер"]);
   assert.ok(result.review.every(item => item.speakerSource !== "ai-verified-local-attribution"));
-  // The first fragment has two reliable narration anchors and can be inserted.
+  // The two comma-linked fragments have reliable narration anchors and are inserted.
   // The final fragment has no following narration anchor, so it remains in review.
   assert.equal(result.missing[0].chapterOrder, 0);
-  assert.ok(result.review.some(item => item.text === parsed.segments[1].spokenText));
+  assert.ok(result.missing.some(item => item.spokenText === parsed.segments[1].spokenText));
   assert.ok(parsed.segments[0].tokenIndices[0] < parsed.segments[1].tokenIndices[0]);
   for (let i = 1; i < result.missing.length; i++) {
     assert.ok(result.missing[i - 1].insertAtMs <= result.missing[i].insertAtMs);
