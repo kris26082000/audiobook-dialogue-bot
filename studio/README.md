@@ -10,6 +10,8 @@ This is a new, deliberately isolated upload service. It does not import or call 
 Files and a manifest are stored in the existing Yandex Object Storage bucket under `chatgpt-studio/<project-id>/`. The project access token is random and is required for every read/write. Fish Audio credentials are never sent to the browser.
 
 ## Environment
+- `STUDIO_ACCESS_PASSWORD` (required; a private access code for creating upload packages)
+- `FISH_API_KEY` (required only for TTS generation)
 - `YANDEX_STORAGE_BUCKET`
 - `YANDEX_STORAGE_ACCESS_KEY_ID`
 - `YANDEX_STORAGE_SECRET_ACCESS_KEY`
