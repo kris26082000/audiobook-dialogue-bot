@@ -30,12 +30,12 @@ async function storage(method,key,body,contentType) {
   return r.headers;
 }
 function presignGet(key,expires=900) {
-  const c=config(),u=new URL(c.endpoint),now=new Date(),amz=now.toISOString().replace(/[:-]|\\.\\d{3}/g,""),date=amz.slice(0,8);
+  const c=config(),u=new URL(c.endpoint),now=new Date(),amz=now.toISOString().replace(/[:-]|\.\d{3}/g,""),date=amz.slice(0,8);
   const scope=date+"/"+c.region+"/s3/aws4_request",credential=c.access+"/"+scope;
   const params={"X-Amz-Algorithm":"AWS4-HMAC-SHA256","X-Amz-Credential":credential,"X-Amz-Date":amz,"X-Amz-Expires":String(expires),"X-Amz-SignedHeaders":"host"};
   const query=Object.keys(params).sort().map(k=>enc(k)+"="+enc(params[k])).join("&");
-  const canonical=["GET",objectPath(key,c.bucket),query,"host:"+u.host+"\\n","host","UNSIGNED-PAYLOAD"].join("\\n");
-  const sig=hmac(signingKey(c.secret,date,c.region),["AWS4-HMAC-SHA256",amz,scope,sha256(canonical)].join("\\n"),"hex");
+  const canonical=["GET",objectPath(key,c.bucket),query,"host:"+u.host+"\n","host","UNSIGNED-PAYLOAD"].join("\n");
+  const sig=hmac(signingKey(c.secret,date,c.region),["AWS4-HMAC-SHA256",amz,scope,sha256(canonical)].join("\n"),"hex");
   return c.endpoint+objectPath(key,c.bucket)+"?"+query+"&X-Amz-Signature="+sig;
 }
 function presignPut(key,contentType,expires=900) {
