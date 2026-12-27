@@ -120,24 +120,33 @@ test("two independent YandexGPT passes must agree on exact same-paragraph eviden
     { checks: [{ id: 0, approved: true, speaker: "Гермиона", confidence: 0.87, evidence: "спросила она", reason: "Подтверждено локальной ремаркой и antecedent в том же абзаце." }] }
   ];
   let calls = 0;
+  const modelCalls = [];
+  const oldVerifierModel = process.env.YANDEX_SPEAKER_VERIFIER_MODEL;
+  delete process.env.YANDEX_SPEAKER_VERIFIER_MODEL;
   process.env.YANDEX_API_KEY = "test-key";
   process.env.YANDEX_FOLDER_ID = "test-folder";
-  global.fetch = async () => ({
-    ok: true,
-    json: async () => ({ choices: [{ message: { content: JSON.stringify(replies[calls++]) } }] })
-  });
+  global.fetch = async (_url, options) => {
+    modelCalls.push(JSON.parse(options.body).model);
+    return {
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: JSON.stringify(replies[calls++]) } }] })
+    };
+  };
   try {
     const result = await telegramTest.reviewSpeakerAttributionsWithAi(paragraph, {
       segments: [{ id: 0, lineIndex: 0, spokenText: "Да?", speaker: null, speakerConfidence: 0, speakerSource: "unresolved" }]
     });
     assert.equal(calls, 2);
+    assert.deepEqual(modelCalls, ["gpt://test-folder/yandexgpt-5.1", "gpt://test-folder/deepseek-v4.1-flash"]);
     assert.equal(result[0].speaker, "Гермиона");
     assert.equal(result[0].source, "ai-verified-local-attribution");
-    assert.equal(result[0].confidence, 0.96);
+    assert.equal(result[0].confidence, 0.87);
+    assert.equal(result[0].verifierModel, "deepseek-v4.1-flash");
   } finally {
     global.fetch = originalFetch;
     if (oldKey === undefined) delete process.env.YANDEX_API_KEY; else process.env.YANDEX_API_KEY = oldKey;
     if (oldFolder === undefined) delete process.env.YANDEX_FOLDER_ID; else process.env.YANDEX_FOLDER_ID = oldFolder;
+    if (oldVerifierModel === undefined) delete process.env.YANDEX_SPEAKER_VERIFIER_MODEL; else process.env.YANDEX_SPEAKER_VERIFIER_MODEL = oldVerifierModel;
   }
 });
 
@@ -168,6 +177,46 @@ test("treats equivalent canonical aliases as agreement between the two independe
     global.fetch = originalFetch;
     if (oldKey === undefined) delete process.env.YANDEX_API_KEY; else process.env.YANDEX_API_KEY = oldKey;
     if (oldFolder === undefined) delete process.env.YANDEX_FOLDER_ID; else process.env.YANDEX_FOLDER_ID = oldFolder;
+  }
+});
+
+test("falls back to YandexGPT when the alternative verifier model is unavailable", async () => {
+  const originalFetch = global.fetch;
+  const oldKey = process.env.YANDEX_API_KEY;
+  const oldFolder = process.env.YANDEX_FOLDER_ID;
+  const oldVerifierModel = process.env.YANDEX_SPEAKER_VERIFIER_MODEL;
+  const paragraph = "Гермиона посмотрела на него. — Так бережёт? — спросила она.";
+  const primary = { decisions: [{ id: 0, speaker: "Гермиона", confidence: 0.91, evidence: "спросила она", reason: "Локальная ремарка." }] };
+  const verify = { checks: [{ id: 0, approved: true, speaker: "Гермиона", confidence: 0.9, evidence: "спросила она", reason: "Подтверждено." }] };
+  let calls = 0;
+  const modelCalls = [];
+  delete process.env.YANDEX_SPEAKER_VERIFIER_MODEL;
+  process.env.YANDEX_API_KEY = "test-key";
+  process.env.YANDEX_FOLDER_ID = "test-folder";
+  global.fetch = async (_url, options) => {
+    modelCalls.push(JSON.parse(options.body).model);
+    calls++;
+    if (calls === 2) return { ok: false, status: 404, json: async () => ({ error: "model unavailable" }) };
+    const response = calls === 1 ? primary : verify;
+    return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify(response) } }] }) };
+  };
+  try {
+    const result = await telegramTest.reviewSpeakerAttributionsWithAi(paragraph, {
+      segments: [{ id: 0, lineIndex: 0, spokenText: "Так бережёт?", speaker: null, speakerConfidence: 0, speakerSource: "unresolved" }]
+    });
+    assert.equal(calls, 3);
+    assert.deepEqual(modelCalls, [
+      "gpt://test-folder/yandexgpt-5.1",
+      "gpt://test-folder/deepseek-v4.1-flash",
+      "gpt://test-folder/yandexgpt-5.1"
+    ]);
+    assert.equal(result[0].speaker, "Гермиона");
+    assert.equal(result[0].verifierModel, "yandexgpt-5.1");
+  } finally {
+    global.fetch = originalFetch;
+    if (oldKey === undefined) delete process.env.YANDEX_API_KEY; else process.env.YANDEX_API_KEY = oldKey;
+    if (oldFolder === undefined) delete process.env.YANDEX_FOLDER_ID; else process.env.YANDEX_FOLDER_ID = oldFolder;
+    if (oldVerifierModel === undefined) delete process.env.YANDEX_SPEAKER_VERIFIER_MODEL; else process.env.YANDEX_SPEAKER_VERIFIER_MODEL = oldVerifierModel;
   }
 });
 
