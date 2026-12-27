@@ -70,7 +70,7 @@ module.exports=async function handler(req,res){
  try{
   const path=new URL(req.url,"https://local").pathname.split("/").filter(Boolean).slice(2);
   if(path[0]!=="projects"&&path[0]!=="health")return json(res,404,{error:"Not found"});
-  if(path[0]==="health"&&req.method==="GET")return json(res,200,{ok:true});
+  if(path[0]==="health"&&req.method==="GET")return json(res,200,{ok:true,configured:{storage:Boolean(process.env.YANDEX_STORAGE_BUCKET&&process.env.YANDEX_STORAGE_ACCESS_KEY_ID&&process.env.YANDEX_STORAGE_SECRET_ACCESS_KEY),speechkit:Boolean(process.env.YANDEX_API_KEY&&process.env.YANDEX_FOLDER_ID),fish:Boolean(process.env.FISH_API_KEY),accessCode:Boolean(process.env.STUDIO_ACCESS_PASSWORD)}});
   if(path[0]==="projects"&&path.length===1&&req.method==="POST"){
    const expected=process.env.STUDIO_ACCESS_PASSWORD||"";
    if(!expected)return json(res,503,{error:"Загрузчик не настроен: требуется STUDIO_ACCESS_PASSWORD."});
