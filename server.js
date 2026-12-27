@@ -51,6 +51,22 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   if (requestPath === "/mcp" && ["GET", "POST", "DELETE"].includes(req.method)) {
+    if (req.method === "POST") {
+      try {
+        const chunks = [];
+        let size = 0;
+        for await (const chunk of req) {
+          size += chunk.length;
+          if (size > 2 * 1024 * 1024) throw new Error("MCP request body too large");
+          chunks.push(chunk);
+        }
+        req.body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+      } catch (error) {
+        res.writeHead(400, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+        res.end(JSON.stringify({ error: "Invalid MCP JSON request." }));
+        return;
+      }
+    }
     await mcp.handleMcpHttp(req, res);
     return;
   }
