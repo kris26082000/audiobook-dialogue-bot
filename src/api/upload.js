@@ -3,7 +3,8 @@ const { handleUpload } = require("@vercel/blob/client");
 const bot = require("./telegram");
 const { verifyUploadToken } = require("../upload-auth");
 
-// Large uploads go directly to Vercel Blob; this function only handles tokens and completion callbacks.\nconst MAX_UPLOAD_BYTES = 250 * 1024 * 1024;
+// Large uploads go directly to Vercel Blob; this function only handles tokens and completion callbacks.
+const MAX_UPLOAD_BYTES = 250 * 1024 * 1024;
 const ALLOWED_TYPES = ["audio/mpeg", "audio/mp4", "audio/x-m4a", "audio/wav", "audio/x-wav", "audio/flac", "audio/ogg", "audio/opus", "application/octet-stream"];
 
 const PAGE = `<!doctype html>
