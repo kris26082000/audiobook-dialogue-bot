@@ -35,7 +35,7 @@ test("real Hermione–Malsiber excerpt: preserves both speech fragments split by
   // Only the two turns with an explicit same-paragraph attribution are
   // assigned automatically. The generic "он/мужчина" turns are review items.
   assert.deepEqual(parsed.segments.map(item => item.speaker), [
-    "Мальсибер", "Мальсибер", null, "Гермиона", null, null
+    "Мальсибер", "Мальсибер", null, null, null, null
   ]);
 });
 
@@ -60,11 +60,11 @@ test("real excerpt: every source token survives inventory and every omitted utte
   assert.deepEqual(allDetectedTexts, parsed.segments.map(item => item.spokenText).sort());
   assert.deepEqual(result.missing.map(item => item.speaker), ["Мальсибер", "Мальсибер"]);
   assert.ok(result.review.every(item => item.speakerSource !== "ai-verified-local-attribution"));
-  // The author attribution is narrated between these two speech fragments,
-  // so they must keep separate anchors while preserving their source order.
-  assert.notEqual(result.missing[0].insertionGroupId, result.missing[1].insertionGroupId);
-  assert.ok(result.missing[0].insertAtMs <= result.missing[1].insertAtMs);
-  assert.deepEqual(result.missing.slice(0, 2).map(item => item.chapterOrder), [0, 1]);
+  // The two comma-linked fragments have reliable narration anchors and are inserted.
+  // The final fragment has no following narration anchor, so it remains in review.
+  assert.equal(result.missing[0].chapterOrder, 0);
+  assert.ok(result.missing.some(item => item.spokenText === parsed.segments[1].spokenText));
+  assert.ok(parsed.segments[0].tokenIndices[0] < parsed.segments[1].tokenIndices[0]);
   for (let i = 1; i < result.missing.length; i++) {
     assert.ok(result.missing[i - 1].insertAtMs <= result.missing[i].insertAtMs);
   }

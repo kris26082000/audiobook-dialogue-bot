@@ -12,6 +12,54 @@ test("accepts exact same-paragraph evidence linking a pronoun to a named charact
   );
 });
 
+test("accepts a same-paragraph attribution cue even when the evidence phrase does not repeat the dialogue", () => {
+  const paragraph = "Гермиона посмотрела на него. — Так бережёт? — спросила она.";
+  assert.equal(
+    telegramTest.hasVerifiableLocalEvidence(paragraph, "Так бережёт?", "Гермиона", "спросила она"),
+    true
+  );
+});
+
+test("rejects an attribution cue when the dialogue itself is not in the paragraph", () => {
+  const paragraph = "— Что? — спросил он.";
+  assert.equal(
+    telegramTest.hasVerifiableLocalEvidence(paragraph, "Так бережёт?", "Гермиона", "спросила она"),
+    false
+  );
+});
+
+test("accepts a separate same-paragraph pronoun cue when the named antecedent is present", () => {
+  const paragraph = "Гермиона посмотрела на него. — Так бережёт? — спросила она.";
+  assert.equal(
+    telegramTest.hasVerifiableLocalEvidence(paragraph, "Так бережёт?", "Гермиона", "спросила она"),
+    true
+  );
+});
+
+test("rejects a pronoun attribution when its named antecedent is absent from the paragraph", () => {
+  const paragraph = "— Так бережёт? — спросила она.";
+  assert.equal(
+    telegramTest.hasVerifiableLocalEvidence(paragraph, "Так бережёт?", "Гермиона", "спросила она"),
+    false
+  );
+});
+
+test("accepts inflected canonical character names in same-paragraph evidence", () => {
+  const paragraph = "Малфой повернулся к Гермионе. — Скучала? — спросил он.";
+  assert.equal(
+    telegramTest.hasVerifiableLocalEvidence(paragraph, "Скучала?", "Драко Малфой", "спросил он"),
+    true
+  );
+});
+
+test("rejects evidence that has no speech attribution predicate", () => {
+  const paragraph = "Гермиона посмотрела на него. — Так бережёт?";
+  assert.equal(
+    telegramTest.hasVerifiableLocalEvidence(paragraph, "Так бережёт?", "Гермиона", "Гермиона посмотрела на него"),
+    false
+  );
+});
+
 test("rejects evidence that exists only outside the current paragraph", () => {
   const paragraph = "— Что? — спросил он.";
   assert.equal(
@@ -62,14 +110,71 @@ test("aligner accepts only an explicit verified AI speaker override, without cha
   assert.equal(item.spokenText, "Кто там?");
 });
 
-test("two independent YandexGPT passes must agree on exact same-paragraph evidence", async () => {
+test("includes pronoun-derived continuations in AI review instead of trusting inherited labels", async () => {
+  const oldKey = process.env.YANDEX_API_KEY;
+  const oldFolder = process.env.YANDEX_FOLDER_ID;
+  delete process.env.YANDEX_API_KEY;
+  delete process.env.YANDEX_FOLDER_ID;
+  try {
+    const chapter = "Гермиона посмотрела на него. — Я думаю, — сказала она, — что ты прав.";
+    const parsed = require("../src/dialogue-aligner").extractChapterDialogue(chapter);
+    const result = await telegramTest.reviewSpeakerAttributionsWithAi(chapter, parsed);
+    assert.deepEqual(Object.keys(result), ["0", "1"]);
+    assert.equal(result[1].source, "ai-review-unavailable");
+  } finally {
+    if (oldKey === undefined) delete process.env.YANDEX_API_KEY; else process.env.YANDEX_API_KEY = oldKey;
+    if (oldFolder === undefined) delete process.env.YANDEX_FOLDER_ID; else process.env.YANDEX_FOLDER_ID = oldFolder;
+  }
+});
+
+test("YandexGPT and DeepSeek independent passes agree on exact same-paragraph evidence", async () => {
   const originalFetch = global.fetch;
   const oldKey = process.env.YANDEX_API_KEY;
   const oldFolder = process.env.YANDEX_FOLDER_ID;
   const paragraph = "Гермиона посмотрела на него. — Да? — спросила она.";
   const replies = [
-    { decisions: [{ id: 0, speaker: "Гермиона", confidence: 0.97, evidence: paragraph, reason: "Местоимение относится к Гермионе." }] },
-    { checks: [{ id: 0, approved: true, speaker: "Гермиона", confidence: 0.96, evidence: paragraph, reason: "Подтверждено локальной ремаркой." }] }
+    { decisions: [{ id: 0, speaker: "Гермиона", confidence: 0.88, evidence: "спросила она", reason: "Местоимение относится к единственной названной женщине в абзаце." }] },
+    { checks: [{ id: 0, approved: true, speaker: "Гермиона", confidence: 0.87, evidence: "спросила она", reason: "Подтверждено локальной ремаркой и antecedent в том же абзаце." }] }
+  ];
+  let calls = 0;
+  const modelCalls = [];
+  const oldVerifierModel = process.env.YANDEX_SPEAKER_VERIFIER_MODEL;
+  delete process.env.YANDEX_SPEAKER_VERIFIER_MODEL;
+  process.env.YANDEX_API_KEY = "test-key";
+  process.env.YANDEX_FOLDER_ID = "test-folder";
+  global.fetch = async (_url, options) => {
+    modelCalls.push(JSON.parse(options.body).model);
+    return {
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: JSON.stringify(replies[calls++]) } }] })
+    };
+  };
+  try {
+    const result = await telegramTest.reviewSpeakerAttributionsWithAi(paragraph, {
+      segments: [{ id: 0, lineIndex: 0, spokenText: "Да?", speaker: null, speakerConfidence: 0, speakerSource: "unresolved" }]
+    });
+    assert.equal(calls, 2);
+    assert.deepEqual(modelCalls, ["gpt://test-folder/yandexgpt-5.1", "gpt://test-folder/deepseek-v4.1-flash"]);
+    assert.equal(result[0].speaker, "Гермиона");
+    assert.equal(result[0].source, "ai-verified-local-attribution");
+    assert.equal(result[0].confidence, 0.87);
+    assert.equal(result[0].verifierModel, "deepseek-v4.1-flash");
+  } finally {
+    global.fetch = originalFetch;
+    if (oldKey === undefined) delete process.env.YANDEX_API_KEY; else process.env.YANDEX_API_KEY = oldKey;
+    if (oldFolder === undefined) delete process.env.YANDEX_FOLDER_ID; else process.env.YANDEX_FOLDER_ID = oldFolder;
+    if (oldVerifierModel === undefined) delete process.env.YANDEX_SPEAKER_VERIFIER_MODEL; else process.env.YANDEX_SPEAKER_VERIFIER_MODEL = oldVerifierModel;
+  }
+});
+
+test("treats equivalent canonical aliases as agreement between the two independent passes", async () => {
+  const originalFetch = global.fetch;
+  const oldKey = process.env.YANDEX_API_KEY;
+  const oldFolder = process.env.YANDEX_FOLDER_ID;
+  const paragraph = "Малфой повернулся к Гермионе. — Скучала? — спросил он.";
+  const replies = [
+    { decisions: [{ id: 0, speaker: "Драко Малфой", confidence: 0.91, evidence: "спросил он", reason: "Местоимение относится к Малфою." }] },
+    { checks: [{ id: 0, approved: true, speaker: "Драко", confidence: 0.89, evidence: "спросил он", reason: "Подтверждено локальной кореференцией." }] }
   ];
   let calls = 0;
   process.env.YANDEX_API_KEY = "test-key";
@@ -80,16 +185,55 @@ test("two independent YandexGPT passes must agree on exact same-paragraph eviden
   });
   try {
     const result = await telegramTest.reviewSpeakerAttributionsWithAi(paragraph, {
-      segments: [{ id: 0, lineIndex: 0, spokenText: "Да?", speaker: null, speakerConfidence: 0, speakerSource: "unresolved" }]
+      segments: [{ id: 0, lineIndex: 0, spokenText: "Скучала?", speaker: null, speakerConfidence: 0, speakerSource: "unresolved" }]
     });
     assert.equal(calls, 2);
-    assert.equal(result[0].speaker, "Гермиона");
+    assert.equal(result[0].speaker, "Драко");
     assert.equal(result[0].source, "ai-verified-local-attribution");
-    assert.equal(result[0].confidence, 0.96);
   } finally {
     global.fetch = originalFetch;
     if (oldKey === undefined) delete process.env.YANDEX_API_KEY; else process.env.YANDEX_API_KEY = oldKey;
     if (oldFolder === undefined) delete process.env.YANDEX_FOLDER_ID; else process.env.YANDEX_FOLDER_ID = oldFolder;
+  }
+});
+
+test("falls back to YandexGPT when the alternative verifier model is unavailable", async () => {
+  const originalFetch = global.fetch;
+  const oldKey = process.env.YANDEX_API_KEY;
+  const oldFolder = process.env.YANDEX_FOLDER_ID;
+  const oldVerifierModel = process.env.YANDEX_SPEAKER_VERIFIER_MODEL;
+  const paragraph = "Гермиона посмотрела на него. — Так бережёт? — спросила она.";
+  const primary = { decisions: [{ id: 0, speaker: "Гермиона", confidence: 0.91, evidence: "спросила она", reason: "Локальная ремарка." }] };
+  const verify = { checks: [{ id: 0, approved: true, speaker: "Гермиона", confidence: 0.9, evidence: "спросила она", reason: "Подтверждено." }] };
+  let calls = 0;
+  const modelCalls = [];
+  delete process.env.YANDEX_SPEAKER_VERIFIER_MODEL;
+  process.env.YANDEX_API_KEY = "test-key";
+  process.env.YANDEX_FOLDER_ID = "test-folder";
+  global.fetch = async (_url, options) => {
+    modelCalls.push(JSON.parse(options.body).model);
+    calls++;
+    if (calls === 2) return { ok: false, status: 404, json: async () => ({ error: "model unavailable" }) };
+    const response = calls === 1 ? primary : verify;
+    return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify(response) } }] }) };
+  };
+  try {
+    const result = await telegramTest.reviewSpeakerAttributionsWithAi(paragraph, {
+      segments: [{ id: 0, lineIndex: 0, spokenText: "Так бережёт?", speaker: null, speakerConfidence: 0, speakerSource: "unresolved" }]
+    });
+    assert.equal(calls, 3);
+    assert.deepEqual(modelCalls, [
+      "gpt://test-folder/yandexgpt-5.1",
+      "gpt://test-folder/deepseek-v4.1-flash",
+      "gpt://test-folder/yandexgpt-5.1"
+    ]);
+    assert.equal(result[0].speaker, "Гермиона");
+    assert.equal(result[0].verifierModel, "yandexgpt-5.1");
+  } finally {
+    global.fetch = originalFetch;
+    if (oldKey === undefined) delete process.env.YANDEX_API_KEY; else process.env.YANDEX_API_KEY = oldKey;
+    if (oldFolder === undefined) delete process.env.YANDEX_FOLDER_ID; else process.env.YANDEX_FOLDER_ID = oldFolder;
+    if (oldVerifierModel === undefined) delete process.env.YANDEX_SPEAKER_VERIFIER_MODEL; else process.env.YANDEX_SPEAKER_VERIFIER_MODEL = oldVerifierModel;
   }
 });
 

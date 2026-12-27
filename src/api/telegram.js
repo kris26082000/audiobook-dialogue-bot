@@ -204,6 +204,45 @@ function normalizeCharacterName(value) {
     .replace(/ё/g, "е").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
+const SPEAKER_NAME_GROUPS = [
+  { canonical: "Мальсибер", stems: ["мальсибер"] },
+  { canonical: "Ургхарт", stems: ["ургхарт"] },
+  { canonical: "Гермиона", stems: ["гермион", "грейнджер"] },
+  { canonical: "Драко", stems: ["драк", "малфо"] },
+  { canonical: "Толганай", stems: ["толганай"] },
+  { canonical: "Эсма", stems: ["эсм"] },
+  { canonical: "Флинт", stems: ["флинт", "маркус"] }
+];
+
+function canonicalSpeakerName(value) {
+  const normalized = normalizeCharacterName(value);
+  if (!normalized) return "";
+  const words = normalized.split(/\s+/u);
+  const group = SPEAKER_NAME_GROUPS.find(item =>
+    words.some(word => item.stems.some(stem => word.startsWith(stem)))
+  );
+  return group ? group.canonical : String(value).trim();
+}
+
+function speakerNameAppears(text, speaker) {
+  const normalized = normalizeCharacterName(text);
+  const key = normalizeCharacterName(speaker);
+  if (!normalized || !key) return false;
+  const words = normalized.split(/\s+/u);
+  const group = SPEAKER_NAME_GROUPS.find(item =>
+    normalizeCharacterName(item.canonical) === key ||
+    item.stems.some(stem => key.split(/\s+/u).some(word => word.startsWith(stem)))
+  );
+  if (group) return words.some(word => group.stems.some(stem => word.startsWith(stem)));
+  return words.some(word => key.split(/\s+/u).some(name => name.length > 2 && word.startsWith(name)));
+}
+
+function speakerRosterFromChapter(chapter) {
+  return SPEAKER_NAME_GROUPS
+    .filter(group => speakerNameAppears(chapter, group.canonical))
+    .map(group => group.canonical);
+}
+
 function parseModelJson(value) {
   const source = String(value || "").replace(/\uFEFF/g, "").trim();
   const fenced = source.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
@@ -229,7 +268,7 @@ function parseModelJson(value) {
   return null;
 }
 
-async function requestYandexJson(prompt, maxTokens = 4000) {
+async function requestYandexJson(prompt, maxTokens = 4000, modelName = "yandexgpt-5.1") {
   const key = process.env.YANDEX_API_KEY;
   const folder = (process.env.YANDEX_FOLDER_ID || "").trim();
   if (!key || !folder) return null;
@@ -241,7 +280,7 @@ async function requestYandexJson(prompt, maxTokens = 4000) {
       "OpenAI-Project": folder
     },
     body: JSON.stringify({
-      model: "gpt://" + folder + "/yandexgpt-5.1",
+      model: "gpt://" + folder + "/" + modelName,
       max_tokens: maxTokens,
       temperature: 0,
       stream: false,
@@ -268,17 +307,19 @@ function hasVerifiableLocalEvidence(paragraph, quote, speaker, evidence) {
   const normalizedParagraph = normalizeCharacterName(paragraph);
   const normalizedEvidence = normalizeCharacterName(evidence);
   const normalizedQuote = normalizeCharacterName(quote);
-  const normalizedSpeaker = normalizeCharacterName(speaker);
-  if (!normalizedEvidence || normalizedEvidence.length > 360 ||
+  if (!normalizedQuote || !normalizedParagraph.includes(normalizedQuote)) return false;
+  if (!normalizedEvidence || normalizedEvidence.length > 220 ||
       !normalizedParagraph.includes(normalizedEvidence)) return false;
-  const quoteTokens = normalizedQuote.split(/\s+/u).filter(token => token.length > 2);
-  const evidenceTokens = new Set(normalizedEvidence.split(/\s+/u));
-  const quoteOverlap = quoteTokens.filter(token => evidenceTokens.has(token)).length;
-  if (quoteTokens.length && quoteOverlap < Math.min(2, quoteTokens.length)) return false;
-  const hasAttributionCue = /(?:^|[^\p{L}\p{N}])(?:сказал|сказала|сказали|ответил|ответила|ответили|спросил|спросила|спросили|прошептал|прошептала|крикнул|крикнула|рявкнул|рявкнула|буркнул|буркнула|протянул|протянула|воскликнул|воскликнула|позвал|позвала|добавил|добавила|продолжил|продолжила|усмехнулся|усмехнулась|хмыкнул|хмыкнула|он|она|они)(?![\p{L}\p{N}])/iu.test(String(evidence));
-  const hasSpeakerOrPronoun = (normalizedSpeaker && normalizedEvidence.includes(normalizedSpeaker)) ||
-    /(?:^|\s)(?:он|она|они)(?:\s|$)/u.test(normalizedEvidence);
-  return hasAttributionCue && hasSpeakerOrPronoun;
+
+  // A local speech predicate must connect the quoted turn to either the
+  // named speaker or a pronoun whose antecedent is named in this same paragraph.
+  const hasAttributionCue = /(?:^|[^\p{L}\p{N}])(?:сказ\p{L}*|ответ\p{L}*|спрос\p{L}*|прошепт\p{L}*|крикнул\p{L}*|рявкнул\p{L}*|буркнул\p{L}*|протянул\p{L}*|воскликнул\p{L}*|позвал\p{L}*|добавил\p{L}*|продолжил\p{L}*|усмехнул\p{L}*|хмыкнул\p{L}*|прошипел\p{L}*|произнес\p{L}*|произн\p{L}*|выдохнул\p{L}*|выплюнул\p{L}*)(?![\p{L}\p{N}])/iu.test(String(evidence));
+  if (!hasAttributionCue) return false;
+
+  const hasPronoun = /(?:^|\s)(?:он|она|они)(?:\s|$)/u.test(normalizedEvidence);
+  const namedSpeakerInEvidence = speakerNameAppears(evidence, speaker);
+  const namedAntecedentInParagraph = speakerNameAppears(paragraph, speaker);
+  return namedSpeakerInEvidence || (hasPronoun && namedAntecedentInParagraph);
 }
 
 async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
@@ -294,15 +335,26 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
     }]));
   }
 
-  const candidates = segments.map(segment => ({
+  const allCandidates = segments.map(segment => ({
     id: segment.id,
     quote: segment.spokenText,
     currentSpeaker: segment.speaker || null,
     currentConfidence: segment.speakerConfidence || 0,
     currentSource: segment.speakerSource || "unresolved",
     paragraph: paragraphForLine(chapter, segment.lineIndex).slice(0, 5000)
-  })).filter(item => item.paragraph);
+  }));
   const overrides = {};
+  const candidates = allCandidates.filter(item => {
+    if (item.paragraph) return true;
+    overrides[item.id] = {
+      speaker: null, confidence: 0, source: "ai-review-unresolved",
+      evidence: "", reason: "Не найден исходный абзац для проверки говорящего."
+    };
+    return false;
+  });
+  const characterRoster = speakerRosterFromChapter(chapter);
+  const rosterInstruction = "ИЗВЕСТНЫЕ ПЕРСОНАЖИ ГЛАВЫ (только варианты имён, НЕ доказательство говорящего): " +
+    JSON.stringify(characterRoster);
   const batchSize = 6;
 
   for (let offset = 0; offset < candidates.length; offset += batchSize) {
@@ -312,17 +364,19 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
         "Ты специалист по атрибуции реплик в русской художественной прозе. Определи говорящего для каждого фрагмента.",
         "Печатный абзац — единственный источник доказательства. Не используй соседние абзацы и не назначай персонажа только потому, что его имя где-то упомянуто.",
         "Ищи авторскую ремарку, глагол речи, грамматический субъект или однозначную кореференцию местоимения внутри ТОГО ЖЕ абзаца.",
-        "Если в абзаце несколько персонажей и нельзя однозначно связать реплику с одним из них, верни speaker:null. Не угадывай по очередности реплик.",
-        "Цитируй краткий дословный evidence из текущего абзаца, который связывает именно эту реплику с говорящим. Уверенность >= 0.9 ставь только при однозначном доказательстве.",
+        "Если в абзаце несколько персонажей одного рода и местоимение допускает нескольких antecedents, верни speaker:null. Не угадывай по очередности реплик или по тому, кто говорил раньше.",
+        "Список персонажей главы помогает выбрать правильное написание имени, но НЕ является доказательством. Доказательство говорящего должно быть в том же абзаце, что и реплика.",
+        "Цитируй короткий дословный evidence из текущего абзаца: авторскую ремарку или местоименную конструкцию с однозначным antecedent. Слова реплики и ремарка могут быть разными частями абзаца. Уверенность >= 0.85 ставь только при сильной локальной связи.",
         "Верни только JSON: {\"decisions\":[{\"id\":0,\"speaker\":\"имя персонажа\" или null,\"confidence\":0.0,\"evidence\":\"дословный фрагмент из абзаца\",\"reason\":\"краткое объяснение\"}]}",
+        rosterInstruction,
         "КАНДИДАТЫ:\n" + JSON.stringify(batch)
       ].join("\n"), 4000);
       const decisions = Array.isArray(primary.decisions) ? primary.decisions : [];
       const proposed = decisions.filter(item =>
-        Number.isInteger(Number(item.id)) && item.speaker && Number(item.confidence) >= 0.9 &&
+        Number.isInteger(Number(item.id)) && item.speaker && Number(item.confidence) >= 0.85 &&
         batch.some(candidate => candidate.id === Number(item.id) &&
           hasVerifiableLocalEvidence(candidate.paragraph, candidate.quote, item.speaker, item.evidence))
-      );
+      ).map(item => ({ ...item, speaker: canonicalSpeakerName(item.speaker) }));
       if (!proposed.length) {
         for (const candidate of batch) {
           overrides[candidate.id] = {
@@ -333,16 +387,29 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
         continue;
       }
 
-      const verify = await requestYandexJson([
+      const verifierPrompt = [
         "Ты независимый проверяющий атрибуции реплик. Перепроверь каждое предложенное назначение, не доверяй первому анализу.",
         "Разрешено подтверждать говорящего только по доказательству, которое находится в том же абзаце, что и реплика. Имя в соседнем абзаце само по себе не является доказательством.",
-        "Проверь, что цитата действительно связана с указанным персонажем авторской ремаркой или однозначной кореференцией. При сомнении approved:false.",
+        "Проверь связь конкретной реплики с указанным персонажем по авторской ремарке или однозначной кореференции в том же абзаце. Для местоимения проверь, что antecedent указан в этом же абзаце и нет конкурирующего персонажа того же рода. Слова реплики и ремарка не обязаны входить в один непрерывный фрагмент evidence. При сомнении approved:false.",
         "Верни только JSON: {\"checks\":[{\"id\":0,\"approved\":true,\"speaker\":\"имя персонажа\" или null,\"confidence\":0.0,\"evidence\":\"дословный фрагмент из того же абзаца\",\"reason\":\"краткое объяснение\"}]}",
+        rosterInstruction,
         "АБЗАЦЫ И ПРЕДЛОЖЕННЫЕ РЕШЕНИЯ:\n" + JSON.stringify(batch.map(candidate => ({
           ...candidate,
           proposal: proposed.find(item => Number(item.id) === candidate.id) || null
         })))
-      ].join("\n"), 3000);
+      ].join("\n");
+      const verifierModel = process.env.YANDEX_SPEAKER_VERIFIER_MODEL || "deepseek-v4.1-flash";
+      let verify;
+      let actualVerifierModel = verifierModel;
+      try {
+        verify = await requestYandexJson(verifierPrompt, 3000, verifierModel);
+        if (!Array.isArray(verify.checks)) throw new Error("Alternative verifier returned no checks array.");
+      } catch (alternativeError) {
+        if (verifierModel === "yandexgpt-5.1") throw alternativeError;
+        console.warn("Alternative speaker verifier unavailable; falling back to YandexGPT 5.1:", String(alternativeError.message || alternativeError).slice(0, 240));
+        actualVerifierModel = "yandexgpt-5.1";
+        verify = await requestYandexJson(verifierPrompt, 3000, actualVerifierModel);
+      }
       const checks = Array.isArray(verify.checks) ? verify.checks : [];
       for (const candidate of batch) {
         const proposal = proposed.find(item => Number(item.id) === candidate.id);
@@ -355,14 +422,15 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
         }
         const check = checks.find(item => Number(item.id) === candidate.id);
         const accepted = Boolean(check && check.approved === true &&
-          normalizeCharacterName(check.speaker) === normalizeCharacterName(proposal.speaker) &&
-          Number(check.confidence) >= 0.9 &&
+          canonicalSpeakerName(check.speaker) === canonicalSpeakerName(proposal.speaker) &&
+          Number(check.confidence) >= 0.85 &&
           hasVerifiableLocalEvidence(candidate.paragraph, candidate.quote, check.speaker, check.evidence));
         overrides[candidate.id] = accepted
           ? {
-              speaker: String(proposal.speaker),
+              speaker: canonicalSpeakerName(proposal.speaker),
               confidence: Math.min(Number(proposal.confidence), Number(check.confidence)),
               source: "ai-verified-local-attribution",
+              verifierModel: actualVerifierModel,
               evidence: String(check.evidence || proposal.evidence || ""),
               reason: String(check.reason || proposal.reason || "Подтверждено двумя независимыми проходами ИИ.")
             }
@@ -2727,7 +2795,16 @@ module.exports = async (req, res) => {
           const alignment = await runAlignment(chatId);
           const missing = alignment.missing || [];
           const review = alignment.review || [];
-          const header = "Найдено возможных реплик: " + missing.length + ". На проверку: " + review.length + ".\n\n";
+          const speakerStats = alignment.stats || {};
+          const speakerSummary = Number(speakerStats.aiSpeakerReviewCount || 0) > 0
+            ? "Говорящие: ИИ проверил " + speakerStats.aiSpeakerReviewCount +
+              ", подтвердил " + Number(speakerStats.aiSpeakerVerifiedCount || 0) +
+              ", оставил без назначения " + Number(speakerStats.aiSpeakerReviewRejectedCount || 0) +
+              (Number(speakerStats.aiSpeakerReviewUnavailableCount || 0) > 0
+                ? " (проверка недоступна для " + speakerStats.aiSpeakerReviewUnavailableCount + ")" : "") + ".\n"
+            : "";
+          const header = "Найдено возможных реплик: " + missing.length + ". На проверку: " + review.length + ".\n" +
+            speakerSummary + "\n";
           const reportLines = [];
           for (let i = 0; i < missing.length; i++) {
             const item = missing[i];
