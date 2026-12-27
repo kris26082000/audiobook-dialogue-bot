@@ -142,79 +142,7 @@ function paragraphExplicitSpeaker(value) {
   return explicit.size === 1 ? [...explicit][0] : null;
 }
 
-function resolveSurroundingParagraphSpeaker(currentAside, surroundingParagraphs = {}) {
-  const asideText = String(currentAside || "");
-  const cue = asideText.match(/(?:(?<![\p{L}\p{N}])(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула|продолжил|продолжила|добавил|добавила|усмехнулся|усмехнулась)(?![\p{L}\p{N}])\s+(он|она)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])(он|она)(?![\p{L}\p{N}])\s+(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула|коснулся|провел|провёл|дотронулся|обнял|поднял|качнул))/iu);
-  const genericMaleCue = /(?:(?:мужчина|парень)[^.!?]{0,80}(?:качнул|пожал|отмахнулся|ответил|спросил|сказал|усмехнулся)|(?:качнул|пожал|отмахнулся|ответил|спросил|сказал|усмехнулся)[^.!?]{0,80}(?:мужчина|парень))/iu.test(asideText);
-  if (!cue && !genericMaleCue) return null;
-  const pronoun = cue ? (cue[1] || cue[2]) : "он";
-  const compatible = speaker => {
-    if (!speaker) return false;
-    const femaleNames = new Set(["Гермиона", "Эсма"]);
-    return pronoun === "она" ? femaleNames.has(speaker) : !femaleNames.has(speaker);
-  };
-
-  const nearestExplicit = paragraphs => {
-    for (let index = 0; index < paragraphs.length; index++) {
-      const speaker = paragraphExplicitSpeaker(paragraphs[index]);
-      if (speaker && compatible(speaker)) return { speaker, distance: index };
-    }
-    return null;
-  };
-  const previousExplicit = nearestExplicit(surroundingParagraphs.previous || []);
-  const followingExplicit = nearestExplicit(surroundingParagraphs.following || []);
-  if (previousExplicit && followingExplicit) {
-    return previousExplicit.speaker === followingExplicit.speaker
-      ? { speaker: previousExplicit.speaker, confidence: 0.94, source: "surrounding-paragraphs-agree" }
-      : { speaker: null, confidence: 0, source: "conflicting-surrounding-paragraphs" };
-  }
-  if (previousExplicit) {
-    return {
-      speaker: previousExplicit.speaker,
-      confidence: previousExplicit.distance === 0 ? 0.92 : 0.89,
-      source: "preceding-paragraph-context"
-    };
-  }
-  if (followingExplicit) {
-    return {
-      speaker: followingExplicit.speaker,
-      confidence: followingExplicit.distance === 0 ? 0.92 : 0.89,
-      source: "following-paragraph-context"
-    };
-  }
-
-  if (!genericMaleCue) {
-    const nearestActor = paragraphs => {
-      for (const paragraph of paragraphs.slice(0, 1)) {
-        const speaker = lastNarratedActorName(paragraph);
-        if (speaker && compatible(speaker)) return speaker;
-      }
-      return null;
-    };
-    const previousActor = nearestActor(surroundingParagraphs.previous || []);
-    const followingActor = nearestActor(surroundingParagraphs.following || []);
-    if (previousActor && followingActor) {
-      return previousActor === followingActor
-        ? { speaker: previousActor, confidence: 0.93, source: "surrounding-paragraphs-agree" }
-        : { speaker: null, confidence: 0, source: "conflicting-surrounding-paragraphs" };
-    }
-    if (previousActor) return { speaker: previousActor, confidence: 0.91, source: "preceding-paragraph-context" };
-    if (followingActor) return { speaker: followingActor, confidence: 0.91, source: "following-paragraph-context" };
-  }
-
-  const surroundingText = [
-    ...(surroundingParagraphs.previous || []),
-    ...(surroundingParagraphs.following || [])
-  ].join(" ");
-  const contextualNames = characterNames(surroundingText).filter(compatible);
-  const uniqueNames = [...new Set(contextualNames)];
-  if (uniqueNames.length === 1) {
-    return { speaker: uniqueNames[0], confidence: 0.84, source: "surrounding-character-reference" };
-  }
-  return null;
-}
-
-function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarration = [], recentNarrationSpeaker = null, surroundingParagraphs = {}) {
+function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarration = [], recentNarrationSpeaker = null) {
   const asideText = asides.join(" ");
   const explicit = explicitSpeakerFromAttribution(asideText);
   if (explicit) return { speaker: explicit, confidence: 0.99, source: "explicit-attribution" };
@@ -238,9 +166,6 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
       return { speaker: seenNames[0], confidence: 0.91, source: "identified-voice" };
     }
   }
-
-  const paragraphContext = resolveSurroundingParagraphSpeaker(asideText, surroundingParagraphs);
-  if (paragraphContext) return paragraphContext;
 
   if (new RegExp(WB + "(?:сказал[аи]?|ответил[аи]?|прошептал[аи]?|спросил[аи]?|крикнул[аи]?|рявкнул[аи]?|позвал[аи]?|воскликнул[аи]?|добавил[аи]?|усмехнул(?:ся|ась|а|и)?)" + WE + "\\s+(?:какая-то\\s+)?(?:женщина|девушка|незнакомка)" + WE, "iu").test(asideText)) {
     return { speaker: null, confidence: 0, source: "unidentified-female-speaker" };
@@ -584,7 +509,7 @@ function extractChapterDialogue(chapterText) {
       const inheritFutureSpeaker = !continuesAttributedTurn && !nextAsideIdentifiesSpeaker &&
         futureExplicitSpeaker && !interveningAttribution;
       const localAsides = nextAside && !continuesAttributedTurn ? [nextAside] : [];
-      const inferred = inferSpeaker(localAsides, context, lastSpeaker, lastNonHero, followingNarration, recentNarrationSpeaker, {});
+      const inferred = inferSpeaker(localAsides, context, lastSpeaker, lastNonHero, followingNarration, recentNarrationSpeaker);
       const hasNewExplicitAttribution = Boolean(nextAsideIdentifiesSpeaker && explicitSpeakerFromAttribution(nextAside));
       const resolved = hasNewExplicitAttribution
         ? { speaker: explicitSpeakerFromAttribution(nextAside), confidence: 0.95, source: "explicit-attribution" }
@@ -1065,9 +990,6 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
       "same-speaker-after-attribution",
       "same-speaker-within-paragraph",
       "same-paragraph-explicit-context",
-      "preceding-paragraph-context",
-      "following-paragraph-context",
-      "surrounding-paragraphs-agree"
     ]);
     const speakerIsGrounded = Boolean(segment.speaker) &&
       groundedSpeakerSources.has(segment.speakerSource) &&
