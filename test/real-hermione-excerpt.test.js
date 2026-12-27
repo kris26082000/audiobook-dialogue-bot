@@ -32,8 +32,10 @@ test("real Hermione–Malsiber excerpt: preserves both speech fragments split by
   assert.deepEqual(parsed.segments.slice(0, 2).map(item => item.speaker), ["Мальсибер", "Мальсибер"]);
   assert.ok(parsed.tokens.some(token => token.kind === "narration" && token.raw === "протянул"));
   assert.ok(!parsed.segments.some(item => item.spokenText.includes("протянул Мальсибер")));
+  // Only the two turns with an explicit same-paragraph attribution are
+  // assigned automatically. The generic "он/мужчина" turns are review items.
   assert.deepEqual(parsed.segments.map(item => item.speaker), [
-    "Мальсибер", "Мальсибер", "Мальсибер", "Гермиона", "Мальсибер", "Мальсибер"
+    "Мальсибер", "Мальсибер", null, "Гермиона", null, null
   ]);
 });
 
