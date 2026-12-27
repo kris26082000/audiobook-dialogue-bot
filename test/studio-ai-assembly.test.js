@@ -22,7 +22,7 @@ test("analysis normalizer retains confirmed timestamps and flags uncertain speak
 test("MP3 duration parser reads MPEG-1 Layer III frames",()=>{
  const frame=Buffer.alloc(417);
  frame.set([0xff,0xfb,0x90,0x64],0);
- const bytes=Buffer.concat([frame,frame]);
+ const bytes=Buffer.concat([frame,Buffer.from(frame)]);\n bytes.set([0xff,0xfb,0x90,0x64],417);
  assert.ok(Math.abs(mp3Duration(bytes)-(2304/44100))<0.00001);
 });
 
