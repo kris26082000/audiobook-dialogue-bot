@@ -275,7 +275,7 @@ function hasVerifiableLocalEvidence(paragraph, quote, speaker, evidence) {
   const evidenceTokens = new Set(normalizedEvidence.split(/\s+/u));
   const quoteOverlap = quoteTokens.filter(token => evidenceTokens.has(token)).length;
   if (quoteTokens.length && quoteOverlap < Math.min(2, quoteTokens.length)) return false;
-  const hasAttributionCue = /(?:сказал|сказала|сказали|ответил|ответила|ответили|спросил|спросила|спросили|прошептал|прошептала|крикнул|крикнула|добавил|добавила|усмехнул|усмехнулась|он|она|они)\b/iu.test(String(evidence));
+  const hasAttributionCue = /(?:^|[^\p{L}\p{N}])(?:сказал|сказала|сказали|ответил|ответила|ответили|спросил|спросила|спросили|прошептал|прошептала|крикнул|крикнула|добавил|добавила|усмехнул|усмехнулась|он|она|они)(?![\p{L}\p{N}])/iu.test(String(evidence));
   const hasSpeakerOrPronoun = (normalizedSpeaker && normalizedEvidence.includes(normalizedSpeaker)) ||
     /(?:^|\s)(?:он|она|они)(?:\s|$)/u.test(normalizedEvidence);
   return hasAttributionCue && hasSpeakerOrPronoun;
@@ -319,10 +319,7 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
       );
       if (!proposed.length) {
         for (const candidate of batch) {
-          const decision = decisions.find(item => Number(item.id) === candidate.id);
-          if (decision && !decision.speaker) {
-            overrides[candidate.id] = { speaker: null, confidence: 0, source: "ai-review-unresolved" };
-          }
+          overrides[candidate.id] = { speaker: null, confidence: 0, source: "ai-review-unresolved" };
         }
         continue;
       }
@@ -2828,5 +2825,5 @@ module.exports.processUploadedAudio = processUploadedAudio;
 module.exports.getAlignmentSnapshot = getAlignmentSnapshot;
 module.exports.previewDeterministicAlignment = previewDeterministicAlignment;
 module.exports.runAlignment = runAlignment;
-module.exports.__test = { markOrderedInsertionGroups, buildChapterChunks, normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, rejectRepeatedDialogueCandidates, deduplicateReviewItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, shouldRetryAlignment, makeModerationReview, splitTimedTextLines, formatTimedWords, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath, alignChapterToTranscript, calculateInsertionPauses, validateAssemblyClips };
+module.exports.__test = { markOrderedInsertionGroups, buildChapterChunks, normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, rejectRepeatedDialogueCandidates, deduplicateReviewItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, shouldRetryAlignment, makeModerationReview, splitTimedTextLines, formatTimedWords, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath, alignChapterToTranscript, calculateInsertionPauses, validateAssemblyClips, parseModelJson, paragraphForLine, hasVerifiableLocalEvidence };
 module.exports.config = { maxDuration: 300 };
