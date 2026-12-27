@@ -141,6 +141,36 @@ test("two independent YandexGPT passes must agree on exact same-paragraph eviden
   }
 });
 
+test("treats equivalent canonical aliases as agreement between the two independent passes", async () => {
+  const originalFetch = global.fetch;
+  const oldKey = process.env.YANDEX_API_KEY;
+  const oldFolder = process.env.YANDEX_FOLDER_ID;
+  const paragraph = "Малфой повернулся к Гермионе. — Скучала? — спросил он.";
+  const replies = [
+    { decisions: [{ id: 0, speaker: "Драко Малфой", confidence: 0.91, evidence: "спросил он", reason: "Местоимение относится к Малфою." }] },
+    { checks: [{ id: 0, approved: true, speaker: "Драко", confidence: 0.89, evidence: "спросил он", reason: "Подтверждено локальной кореференцией." }] }
+  ];
+  let calls = 0;
+  process.env.YANDEX_API_KEY = "test-key";
+  process.env.YANDEX_FOLDER_ID = "test-folder";
+  global.fetch = async () => ({
+    ok: true,
+    json: async () => ({ choices: [{ message: { content: JSON.stringify(replies[calls++]) } }] })
+  });
+  try {
+    const result = await telegramTest.reviewSpeakerAttributionsWithAi(paragraph, {
+      segments: [{ id: 0, lineIndex: 0, spokenText: "Скучала?", speaker: null, speakerConfidence: 0, speakerSource: "unresolved" }]
+    });
+    assert.equal(calls, 2);
+    assert.equal(result[0].speaker, "Драко");
+    assert.equal(result[0].source, "ai-verified-local-attribution");
+  } finally {
+    global.fetch = originalFetch;
+    if (oldKey === undefined) delete process.env.YANDEX_API_KEY; else process.env.YANDEX_API_KEY = oldKey;
+    if (oldFolder === undefined) delete process.env.YANDEX_FOLDER_ID; else process.env.YANDEX_FOLDER_ID = oldFolder;
+  }
+});
+
 test("rejects an AI assignment when the independent verifier disagrees", async () => {
   const originalFetch = global.fetch;
   const oldKey = process.env.YANDEX_API_KEY;
