@@ -337,7 +337,10 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
       const checks = Array.isArray(verify.checks) ? verify.checks : [];
       for (const candidate of batch) {
         const proposal = proposed.find(item => Number(item.id) === candidate.id);
-        if (!proposal) continue;
+        if (!proposal) {
+          overrides[candidate.id] = { speaker: null, confidence: 0, source: "ai-review-unresolved" };
+          continue;
+        }
         const check = checks.find(item => Number(item.id) === candidate.id);
         const accepted = Boolean(check && check.approved === true &&
           normalizeCharacterName(check.speaker) === normalizeCharacterName(proposal.speaker) &&
@@ -346,12 +349,6 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
         overrides[candidate.id] = accepted
           ? { speaker: String(proposal.speaker), confidence: Math.min(Number(proposal.confidence), Number(check.confidence)), source: "ai-verified-local-attribution" }
           : { speaker: null, confidence: 0, source: "ai-review-rejected" };
-      }
-      for (const candidate of batch) {
-        const decision = decisions.find(item => Number(item.id) === candidate.id);
-        if (!decision || !decision.speaker) {
-          overrides[candidate.id] = { speaker: null, confidence: 0, source: "ai-review-unresolved" };
-        }
       }
     } catch (error) {
       // Model moderation, timeout, or malformed output must not block alignment.
