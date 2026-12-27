@@ -268,7 +268,7 @@ function parseModelJson(value) {
   return null;
 }
 
-async function requestYandexJson(prompt, maxTokens = 4000) {
+async function requestYandexJson(prompt, maxTokens = 4000, modelName = "yandexgpt-5.1") {
   const key = process.env.YANDEX_API_KEY;
   const folder = (process.env.YANDEX_FOLDER_ID || "").trim();
   if (!key || !folder) return null;
@@ -280,7 +280,7 @@ async function requestYandexJson(prompt, maxTokens = 4000) {
       "OpenAI-Project": folder
     },
     body: JSON.stringify({
-      model: "gpt://" + folder + "/yandexgpt-5.1",
+      model: "gpt://" + folder + "/" + modelName,
       max_tokens: maxTokens,
       temperature: 0,
       stream: false,
@@ -379,7 +379,7 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
         continue;
       }
 
-      const verify = await requestYandexJson([
+      const verifierPrompt = [
         "Ты независимый проверяющий атрибуции реплик. Перепроверь каждое предложенное назначение, не доверяй первому анализу.",
         "Разрешено подтверждать говорящего только по доказательству, которое находится в том же абзаце, что и реплика. Имя в соседнем абзаце само по себе не является доказательством.",
         "Проверь связь конкретной реплики с указанным персонажем по авторской ремарке или однозначной кореференции в том же абзаце. Для местоимения проверь, что antecedent указан в этом же абзаце и нет конкурирующего персонажа того же рода. Слова реплики и ремарка не обязаны входить в один непрерывный фрагмент evidence. При сомнении approved:false.",
@@ -389,7 +389,19 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
           ...candidate,
           proposal: proposed.find(item => Number(item.id) === candidate.id) || null
         })))
-      ].join("\n"), 3000);
+      ].join("\n"), 3000;
+      const verifierModel = process.env.YANDEX_SPEAKER_VERIFIER_MODEL || "deepseek-v4.1-flash";
+      let verify;
+      let actualVerifierModel = verifierModel;
+      try {
+        verify = await requestYandexJson(verifierPrompt, 3000, verifierModel);
+        if (!Array.isArray(verify.checks)) throw new Error("Alternative verifier returned no checks array.");
+      } catch (alternativeError) {
+        if (verifierModel === "yandexgpt-5.1") throw alternativeError;
+        console.warn("Alternative speaker verifier unavailable; falling back to YandexGPT 5.1:", String(alternativeError.message || alternativeError).slice(0, 240));
+        actualVerifierModel = "yandexgpt-5.1";
+        verify = await requestYandexJson(verifierPrompt, 3000, actualVerifierModel);
+      }
       const checks = Array.isArray(verify.checks) ? verify.checks : [];
       for (const candidate of batch) {
         const proposal = proposed.find(item => Number(item.id) === candidate.id);
@@ -410,6 +422,7 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
               speaker: canonicalSpeakerName(proposal.speaker),
               confidence: Math.min(Number(proposal.confidence), Number(check.confidence)),
               source: "ai-verified-local-attribution",
+              verifierModel: actualVerifierModel,
               evidence: String(check.evidence || proposal.evidence || ""),
               reason: String(check.reason || proposal.reason || "Подтверждено двумя независимыми проходами ИИ.")
             }
