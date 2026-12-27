@@ -33,15 +33,16 @@ The credential bundle is encrypted with AES-256-GCM before being written to KV. 
 - `GET /api/projects/:id/analysis` — retrieves the saved comparison.
 - `POST /api/projects/:id/tts` — generates one Fish Audio clip and stores it in Object Storage. Clip records retain speaker, insertion timestamp, chapter order, and delivery direction.
 - `GET /api/projects/:id/files/:kind` and `GET /api/projects/:id/generated/:clipId` — issue short-lived download redirects.
+- `GET /api/projects/:id/download/narration` and `GET /api/projects/:id/download/generated/:clipId` — stream authenticated audio from Object Storage through the Worker for browser-side assembly.
 
-The page supports uploading the narration and chapter, running SpeechKit, reviewing candidate missing lines, selecting a known voice ID or entering a custom ID, and generating each selected line separately. Ambiguous review items can also be manually assigned a speaker, voice, and insertion time before generation. The page can display the generated-clip timeline and play each stored clip.
+The page supports uploading the narration and chapter, running SpeechKit, reviewing candidate missing lines, selecting a known voice ID or entering a custom ID, and generating each selected line separately. Ambiguous review items can also be manually assigned a speaker, voice, and insertion time before generation. The page can display the generated-clip timeline and play each stored clip. It also has a browser-side, chunked MP3 assembly flow powered by FFmpeg.wasm: it downloads the source and generated clips through authenticated Worker routes, inserts each clip at its selected source timestamp with one second of silence before and after, re-encodes 60-second chunks, and offers the resulting MP3 for download. Assembly currently requires the source narration to be MP3; it runs on the user device and the page must remain open.
 
 ## Accuracy boundaries
 
 - Chapter-to-transcript matching currently uses deterministic token alignment, not an LLM or ChatGPT scene-understanding call.
 - Speaker labels are heuristic hints from nearby narration. Ambiguous speakers are sent to the manual-review list; verify every line and voice before generating audio.
 - The system does not yet have a validated end-to-end accuracy result on the supplied 58-minute recording.
-- Generated clips retain proposed insertion timestamps. The timeline endpoint now returns a deterministic, reviewable edit decision list (EDL) with clip links and warnings. It does not merge or encode audio; there is still no final MP3 assembler.
+- Generated clips retain proposed insertion timestamps. The timeline endpoint returns a deterministic, reviewable edit decision list (EDL) with clip links and warnings. The browser assembler is implemented but has not yet been validated on the supplied 58-minute recording or on iPhone Safari. Re-encoding each chunk may add small encoder-delay/padding differences at chunk boundaries; listen to the result before treating it as final.
 
 ## Deployment and integration blockers
 
@@ -49,7 +50,7 @@ The page supports uploading the narration and chapter, running SpeechKit, review
 - Worker secrets `STUDIO_ACCESS_PASSWORD` and `ENCRYPTION_KEY` must be configured in Cloudflare.
 - Yandex Object Storage CORS must allow browser `PUT` from the eventual Worker page origin and the required request headers.
 - API routes still need integration tests against real Yandex SpeechKit, Yandex Object Storage, and Fish Audio test credentials.
-- Final assembly of the 58-minute MP3 requires a separate audio-processing stage. Cloudflare Workers do not include FFmpeg; decoding/re-encoding the full recording in an iPhone browser is not yet validated and must not be promised as reliable.
+- Browser-side assembly uses a large FFmpeg.wasm download and substantial device memory. iPhone Safari may terminate the tab on long recordings; test with the actual device and source before relying on it. If that proves unstable, a dedicated server-side audio worker will be required.
 - A deployed Worker does not automatically give this ChatGPT conversation access to private uploaded files or stored credentials.
 
 Never paste API keys into ChatGPT messages.
