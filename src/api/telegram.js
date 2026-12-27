@@ -347,7 +347,10 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
       for (const candidate of batch) {
         const proposal = proposed.find(item => Number(item.id) === candidate.id);
         if (!proposal) {
-          overrides[candidate.id] = { speaker: null, confidence: 0, source: "ai-review-unresolved" };
+          overrides[candidate.id] = {
+            speaker: null, confidence: 0, source: "ai-review-unresolved",
+            evidence: "", reason: "ИИ не подтвердил это назначение."
+          };
           continue;
         }
         const check = checks.find(item => Number(item.id) === candidate.id);
@@ -1887,6 +1890,8 @@ async function buildDeterministicAlignment(chatId, options = {}) {
     segment.speaker = override.speaker;
     segment.speakerConfidence = override.confidence;
     segment.speakerSource = override.source;
+    segment.speakerEvidence = override.evidence || "";
+    segment.speakerReviewReason = override.reason || "";
   }
   const alignment = alignChapterToTranscript(chapter, words, {
     maxCells: 50000000,
@@ -1967,7 +1972,11 @@ async function buildDeterministicAlignment(chatId, options = {}) {
     ...alignment.stats,
     sourceTextWords: chapterWordCount,
     transcriptWords: transcriptWordCount,
-    chapterTranscriptRatio: Number(chapterTranscriptRatio.toFixed(3))
+    chapterTranscriptRatio: Number(chapterTranscriptRatio.toFixed(3)),
+    aiSpeakerReviewCount: Object.keys(speakerOverrides).length,
+    aiSpeakerVerifiedCount: Object.values(speakerOverrides).filter(item => item.source === "ai-verified-local-attribution").length,
+    aiSpeakerReviewRejectedCount: Object.values(speakerOverrides).filter(item => item.source === "ai-review-rejected" || item.source === "ai-review-unresolved").length,
+    aiSpeakerReviewUnavailableCount: Object.values(speakerOverrides).filter(item => item.source === "ai-review-unavailable").length
   };
   alignment.createdAt = new Date().toISOString();
   alignment.jobId = job.id;
