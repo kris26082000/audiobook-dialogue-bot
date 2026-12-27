@@ -11,14 +11,14 @@
     "api/setup-webhook.js": {
       "maxDuration": 30
     },
-    "api/upload.js": {
+    "api/large-audio.js": {
       "maxDuration": 300
     }
   },
   "rewrites": [
     {
       "source": "/api/upload",
-      "destination": "/api/telegram?route=upload"
+      "destination": "/api/large-audio"
     },
     {
       "source": "/api/setup-webhook",
