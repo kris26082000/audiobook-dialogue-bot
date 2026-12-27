@@ -313,6 +313,7 @@ function extractChapterDialogue(chapterText) {
   const tokens = [];
   const segments = [];
   let lastSpeaker = null;
+  let lastSpeakerSource = null;
   let previousNarration = [];
   let recentNarrationSpeaker = null;
   let pendingStandaloneDash = false;
@@ -356,6 +357,7 @@ function extractChapterDialogue(chapterText) {
       // A blank line starts a new paragraph: do not carry the previous
       // paragraph's speaker into the next one.
       lastSpeaker = null;
+      lastSpeakerSource = null;
       previousNarration = [];
       recentNarrationSpeaker = null;
       continue;
@@ -471,10 +473,24 @@ function extractChapterDialogue(chapterText) {
         : nextAsideIdentifiesSpeaker && inferred.source === "unidentified-female-speaker"
           ? inferred
           : continuesAttributedTurn && lastSpeaker
-            ? { speaker: lastSpeaker, confidence: 0.96, source: "same-speaker-after-attribution" }
+            ? {
+                speaker: lastSpeaker,
+                confidence: 0.96,
+                source: lastSpeakerSource === "explicit-attribution" ||
+                  lastSpeakerSource === "same-speaker-after-attribution"
+                  ? "same-speaker-after-attribution"
+                  : "same-speaker-after-pronoun-attribution"
+              }
             : inferred;
       const deliveryDirection = inferDeliveryDirection(localAsides, part, deliveryContext, resolved.speaker);
-      if (resolved.speaker && resolved.confidence >= 0.85) lastSpeaker = resolved.speaker;
+      if (resolved.speaker && resolved.confidence >= 0.85) {
+        lastSpeaker = resolved.speaker;
+        lastSpeakerSource = resolved.source;
+      } else {
+        // Never let an earlier character leak through an unresolved new turn.
+        lastSpeaker = null;
+        lastSpeakerSource = null;
+      }
       const segment = {
         id: segments.length,
         lineIndex,
