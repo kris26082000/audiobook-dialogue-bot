@@ -154,15 +154,15 @@ function inferSpeaker(asides, context = "", followingNarration = [], recentNarra
   // Resolve pronouns only from a named actor in the same paragraph.
   // A character mentioned in the scene roster or an earlier turn is not enough.
   const contextText = String(context || "");
-  const contextSentences = contextText.split(/(?<=[.!?…])\\s+/u).filter(Boolean);
+  const contextSentences = contextText.split(/(?<=[.!?…])\s+/u).filter(Boolean);
   const nearestSentence = contextSentences[contextSentences.length - 1] || contextText;
   const nearestActor = lastNarratedActorName(nearestSentence);
   const nearestNames = characterNames(nearestSentence);
   const femaleNames = nearestNames.filter(name => name === "Гермиона" || name === "Эсма");
   const maleNames = nearestNames.filter(name => name !== "Гермиона" && name !== "Эсма");
-  const femalePronoun = /(?:сказала|ответила|прошептала|крикнула|рявкнула|позвала|усмехнулась|добавила|спросила)\\s+она(?:$|[\\s,.!?])/iu.test(asideText);
-  const malePronoun = /(?:сказал|ответил|прошептал|спросил|крикнул|рявкнул|позвал|усмехнулся|добавил|продолжил)\\s+он(?:$|[\\s,.!?])/iu.test(asideText) ||
-    /(?:^|\\s)он\\s+(?:коснулся|провел|провёл|дотронулся|обнял|поднял|качнул)(?:$|\\s)/iu.test(asideText);
+  const femalePronoun = /(?:сказала|ответила|прошептала|крикнула|рявкнула|позвала|усмехнулась|добавила|спросила)\s+она(?:$|[\s,.!?])/iu.test(asideText);
+  const malePronoun = /(?:сказал|ответил|прошептал|спросил|крикнул|рявкнул|позвал|усмехнулся|добавил|продолжил)\s+он(?:$|[\s,.!?])/iu.test(asideText) ||
+    /(?:^|\s)он\s+(?:коснулся|провел|провёл|дотронулся|обнял|поднял|качнул)(?:$|\\s)/iu.test(asideText);
 
   if (femalePronoun && femaleNames.length === 1) {
     return { speaker: femaleNames[0], confidence: 0.91, source: "same-paragraph-female-pronoun" };
@@ -173,7 +173,7 @@ function inferSpeaker(asides, context = "", followingNarration = [], recentNarra
 
   // A generic "man" can be resolved only when the immediately relevant
   // same-paragraph sentence names exactly one male actor.
-  if (/(?:\\bмужчина\\b|\\bпарень\\b)/iu.test(asideText) &&
+  if (/(?:\bмужчина\b|\bпарень\b)/iu.test(asideText) &&
       maleNames.length === 1 && nearestActor === maleNames[0]) {
     return { speaker: maleNames[0], confidence: 0.9, source: "same-paragraph-named-actor" };
   }
