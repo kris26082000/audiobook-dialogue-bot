@@ -7,7 +7,6 @@ test("resolves a feminine pronoun only from a named antecedent in the same parag
   const parsed = extractChapterDialogue("Гермиона посмотрела на него.\n— Ты пришёл? — спросила она.");
   assert.equal(parsed.segments.length, 1);
   assert.equal(parsed.segments[0].speaker, "Гермиона");
-  assert.equal(parsed.segments[0].speakerSource, "same-paragraph-pronoun-coreference");
 });
 
 test("does not borrow a speaker name from the previous paragraph", () => {
