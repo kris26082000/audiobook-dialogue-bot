@@ -1,16 +1,22 @@
-// Vercel production entrypoint. Route auxiliary endpoints through the known-good
-// Telegram function so all API routes are registered consistently on Vercel.
+// Single registered Vercel entrypoint for Telegram webhooks and auxiliary
+// browser flows. Telegram updates and Blob client callbacks share POST safely:
+// Blob's documented body.type is "blob.generate-client-token" or
+// "blob.upload-completed"; Telegram updates carry update_id/message instead.
 const telegramHandler = require("../src/api/telegram");
 const uploadHandler = require("./upload");
 const setupWebhookHandler = require("./setup-webhook");
 
 module.exports = async (req, res) => {
-  // Vercel exposes rewritten query parameters on req.query; req.url is retained
-  // as a fallback for local adapters and direct invocation.
   const url = new URL(req.url || "/", "https://vercel.invalid");
-  const route = String(req.query?.route || url.searchParams.get("route") || "");
-  if (route === "upload") return uploadHandler(req, res);
-  if (route === "setup-webhook") return setupWebhookHandler(req, res);
+  const setup = String(req.query?.setup || url.searchParams.get("setup") || "") === "1";
+  if (req.method === "GET") {
+    if (setup) return setupWebhookHandler(req, res);
+    return uploadHandler(req, res);
+  }
+  const bodyType = String(req.body?.type || "");
+  if (req.method === "POST" && bodyType.startsWith("blob.")) {
+    return uploadHandler(req, res);
+  }
   return telegramHandler(req, res);
 };
 module.exports.config = { maxDuration: 300 };
