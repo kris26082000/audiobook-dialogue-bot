@@ -32,7 +32,7 @@ button.addEventListener("click",async()=>{
  if(!file.type.startsWith("audio/")&&!/\.(mp3|m4a|wav|flac|ogg)$/i.test(file.name)){status.textContent="Выбери аудиофайл MP3, M4A, WAV, FLAC или OGG.";return}
  button.disabled=true;status.textContent="Подготавливаю защищённую загрузку…";
  try{
-  await upload(file.name,file,{access:"public",handleUploadUrl:"/api/upload",clientPayload:token,
+  await upload(file.name,file,{access:"public",handleUploadUrl:"/api/telegram",clientPayload:token,
    onUploadProgress(e){const pct=Math.round(e.percentage||0);progress.value=pct;status.textContent="Загрузка в хранилище: "+pct+"%"},
   });
   progress.value=100;status.textContent="Файл передан в хранилище. Запускаю распознавание; вернись в Telegram и дождись сообщения от бота.";button.textContent="Файл загружен";
