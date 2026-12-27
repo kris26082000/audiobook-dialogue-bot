@@ -18,12 +18,12 @@ a{color:#2457c5} .note{font-size:13px;color:#777}
 <div class="field"><label for="password">Код доступа</label><input id="password" type="password" autocomplete="current-password" placeholder="Код, заданный владельцем сервиса" required><small>Без кода создать пакет нельзя.</small></div>
 <div class="field"><label for="narration">1. Начитка повествователя</label><input id="narration" type="file" accept="audio/*,.mp3,.m4a,.wav,.flac,.ogg"><small>MP3, M4A, WAV, FLAC или OGG. До 250 МБ.</small></div>
 <div class="field"><label for="reference">2. Дополнительная аудиоверсия / референс</label><input id="reference" type="file" accept="audio/*,.mp3,.m4a,.wav,.flac,.ogg"><small>Необязательный второй аудиофайл. До 250 МБ.</small></div>
-<div class="field"><label for="chapter">3. Текст главы</label><input id="chapter" type="file" accept=".txt,.docx,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document"><small>TXT или DOCX. До 10 МБ.</small></div>
+<div class="field"><label for="chapter">3. Текст главы</label><input id="chapter" type="file" accept=".txt,.md,text/plain,text/markdown"><small>TXT или Markdown. До 10 МБ.</small></div>
 <button id="upload">Создать пакет и загрузить файлы</button>
 <progress id="progress" max="100" value="0"></progress><div id="status" role="status">После загрузки появится идентификатор пакета и защищённые ссылки.</div>
 <div id="result"><strong>Пакет создан.</strong><p id="details"></p><button class="muted" id="copy">Скопировать сведения о пакете</button><p><button id="transcribe">Распознать начитку через Yandex SpeechKit</button></p><textarea id="transcript" readonly placeholder="Здесь появится расшифровка с временными отметками слов."></textarea>
 <div class="field"><button id="analyze" class="muted" disabled>Найти пропущенные реплики с помощью OpenAI</button><p class="note">Модель сопоставит текст главы с расшифровкой SpeechKit. Ничего не отправляется в Fish Audio без отдельного подтверждения для каждой реплики.</p><div id="analysis"></div></div>
-<div class="field"><button id="refreshTimeline" class="muted" disabled>Показать созданные реплики и таймкоды</button><div id="timeline"></div></div></div>
+<div class="field"><button id="refreshTimeline" class="muted" disabled>Показать созданные реплики и таймкоды</button><div id="timeline"></div><button id="assemble" class="muted" disabled>Собрать итоговый MP3</button><div id="assembly"></div></div></div>
 <div class="field"><label for="dialogueText">Озвучить подтверждённую реплику через Fish Audio</label><textarea id="dialogueText" placeholder="Текст одной реплики" style="min-height:100px"></textarea><small>Генерация запускается только по отдельному нажатию после проверки текста и голоса.</small></div>
 <div class="field"><label for="voiceId">Fish Audio reference_id</label><input id="voiceId" type="text" placeholder="ID выбранного голоса"></div>
 <div class="field"><label for="deliveryDirection">Направление подачи (необязательно)</label><input id="deliveryDirection" type="text" placeholder="Например: тихо, сдержанно, с тревогой"></div>
@@ -77,7 +77,7 @@ async function refreshTimeline(){
   if(entry.downloadUrl){const audio=document.createElement("audio");audio.controls=true;audio.src=entry.downloadUrl;audio.style.width="100%";row.append(audio)}
   root.append(row);
  });
- return data.timeline;
+ $("assemble").disabled=!data.timeline.entries.length||data.timeline.entries.some(x=>x.insertAtMs===null);\n return data.timeline;
 }
 
 function setStatus(s){$("status").textContent=s}
@@ -163,6 +163,18 @@ $("refreshTimeline").addEventListener("click",async()=>{
  const button=$("refreshTimeline");button.disabled=true;
  try{await refreshTimeline();setStatus("Монтажный список обновлён.")}
  catch(error){setStatus("Не удалось получить монтажный список: "+error.message)}
+ finally{button.disabled=false}
+});
+
+$("assemble").addEventListener("click",async()=>{
+ const button=$("assemble"),root=$("assembly");button.disabled=true;root.replaceChildren();
+ try{
+  setStatus("Собираю итоговый MP3 на сервере Vercel. Не закрывай страницу…");
+  const data=await projectApi("/assemble","POST",{});
+  const link=document.createElement("a");link.href=data.assembly.downloadUrl;link.textContent="Скачать готовую аудиокнигу MP3 ("+(data.assembly.size/1024/1024).toFixed(1)+" МБ)";link.style.display="block";link.style.padding="14px";link.style.marginTop="12px";root.append(link);
+  const note=document.createElement("p");note.textContent="Готово. Вставлено реплик: "+data.assembly.clipCount+". Длительность исходной начитки: "+Math.round(data.assembly.durationSeconds/60)+" мин.";root.append(note);
+  setStatus("Итоговый MP3 собран и сохранён в Object Storage.");
+ }catch(error){setStatus("Не удалось собрать MP3: "+error.message)}
  finally{button.disabled=false}
 });
 </script></body></html>
