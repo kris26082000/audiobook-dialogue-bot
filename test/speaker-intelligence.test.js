@@ -28,6 +28,38 @@ test("rejects an attribution cue when the dialogue itself is not in the paragrap
   );
 });
 
+test("accepts a separate same-paragraph pronoun cue when the named antecedent is present", () => {
+  const paragraph = "Гермиона посмотрела на него. — Так бережёт? — спросила она.";
+  assert.equal(
+    telegramTest.hasVerifiableLocalEvidence(paragraph, "Так бережёт?", "Гермиона", "спросила она"),
+    true
+  );
+});
+
+test("rejects a pronoun attribution when its named antecedent is absent from the paragraph", () => {
+  const paragraph = "— Так бережёт? — спросила она.";
+  assert.equal(
+    telegramTest.hasVerifiableLocalEvidence(paragraph, "Так бережёт?", "Гермиона", "спросила она"),
+    false
+  );
+});
+
+test("accepts inflected canonical character names in same-paragraph evidence", () => {
+  const paragraph = "Малфой повернулся к Гермионе. — Скучала? — спросил он.";
+  assert.equal(
+    telegramTest.hasVerifiableLocalEvidence(paragraph, "Скучала?", "Драко Малфой", "спросил он"),
+    true
+  );
+});
+
+test("rejects evidence that has no speech attribution predicate", () => {
+  const paragraph = "Гермиона посмотрела на него. — Так бережёт?";
+  assert.equal(
+    telegramTest.hasVerifiableLocalEvidence(paragraph, "Так бережёт?", "Гермиона", "Гермиона посмотрела на него"),
+    false
+  );
+});
+
 test("rejects evidence that exists only outside the current paragraph", () => {
   const paragraph = "— Что? — спросил он.";
   assert.equal(
@@ -84,8 +116,8 @@ test("two independent YandexGPT passes must agree on exact same-paragraph eviden
   const oldFolder = process.env.YANDEX_FOLDER_ID;
   const paragraph = "Гермиона посмотрела на него. — Да? — спросила она.";
   const replies = [
-    { decisions: [{ id: 0, speaker: "Гермиона", confidence: 0.97, evidence: paragraph, reason: "Местоимение относится к Гермионе." }] },
-    { checks: [{ id: 0, approved: true, speaker: "Гермиона", confidence: 0.96, evidence: paragraph, reason: "Подтверждено локальной ремаркой." }] }
+    { decisions: [{ id: 0, speaker: "Гермиона", confidence: 0.88, evidence: "спросила она", reason: "Местоимение относится к единственной названной женщине в абзаце." }] },
+    { checks: [{ id: 0, approved: true, speaker: "Гермиона", confidence: 0.87, evidence: "спросила она", reason: "Подтверждено локальной ремаркой и antecedent в том же абзаце." }] }
   ];
   let calls = 0;
   process.env.YANDEX_API_KEY = "test-key";
