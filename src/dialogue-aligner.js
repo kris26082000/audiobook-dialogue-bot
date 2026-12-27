@@ -162,12 +162,17 @@ function inferSpeaker(asides, context = "", followingNarration = [], recentNarra
   let wrappedVoiceName = null;
   let voiceCueSeen = false;
   for (const fragment of followingNarration || []) {
-    if (voiceCue.test(String(fragment))) {
+    const fragmentText = String(fragment);
+    const cueMatch = fragmentText.match(voiceCue);
+    if (cueMatch) {
+      const cueEnd = fragmentText.indexOf(cueMatch[0]) + cueMatch[0].length;
+      wrappedVoiceName = lastCharacterName(fragmentText.slice(cueEnd));
+      if (wrappedVoiceName) break;
       voiceCueSeen = true;
       continue;
     }
-    if (voiceCueSeen && normalizeToken(fragment).split(/\s+/u).length <= 2) {
-      wrappedVoiceName = lastCharacterName(fragment);
+    if (voiceCueSeen && normalizeToken(fragmentText).split(/\s+/u).length <= 2) {
+      wrappedVoiceName = lastCharacterName(fragmentText);
       if (wrappedVoiceName) break;
     }
   }
@@ -182,8 +187,7 @@ function inferSpeaker(asides, context = "", followingNarration = [], recentNarra
     .filter(name => name !== "Гермиона" && name !== "Эсма"))];
   const nearestActorIsFemale = nearestActor === "Гермиона" || nearestActor === "Эсма";
   const femalePronoun = /(?:сказала|ответила|прошептала|крикнула|рявкнула|позвала|усмехнулась|добавила|спросила)\s+она(?:$|[\s,.!?])/iu.test(asideText);
-  const malePronoun = /(?:сказал|ответил|прошептал|спросил|крикнул|рявкнул|позвал|усмехнулся|добавил|продолжил)\s+он(?:$|[\s,.!?])/iu.test(asideText) ||
-    /(?:^|\s)он\s+(?:коснулся|провел|провёл|дотронулся|обнял|поднял|качнул)(?:$|\\s)/iu.test(asideText);
+  const malePronoun = /(?:сказал|ответил|прошептал|спросил|крикнул|рявкнул|позвал|усмехнулся|добавил|продолжил)\s+он(?:$|[\s,.!?])/iu.test(asideText);
 
   if (femalePronoun && nearestActorIsFemale && femaleNamesInNearestSentence.length === 1) {
     return { speaker: nearestActor, confidence: 0.93, source: "same-paragraph-female-pronoun" };
