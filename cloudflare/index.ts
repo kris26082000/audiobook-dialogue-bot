@@ -1,39 +1,126 @@
-export default {
-  async fetch(request, env) {
-    const url = new URL(request.url);
-    if (request.method === "GET" && url.pathname === "/") {
-      return new Response(PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
-    }
-    if (url.pathname === "/api/connect" && request.method === "POST") {
-      if (!env.STUDIO_ACCESS_PASSWORD || !env.CREDENTIALS || !env.ENCRYPTION_KEY) return json({error:"Сервис ещё не настроен владельцем."},503);
-      if (!constantTimeEqual(request.headers.get("x-studio-password") || "", env.STUDIO_ACCESS_PASSWORD)) return json({error:"Неверный код доступа."},401);
-      let body;
-      try { body = await request.json(); } catch { return json({error:"Некорректный JSON."},400); }
-      const { yandexApiKey, yandexFolderId, fishApiKey, storageBucket, storageAccessKeyId, storageSecretAccessKey, storageRegion, storageEndpoint } = body || {};
-      if (![yandexApiKey,yandexFolderId,fishApiKey,storageBucket,storageAccessKeyId,storageSecretAccessKey].every(v => typeof v === "string" && v.trim())) return json({error:"Нужны ключи SpeechKit и Fish Audio, а также реквизиты Yandex Object Storage."},400);
-      const endpoint = String(storageEndpoint || "https://storage.yandexcloud.net").trim();
-      let endpointUrl;
-      try { endpointUrl = new URL(endpoint); } catch { return json({error:"Некорректный адрес Object Storage."},400); }
-      if (endpointUrl.protocol !== "https:" || endpointUrl.hostname !== "storage.yandexcloud.net") return json({error:"Пока поддерживается только https://storage.yandexcloud.net."},400);
-      if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(storageBucket.trim())) return json({error:"Некорректное имя бакета."},400);
-      const id = crypto.randomUUID();
-      const encrypted = await encrypt(JSON.stringify({yandexApiKey:yandexApiKey.trim(),yandexFolderId:yandexFolderId.trim(),fishApiKey:fishApiKey.trim(),storageBucket:storageBucket.trim(),storageAccessKeyId:storageAccessKeyId.trim(),storageSecretAccessKey:storageSecretAccessKey.trim(),storageRegion:String(storageRegion || "ru-central1").trim(),storageEndpoint:endpoint}), env.ENCRYPTION_KEY);
-      await env.CREDENTIALS.put(id, JSON.stringify(encrypted));
-      return json({ok:true, connectionId:id, message:"Ключи зашифрованы и сохранены. Сам чат не получает их значения."},201);
-    }
-    if (url.pathname === "/api/health" && request.method === "GET") return json({ok:true, service:"audiobook-credential-gateway",configured:!!(env.CREDENTIALS && env.ENCRYPTION_KEY && env.STUDIO_ACCESS_PASSWORD)});
-    return json({error:"Not found"},404);
+const MAX_AUDIO=250*1024*1024,MAX_TEXT=10*1024*1024;
+export default { async fetch(request,env) {
+ const u=new URL(request.url),p=u.pathname.split("/").filter(Boolean);
+ try {
+  if(request.method==="GET"&&u.pathname==="/")return new Response(PAGE,{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}});
+  if(request.method==="GET"&&u.pathname==="/api/health")return json({ok:true,service:"audiobook-worker",configured:!!(env.CREDENTIALS&&env.ENCRYPTION_KEY&&env.STUDIO_ACCESS_PASSWORD)});
+  if(u.pathname==="/api/connect"&&request.method==="POST")return await connect(request,env);
+  if(p[0]!=="api"||p[1]!=="projects")return json({error:"Not found"},404);
+  if(p.length===2&&request.method==="POST") {
+   if(!passwordOk(request,env))return json({error:"Неверный код доступа."},401);
+   const c=await getCredentials(request,env); if(!c)return json({error:"Сначала подключи API-ключи."},400);
+   const id=hex(crypto.getRandomValues(new Uint8Array(12))),token=base64url(crypto.getRandomValues(new Uint8Array(32)));
+   const m={id,connectionId:request.headers.get("x-connection-id"),createdAt:new Date().toISOString(),expiresAt:new Date(Date.now()+14*86400000).toISOString(),tokenHash:await sha256(token),files:{},generated:[]};
+   await env.CREDENTIALS.put("project:"+id,JSON.stringify(m),{expirationTtl:14*86400});
+   return json({id,token},201);
   }
-};
-function json(value,status=200){return new Response(JSON.stringify(value),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}})}
+  const id=p[2];if(!id||!/^[a-f0-9]{24}$/.test(id))return json({error:"Проект не найден."},404);
+  const m=await getManifest(env,id);if(!m)return json({error:"Проект не найден."},404);
+  const denied=await auth(request,m);if(denied)return json(denied,denied.status);
+  const c=await getCredentialsById(env,m.connectionId);if(!c)return json({error:"Подключение API не найдено."},424);
+  const action=p[3],kind=p[4];
+  if(p.length===3&&request.method==="GET"){const {tokenHash,...out}=m;return json(out);}
+  if(action==="upload-url"&&request.method==="POST"){
+   const b=await request.json(),k=String(b.kind||"");
+   if(!["narration","reference","chapter"].includes(k))return json({error:"Неизвестный тип файла."},400);
+   const ct=String(b.contentType||"application/octet-stream").split(";")[0].toLowerCase();
+   const allowed=k==="chapter"?["text/plain","application/vnd.openxmlformats-officedocument.wordprocessingml.document","application/octet-stream"]:["audio/mpeg","audio/mp3","audio/mp4","audio/x-m4a","audio/wav","audio/x-wav","audio/flac","audio/ogg","audio/opus","application/octet-stream"];
+   if(!allowed.includes(ct))return json({error:"Неподдерживаемый тип файла."},415);
+   const size=Number(b.size||0),limit=k==="chapter"?MAX_TEXT:MAX_AUDIO;
+   if(!Number.isSafeInteger(size)||size<=0||size>limit)return json({error:"Файл превышает допустимый размер."},413);
+   const filename=cleanName(b.filename),key="chatgpt-studio/"+id+"/"+k+"/"+hex(crypto.getRandomValues(new Uint8Array(6)))+"-"+filename;
+   const upload=await presign(c,"PUT",key,ct,900);
+   return json({...upload,key,kind:k,filename,size,contentType:ct});
+  }
+  if(action==="complete"&&request.method==="POST"){
+   const b=await request.json(),k=String(b.kind||""),key=String(b.key||"");
+   if(!["narration","reference","chapter"].includes(k)||!key.startsWith("chatgpt-studio/"+id+"/"+k+"/"))return json({error:"Некорректные данные загрузки."},400);
+   const h=await storageRequest(c,"HEAD",key);const actual=Number(h.headers.get("content-length")||0);
+   if(!actual||actual>(k==="chapter"?MAX_TEXT:MAX_AUDIO))return json({error:"Загруженный объект не найден или превышает лимит."},400);
+   m.files[k]={key,filename:cleanName(b.filename),contentType:String(b.contentType||"application/octet-stream"),size:actual,uploadedAt:new Date().toISOString()};
+   await saveManifest(env,m);return json({ok:true,file:m.files[k]});
+  }
+  if(action==="transcription"&&(request.method==="POST"||request.method==="GET")){
+   if(!m.files?.narration)return json({error:"Сначала загрузи начитку."},400);
+   const headers={"Authorization":"Api-Key "+c.yandexApiKey,"x-folder-id":c.yandexFolderId};
+   if(request.method==="POST"){
+    if(m.transcription?.operationId&&!m.transcription.done)return json({error:"Распознавание уже запущено."},409);
+    const f=m.files.narration,formats={"audio/mpeg":"MP3","audio/mp3":"MP3","audio/wav":"WAV","audio/x-wav":"WAV","audio/flac":"FLAC","audio/mp4":"MP4","audio/x-m4a":"MP4","audio/ogg":"OGG_OPUS","audio/opus":"OGG_OPUS"},fmt=formats[f.contentType];
+    if(!fmt)return json({error:"SpeechKit не поддерживает формат "+f.contentType},415);
+    const uri=c.storageEndpoint+"/"+c.storageBucket+"/"+f.key.split("/").map(encodeURIComponent).join("/");
+    const model={model:"general",language_restriction:{restriction_type:"WHITELIST",language_code:["ru-RU"]},audio_format:{container_audio:{container_audio_type:fmt}}};
+    const r=await fetch("https://stt.api.cloud.yandex.net/stt/v3/recognizeFileAsync",{method:"POST",headers:{...headers,"content-type":"application/json"},body:JSON.stringify({uri,recognition_model:model})});
+    const d=await r.json().catch(()=>({}));if(!r.ok||!d.id)return json({error:"SpeechKit не запустил задачу ("+r.status+")."},502);
+    m.transcription={operationId:d.id,startedAt:new Date().toISOString(),done:false};await saveManifest(env,m);return json({ok:true,status:"processing",operationId:d.id},202);
+   }
+   if(!m.transcription?.operationId)return json({error:"Распознавание ещё не запускалось."},404);
+   if(m.transcription.result)return json({ok:true,status:"done",transcript:m.transcription.result});
+   const st=await fetch("https://operation.api.cloud.yandex.net/operations/"+encodeURIComponent(m.transcription.operationId),{headers}),sd=await st.json().catch(()=>({}));
+   if(!st.ok)return json({error:"Не удалось проверить статус SpeechKit."},502);
+   if(!sd.done)return json({ok:true,status:"processing"},202);
+   if(sd.error)return json({error:"SpeechKit завершил распознавание с ошибкой."},502);
+   const rr=await fetch("https://stt.api.cloud.yandex.net/stt/v3/getRecognition?operation_id="+encodeURIComponent(m.transcription.operationId),{headers}),raw=await rr.text();
+   if(!rr.ok)return json({error:"Не удалось получить расшифровку."},502);
+   const transcript=transcriptFrom(raw);m.transcription={...m.transcription,done:true,completedAt:new Date().toISOString(),result:transcript};await saveManifest(env,m);
+   return json({ok:true,status:"done",transcript});
+  }
+  if(action==="tts"&&request.method==="POST"){
+   if((m.generated||[]).length>=50)return json({error:"Достигнут лимит в 50 фрагментов."},429);
+   const b=await request.json(),textValue=String(b.text||"").trim(),referenceId=String(b.referenceId||"").trim(),direction=String(b.deliveryDirection||"").replace(/[\[\]<>]/g," ").trim().slice(0,420);
+   if(!textValue||textValue.length>5000||!referenceId)return json({error:"Нужны text (до 5000 символов) и referenceId."},400);
+   const r=await fetch("https://api.fish.audio/v1/tts",{method:"POST",headers:{"Authorization":"Bearer "+c.fishApiKey,"Content-Type":"application/json","model":"s3-pro-free"},body:JSON.stringify({text:(direction?"["+direction+"] ":"")+textValue,reference_id:referenceId,language:"ru",format:"mp3",mp3_bitrate:128})});
+   if(!r.ok)return json({error:"Fish Audio TTS вернул ошибку ("+r.status+")."},502);
+   const audio=await r.arrayBuffer();if(!audio.byteLength)return json({error:"Fish Audio вернул пустой файл."},502);
+   const clipId=hex(crypto.getRandomValues(new Uint8Array(8))),key="chatgpt-studio/"+id+"/generated/"+clipId+".mp3";
+   await storageRequest(c,"PUT",key,audio,"audio/mpeg");m.generated=m.generated||[];m.generated.push({id:clipId,key,size:audio.byteLength,createdAt:new Date().toISOString(),text:textValue,referenceId});await saveManifest(env,m);
+   const dl=await presign(c,"GET",key,"",900);return json({ok:true,clipId,size:audio.byteLength,downloadUrl:dl.url});
+  }
+  if(action==="files"&&request.method==="GET"){
+   const f=m.files?.[kind];if(!f)return json({error:"Файл не найден."},404);
+   const dl=await presign(c,"GET",f.key,"",900);return Response.redirect(dl.url,302);
+  }
+  if(action==="generated"&&request.method==="GET"){
+   const clip=(m.generated||[]).find(x=>x.id===kind);if(!clip)return json({error:"Аудиофрагмент не найден."},404);
+   const dl=await presign(c,"GET",clip.key,"",900);return Response.redirect(dl.url,302);
+  }
+  return json({error:"Not found"},404);
+ } catch(e) { return json({error:e?.publicMessage||"Внутренняя ошибка сервиса."},e?.status||500); }
+}};
+function json(v,s=200){return new Response(JSON.stringify(v),{status:s,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}})}
+function hex(a){return [...a].map(x=>x.toString(16).padStart(2,"0")).join("")}
+function base64url(a){let b="";for(const x of a)b+=String.fromCharCode(x);return btoa(b).replace(/=/g,"").replace(/\+/g,"-").replace(/\//g,"_")}
+function cleanName(s){return String(s||"file").replace(/[^\p{L}\p{N}._ -]/gu,"_").slice(0,120)||"file"}
+function passwordOk(r,e){return !!e.STUDIO_ACCESS_PASSWORD&&constantTimeEqual(r.headers.get("x-studio-password")||"",e.STUDIO_ACCESS_PASSWORD)}
 function constantTimeEqual(a,b){const x=new TextEncoder().encode(a),y=new TextEncoder().encode(b);if(x.length!==y.length)return false;let d=0;for(let i=0;i<x.length;i++)d|=x[i]^y[i];return d===0}
-async function encrypt(value,keyText){
-  const raw=Uint8Array.from(atob(keyText),c=>c.charCodeAt(0));
-  if(raw.length!==32)throw new Error("ENCRYPTION_KEY должен быть base64 от 32 случайных байт.");
-  const key=await crypto.subtle.importKey("raw",raw,"AES-GCM",false,["encrypt"]);
-  const iv=crypto.getRandomValues(new Uint8Array(12));
-  const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(value));
-  return {iv:b64(iv),ciphertext:b64(new Uint8Array(cipher)),version:1};
-}
-function b64(bytes){let s="";for(const b of bytes)s+=String.fromCharCode(b);return btoa(s)}
+async function sha256(v){const d=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(v));return hex(new Uint8Array(d))}
+async function encrypt(v,keyText){const raw=Uint8Array.from(atob(keyText),c=>c.charCodeAt(0));if(raw.length!==32)throw new Error();const k=await crypto.subtle.importKey("raw",raw,"AES-GCM",false,["encrypt"]),iv=crypto.getRandomValues(new Uint8Array(12)),ct=await crypto.subtle.encrypt({name:"AES-GCM",iv},k,new TextEncoder().encode(v));return {iv:b64(iv),ciphertext:b64(new Uint8Array(ct)),version:1}}
+async function decrypt(obj,keyText){const raw=Uint8Array.from(atob(keyText),c=>c.charCodeAt(0)),k=await crypto.subtle.importKey("raw",raw,"AES-GCM",false,["decrypt"]),plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:unb64(obj.iv)},k,unb64(obj.ciphertext));return JSON.parse(new TextDecoder().decode(plain))}
+function b64(a){let s="";for(const x of a)s+=String.fromCharCode(x);return btoa(s)}
+function unb64(s){return Uint8Array.from(atob(s),c=>c.charCodeAt(0))}
+async function connect(r,e){if(!passwordOk(r,e)||!e.CREDENTIALS||!e.ENCRYPTION_KEY)return json({error:"Сервис ещё не настроен или неверный код доступа."},401);let b;try{b=await r.json()}catch{return json({error:"Некорректный JSON."},400)}
+ const {yandexApiKey,yandexFolderId,fishApiKey,storageBucket,storageAccessKeyId,storageSecretAccessKey,storageRegion,storageEndpoint}=b||{};
+ if(![yandexApiKey,yandexFolderId,fishApiKey,storageBucket,storageAccessKeyId,storageSecretAccessKey].every(x=>typeof x==="string"&&x.trim()))return json({error:"Заполнены не все обязательные поля."},400);
+ const ep=String(storageEndpoint||"https://storage.yandexcloud.net");let u;try{u=new URL(ep)}catch{return json({error:"Некорректный адрес хранилища."},400)}
+ if(u.protocol!=="https:"||u.hostname!=="storage.yandexcloud.net")return json({error:"Поддерживается только стандартный адрес Yandex Object Storage."},400);
+ const id=crypto.randomUUID(),bundle={yandexApiKey:yandexApiKey.trim(),yandexFolderId:yandexFolderId.trim(),fishApiKey:fishApiKey.trim(),storageBucket:storageBucket.trim(),storageAccessKeyId:storageAccessKeyId.trim(),storageSecretAccessKey:storageSecretAccessKey.trim(),storageRegion:String(storageRegion||"ru-central1"),storageEndpoint:ep};
+ const enc=await encrypt(JSON.stringify(bundle),e.ENCRYPTION_KEY);await e.CREDENTIALS.put("connection:"+id,JSON.stringify(enc));return json({ok:true,connectionId:id},201)}
+async function getCredentials(r,e){return getCredentialsById(e,r.headers.get("x-connection-id"))}
+async function getCredentialsById(e,id){if(!id||!e.CREDENTIALS||!e.ENCRYPTION_KEY)return null;const v=await e.CREDENTIALS.get("connection:"+id);if(!v)return null;try{return await decrypt(JSON.parse(v),e.ENCRYPTION_KEY)}catch{return null}}
+async function getManifest(e,id){const s=await e.CREDENTIALS.get("project:"+id);return s?JSON.parse(s):null}
+async function saveManifest(e,m){await e.CREDENTIALS.put("project:"+m.id,JSON.stringify(m),{expirationTtl:14*86400})}
+async function auth(r,m){if(Date.parse(m.expiresAt)<=Date.now())return {status:410,error:"Срок хранения проекта истёк."};const t=(r.headers.get("authorization")||"").replace(/^Bearer\s+/i,"")||new URL(r.url).searchParams.get("token")||"";return await sha256(t)===m.tokenHash?null:{status:401,error:"Неверная ссылка доступа."}}
+function enc(v){return encodeURIComponent(v).replace(/[!'()*]/g,c=>"%"+c.charCodeAt(0).toString(16).toUpperCase())}
+async function hmac(key,data){const k=await crypto.subtle.importKey("raw",key,{name:"HMAC",hash:"SHA-256"},false,["sign"]);return new Uint8Array(await crypto.subtle.sign("HMAC",k,new TextEncoder().encode(data)))}
+async function digest(v){return hex(new Uint8Array(await crypto.subtle.digest("SHA-256",v)))}
+async function signingKey(secret,date,region){let k=await hmac(new TextEncoder().encode("AWS4"+secret),date);k=await hmac(k,region);k=await hmac(k,"s3");return hmac(k,"aws4_request")}
+function objectPath(c,key){return "/"+enc(c.storageBucket)+"/"+key.split("/").map(enc).join("/")}
+async function presign(c,method,key,contentType="",expires=900){const u=new URL(c.storageEndpoint),now=new Date(),amz=now.toISOString().replace(/[:-]|\.\d{3}/g,""),date=amz.slice(0,8),scope=date+"/"+c.storageRegion+"/s3/aws4_request",credential=c.storageAccessKeyId+"/"+scope;
+ const params={"X-Amz-Algorithm":"AWS4-HMAC-SHA256","X-Amz-Credential":credential,"X-Amz-Date":amz,"X-Amz-Expires":String(expires),"X-Amz-SignedHeaders":"host"},query=Object.keys(params).sort().map(k=>enc(k)+"="+enc(params[k])).join("&"),uri=objectPath(c,key);
+ const canonical=[method,uri,query,"host:"+u.host+"\n","host","UNSIGNED-PAYLOAD"].join("\n"),sig=hex(await hmac(await signingKey(c.storageSecretAccessKey,date,c.storageRegion),["AWS4-HMAC-SHA256",amz,scope,await digest(new TextEncoder().encode(canonical))].join("\n")));
+ return {url:c.storageEndpoint+uri+"?"+query+"&X-Amz-Signature="+sig,headers:method==="PUT"?{"Content-Type":contentType}:{},expiresIn:expires}}
+async function storageRequest(c,method,key,body,contentType){const u=new URL(c.storageEndpoint),uri=objectPath(c,key),now=new Date(),amz=now.toISOString().replace(/[:-]|\.\d{3}/g,""),date=amz.slice(0,8),payload=body||new Uint8Array(),hash=await digest(payload),signedHeaders=(contentType?"content-type;":"")+"host;x-amz-content-sha256;x-amz-date",canonicalHeaders=(contentType?"content-type:"+contentType+"\n":"")+"host:"+u.host+"\n"+"x-amz-content-sha256:"+hash+"\n"+"x-amz-date:"+amz+"\n",canonical=[method,uri,"",canonicalHeaders,signedHeaders,hash].join("\n"),scope=date+"/"+c.storageRegion+"/s3/aws4_request",sig=hex(await hmac(await signingKey(c.storageSecretAccessKey,date,c.storageRegion),["AWS4-HMAC-SHA256",amz,scope,await digest(new TextEncoder().encode(canonical))].join("\n")));
+ const headers={"x-amz-content-sha256":hash,"x-amz-date":amz,"authorization":"AWS4-HMAC-SHA256 Credential="+c.storageAccessKeyId+"/"+scope+", SignedHeaders="+signedHeaders+", Signature="+sig};if(contentType)headers["content-type"]=contentType;
+ const resp=await fetch(c.storageEndpoint+uri,{method,headers,body:method==="PUT"?payload:undefined});if(!resp.ok)throw Object.assign(new Error("storage"),{status:502});return resp}
+function parseEvents(raw){try{const p=JSON.parse(raw);return Array.isArray(p)?p:Array.isArray(p.events)?p.events:Array.isArray(p.results)?p.results:p.result&&Array.isArray(p.result.events)?p.result.events:[p]}catch{return raw.split(/\r?\n/).filter(Boolean).map(x=>{try{return JSON.parse(x)}catch{return null}}).filter(Boolean)}}
+function transcriptFrom(raw){const events=parseEvents(raw),words=[],texts=[];for(const item of events){const e=item?.result&&typeof item.result==="object"?{...item,...item.result}:item||{};for(const c of [e.finalRefinement,e.final_refinement,e.final,e]){const n=c?.normalizedText||c?.normalized_text||c,a=n?.alternatives?.[0];if(a?.text&&!texts.includes(a.text))texts.push(a.text);if(a?.words)for(const w of a.words){const start=Number(w.startTimeMs??w.start_time_ms??0),end=Number(w.endTimeMs??w.end_time_ms??0);if(w.text)words.push({text:w.text,startMs:start,endMs:end})}}}words.sort((a,b)=>a.startMs-b.startMs);return {text:texts.join(" ").replace(/\s+/g," ").trim()||words.map(w=>w.text).join(" "),words,timedText:words.map(w=>"["+((w.startMs||0)/1000).toFixed(3)+"s] "+w.text).join("\n"),eventsCount:events.length}}
 const PAGE = `<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Подключение API</title><style>body{font:16px system-ui;background:#f4f5f7;margin:0;padding:20px;color:#202124}main{max-width:560px;margin:6vh auto;background:white;padding:24px;border-radius:16px}label{display:block;font-weight:600;margin:16px 0 6px}input{width:100%;box-sizing:border-box;padding:12px;border:1px solid #ccd0d7;border-radius:9px;font:inherit}button{margin-top:20px;padding:13px 18px;background:#202124;color:white;border:0;border-radius:9px;font:inherit}#status{white-space:pre-wrap;margin-top:16px}small{color:#666}</style><main><h2>Подключение API аудиокниги</h2><p>Ключи передаются по HTTPS и сохраняются в зашифрованном виде. Не вставляй их в чат.</p><form id="f"><label>Код доступа к странице</label><input id="pw" type="password" required autocomplete="current-password"><label>Yandex SpeechKit API key</label><input id="yk" type="password" required autocomplete="off"><label>Yandex Cloud Folder ID</label><input id="yf" required autocomplete="off"><label>Fish Audio API key</label><input id="fk" type="password" required autocomplete="off"><hr><h3>Yandex Object Storage — для файлов аудио</h3><label>Имя бакета</label><input id="sb" required autocomplete="off"><label>Access Key ID</label><input id="sak" type="password" required autocomplete="off"><label>Secret Access Key</label><input id="ssk" type="password" required autocomplete="off"><label>Регион</label><input id="sr" value="ru-central1" required autocomplete="off"><label>Адрес хранилища</label><input id="se" value="https://storage.yandexcloud.net" required autocomplete="url"><button>Сохранить ключи</button></form><div id="status" role="status"></div><small>После сохранения секреты очищаются из формы. Само сохранение ещё не означает, что аудиосервис подключён к этому чату.</small></main><script>document.getElementById('f').addEventListener('submit',async e=>{e.preventDefault();const s=document.getElementById('status'),b=e.target.querySelector('button');b.disabled=true;s.textContent='Шифрую и сохраняю…';try{const r=await fetch('/api/connect',{method:'POST',headers:{'content-type':'application/json','x-studio-password':document.getElementById('pw').value},body:JSON.stringify({yandexApiKey:document.getElementById('yk').value,yandexFolderId:document.getElementById('yf').value,fishApiKey:document.getElementById('fk').value,storageBucket:document.getElementById('sb').value,storageAccessKeyId:document.getElementById('sak').value,storageSecretAccessKey:document.getElementById('ssk').value,storageRegion:document.getElementById('sr').value,storageEndpoint:document.getElementById('se').value})});const d=await r.json();if(!r.ok)throw Error(d.error||'Ошибка');s.textContent='Ключи сохранены. ID подключения: '+d.connectionId;for(const id of ['yk','yf','fk','pw','sb','sak','ssk'])document.getElementById(id).value='';}catch(err){s.textContent='Ошибка: '+err.message}finally{b.disabled=false}})</script></html>`;
