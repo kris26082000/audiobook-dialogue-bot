@@ -166,6 +166,8 @@ function inferSpeaker(asides, context = "", followingNarration = [], recentNarra
   const femaleNamesInNearestSentence = nearestNames.filter(name => name === "Гермиона" || name === "Эсма");
   const femaleNamesInParagraph = [...new Set(characterNames(contextText)
     .filter(name => name === "Гермиона" || name === "Эсма"))];
+  const maleNamesInParagraph = [...new Set(characterNames(contextText)
+    .filter(name => name !== "Гермиона" && name !== "Эсма"))];
   const nearestActorIsFemale = nearestActor === "Гермиона" || nearestActor === "Эсма";
   const femalePronoun = /(?:сказала|ответила|прошептала|крикнула|рявкнула|позвала|усмехнулась|добавила|спросила)\s+она(?:$|[\s,.!?])/iu.test(asideText);
   const malePronoun = /(?:сказал|ответил|прошептал|спросил|крикнул|рявкнул|позвал|усмехнулся|добавил|продолжил)\s+он(?:$|[\s,.!?])/iu.test(asideText) ||
@@ -179,6 +181,9 @@ function inferSpeaker(asides, context = "", followingNarration = [], recentNarra
   }
   if (malePronoun && nearestActor && !nearestActorIsFemale) {
     return { speaker: nearestActor, confidence: 0.93, source: "same-paragraph-male-pronoun" };
+  }
+  if (malePronoun && maleNamesInParagraph.length === 1) {
+    return { speaker: maleNamesInParagraph[0], confidence: 0.91, source: "same-paragraph-male-pronoun" };
   }
 
   // A generic "man" can be resolved only when the immediately relevant
