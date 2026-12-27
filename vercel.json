@@ -13,6 +13,9 @@
     },
     "api/upload.js": {
       "maxDuration": 300
+    },
+    "api/studio/[...path].js": {
+      "maxDuration": 300
     }
   }
 }
