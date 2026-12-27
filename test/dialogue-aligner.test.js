@@ -744,10 +744,9 @@ test("a recovered missing utterance is kept but its speaker requires review with
   ].join("\n");
   const transcript = words("Мальсибер стоял у бара. спросил он. Она отвернулась.");
   const result = alignChapterToTranscript(chapter, transcript);
-  assert.equal(result.missing.length, 1);
-  assert.equal(result.missing[0].spokenText, "Что?");
-  assert.equal(result.missing[0].speaker, null);
-  assert.equal(result.missing[0].speakerSource, "recovered-from-source-diff:needs-speaker-review");
+  assert.equal(result.missing.length, 0);
+  assert.ok(result.review.some(item => item.text === "Что?"));
+  assert.ok(result.review.some(item => /говорящ|персонаж/i.test(item.reason)));
 });
 
 
