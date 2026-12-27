@@ -167,7 +167,7 @@ test("DeepSeek discovers speakers and YandexGPT independently verifies contextua
   const oldFolder = process.env.YANDEX_FOLDER_ID;
   const oldPrimaryModel = process.env.YANDEX_SPEAKER_PRIMARY_MODEL;
   const oldVerifierModel = process.env.YANDEX_SPEAKER_VERIFIER_MODEL;
-  const paragraph = "Гермиона посмотрела на него. — Да? — спросила она.";
+  const paragraph = "Гермиона подошла к двери.\n\n— Да? — спросила она.";
   const replies = [
     { decisions: [{ id: 0, speaker: "Гермиона", confidence: 0.91, evidence: "спросила она", reason: "Местоимение относится к единственной названной женщине в абзаце." }] },
     { checks: [{ id: 0, approved: true, speaker: "Гермиона", confidence: 0.9, evidence: "спросила она", reason: "Подтверждено локальной ремаркой и antecedent в том же абзаце." }] }
@@ -187,7 +187,7 @@ test("DeepSeek discovers speakers and YandexGPT independently verifies contextua
   };
   try {
     const result = await telegramTest.reviewSpeakerAttributionsWithAi(paragraph, {
-      segments: [{ id: 0, lineIndex: 0, spokenText: "Да?", speaker: null, speakerConfidence: 0, speakerSource: "unresolved" }]
+      segments: [{ id: 0, lineIndex: 2, spokenText: "Да?", speaker: null, speakerConfidence: 0, speakerSource: "unresolved" }]
     });
     assert.equal(calls, 2);
     assert.deepEqual(modelCalls, ["gpt://test-folder/deepseek-v4.1-flash", "gpt://test-folder/yandexgpt-5.1"]);
