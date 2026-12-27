@@ -269,12 +269,14 @@ function hasVerifiableLocalEvidence(paragraph, quote, speaker, evidence) {
   const normalizedEvidence = normalizeCharacterName(evidence);
   const normalizedQuote = normalizeCharacterName(quote);
   const normalizedSpeaker = normalizeCharacterName(speaker);
+  if (!normalizedQuote || !normalizedParagraph.includes(normalizedQuote)) return false;
   if (!normalizedEvidence || normalizedEvidence.length > 360 ||
       !normalizedParagraph.includes(normalizedEvidence)) return false;
-  const quoteTokens = normalizedQuote.split(/\s+/u).filter(token => token.length > 2);
-  const evidenceTokens = new Set(normalizedEvidence.split(/\s+/u));
-  const quoteOverlap = quoteTokens.filter(token => evidenceTokens.has(token)).length;
-  if (quoteTokens.length && quoteOverlap < Math.min(2, quoteTokens.length)) return false;
+  // The dialogue and its attribution cue are often separate clauses:
+  // e.g. «— Да? — спросила она». Requiring quote words inside the
+  // evidence span incorrectly rejects a valid same-paragraph pronoun cue.
+  // Verify quote presence in the paragraph, and verify the attribution
+  // evidence independently; the two-pass model check validates their link.
   const hasAttributionCue = /(?:^|[^\p{L}\p{N}])(?:сказал|сказала|сказали|ответил|ответила|ответили|спросил|спросила|спросили|прошептал|прошептала|крикнул|крикнула|рявкнул|рявкнула|буркнул|буркнула|протянул|протянула|воскликнул|воскликнула|позвал|позвала|добавил|добавила|продолжил|продолжила|усмехнулся|усмехнулась|хмыкнул|хмыкнула|он|она|они)(?![\p{L}\p{N}])/iu.test(String(evidence));
   const hasSpeakerOrPronoun = (normalizedSpeaker && normalizedEvidence.includes(normalizedSpeaker)) ||
     /(?:^|\s)(?:он|она|они)(?:\s|$)/u.test(normalizedEvidence);
@@ -313,7 +315,7 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
         "Печатный абзац — единственный источник доказательства. Не используй соседние абзацы и не назначай персонажа только потому, что его имя где-то упомянуто.",
         "Ищи авторскую ремарку, глагол речи, грамматический субъект или однозначную кореференцию местоимения внутри ТОГО ЖЕ абзаца.",
         "Если в абзаце несколько персонажей и нельзя однозначно связать реплику с одним из них, верни speaker:null. Не угадывай по очередности реплик.",
-        "Цитируй краткий дословный evidence из текущего абзаца, который связывает именно эту реплику с говорящим. Уверенность >= 0.9 ставь только при однозначном доказательстве.",
+        "Цитируй краткий дословный evidence из текущего абзаца: авторскую ремарку или местоименную конструкцию, связывающую эту реплику с говорящим. Не требуй, чтобы слова реплики повторялись внутри самой ремарки: достаточно, что и реплика, и точная ремарка находятся в одном абзаце. Уверенность >= 0.9 ставь только при однозначном доказательстве.",
         "Верни только JSON: {\"decisions\":[{\"id\":0,\"speaker\":\"имя персонажа\" или null,\"confidence\":0.0,\"evidence\":\"дословный фрагмент из абзаца\",\"reason\":\"краткое объяснение\"}]}",
         "КАНДИДАТЫ:\n" + JSON.stringify(batch)
       ].join("\n"), 4000);
@@ -336,7 +338,7 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
       const verify = await requestYandexJson([
         "Ты независимый проверяющий атрибуции реплик. Перепроверь каждое предложенное назначение, не доверяй первому анализу.",
         "Разрешено подтверждать говорящего только по доказательству, которое находится в том же абзаце, что и реплика. Имя в соседнем абзаце само по себе не является доказательством.",
-        "Проверь, что цитата действительно связана с указанным персонажем авторской ремаркой или однозначной кореференцией. При сомнении approved:false.",
+        "Проверь связь конкретной реплики с указанным персонажем по авторской ремарке или однозначной кореференции в том же абзаце. Слова реплики и ремарка не обязаны входить в один непрерывный фрагмент evidence. При сомнении approved:false.",
         "Верни только JSON: {\"checks\":[{\"id\":0,\"approved\":true,\"speaker\":\"имя персонажа\" или null,\"confidence\":0.0,\"evidence\":\"дословный фрагмент из того же абзаца\",\"reason\":\"краткое объяснение\"}]}",
         "АБЗАЦЫ И ПРЕДЛОЖЕННЫЕ РЕШЕНИЯ:\n" + JSON.stringify(batch.map(candidate => ({
           ...candidate,
