@@ -9,7 +9,6 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    environment: cloudflare-production
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -36,6 +35,5 @@ jobs:
       - name: Verify Worker health endpoint
         run: |
           set -euo pipefail
-          URL="https://audiobook-gateway.${{ secrets.CLOUDFLARE_WORKERS_SUBDOMAIN }}.workers.dev/api/health"
-          echo "Checking Worker health at configured workers.dev address."
-          curl --fail --silent --show-error "$URL"
+          test -n "${{ secrets.WORKER_URL }}"
+          curl --fail --silent --show-error "${{ secrets.WORKER_URL }}/api/health"
