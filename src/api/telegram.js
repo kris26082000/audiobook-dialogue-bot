@@ -1917,6 +1917,7 @@ async function runAssembly(chatId) {
   let clipNumber = 0;
   for (let i = 0; i < alignment.missing.length; i++) {
     const item = alignment.missing[i] || {};
+    if (alignment.selectionMode === true && item.selectedForGeneration !== true) continue;
     const segments = Array.isArray(item.segments) && item.segments.length
       ? item.segments
       : [{ spokenText: item.spokenText, insertAtMs: item.insertAtMs, audioKey: item.audioKey }];
@@ -1948,6 +1949,7 @@ async function runAssembly(chatId) {
       }
     }
   }
+  if (!clipNumber) issues.push("Нет выбранных реплик для сборки.");
   if (issues.length) {
     const detail = issues.slice(0, 25).map(x => "• " + x).join("\n");
     await send(chatId, "Сборку не начинаю: проверка нашла " + issues.length +
