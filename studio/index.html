@@ -28,10 +28,14 @@ const $=id=>document.getElementById(id);
 let packageInfo=null;
 function setStatus(s){$("status").textContent=s}
 async function sendFile(id,token,kind,file){
- const response=await fetch("/api/projects/"+id+"/files/"+kind,{method:"POST",headers:{"Authorization":"Bearer "+token,"Content-Type":file.type||"application/octet-stream","X-File-Name":encodeURIComponent(file.name)},body:file});
- const data=await response.json().catch(()=>({}));
- if(!response.ok)throw new Error(data.error||"Ошибка загрузки "+file.name);
- return data;
+ const contentType=file.type||"application/octet-stream";
+ const p=await fetch("/api/studio/projects/"+id+"/upload-url",{method:"POST",headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({kind,filename:file.name,contentType,size:file.size})});
+ const upload=await p.json().catch(()=>({}));if(!p.ok)throw new Error(upload.error||"Не удалось подготовить загрузку");
+ const put=await fetch(upload.url,{method:"PUT",headers:upload.headers,body:file});
+ if(!put.ok)throw new Error("Object Storage отклонил загрузку ("+put.status+")");
+ const done=await fetch("/api/studio/projects/"+id+"/complete",{method:"POST",headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({kind,key:upload.key,filename:upload.filename,contentType:upload.contentType})});
+ const result=await done.json().catch(()=>({}));if(!done.ok)throw new Error(result.error||"Не удалось подтвердить загрузку");
+ return result.file;
 }
 $("upload").addEventListener("click",async()=>{
  const items=[["narration",$("narration").files[0]],["reference",$("reference").files[0]],["chapter",$("chapter").files[0]]].filter(x=>x[1]);
@@ -39,18 +43,19 @@ $("upload").addEventListener("click",async()=>{
  $("upload").disabled=true;$("result").style.display="none";$("progress").value=0;
  try{
   setStatus("Создаю защищённый пакет…");
-  const created=await fetch("/api/projects",{method:"POST",headers:{"X-Studio-Password":$("password").value}}).then(async r=>{const d=await r.json();if(!r.ok)throw new Error(d.error||"Не удалось создать пакет");return d});
+  const response=await fetch("/api/studio/projects",{method:"POST",headers:{"X-Studio-Password":$("password").value}});
+  const created=await response.json().catch(()=>({}));if(!response.ok)throw new Error(created.error||"Не удалось создать пакет");
   packageInfo={id:created.id,token:created.token,files:{}};
   for(let i=0;i<items.length;i++){
-   const [kind,file]=items[i];setStatus("Загружаю "+file.name+" ("+(i+1)+"/"+items.length+")…");
+   const [kind,file]=items[i];setStatus("Загружаю "+file.name+" ("+(i+1)+"/"+items.length+") напрямую в Object Storage…");
    packageInfo.files[kind]=await sendFile(created.id,created.token,kind,file);
    $("progress").value=Math.round((i+1)/items.length*100);
   }
-  const base=location.origin+"/api/projects/"+created.id;
+  const base=location.origin+"/api/studio/projects/"+created.id;
   packageInfo.projectUrl=base+"?token="+encodeURIComponent(created.token);
   for(const kind of Object.keys(packageInfo.files))packageInfo.files[kind].url=base+"/files/"+kind+"?token="+encodeURIComponent(created.token);
   $("details").textContent="ID: "+created.id+"\n"+Object.entries(packageInfo.files).map(([k,v])=>k+": "+v.filename+" — "+v.url).join("\n");
-  $("result").style.display="block";setStatus("Все выбранные файлы загружены. Сохрани сведения о пакете.");
+  $("result").style.display="block";setStatus("Все выбранные файлы загружены напрямую в Object Storage. Сохрани сведения о пакете.");
  }catch(e){setStatus("Не удалось завершить загрузку: "+e.message);$("upload").disabled=false}
 });
 $("copy").addEventListener("click",async()=>{if(!packageInfo)return;await navigator.clipboard.writeText(JSON.stringify(packageInfo,null,2));setStatus("Сведения о пакете скопированы.")});
@@ -59,7 +64,7 @@ $("transcribe").addEventListener("click",async()=>{
  $("transcribe").disabled=true;$("transcript").value="";
  try{
   setStatus("Отправляю начитку в Yandex SpeechKit…");
-  const base="/api/projects/"+packageInfo.id+"/transcription";
+  const base="/api/studio/projects/"+packageInfo.id+"/transcription";
   const headers={"Authorization":"Bearer "+packageInfo.token};
   let response=await fetch(base,{method:"POST",headers});
   let data=await response.json().catch(()=>({}));
