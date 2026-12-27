@@ -111,7 +111,7 @@ const server=http.createServer(async(req,res)=>{
     const supplied=(req.headers.authorization||"").replace(/^Bearer\s+/i,"") || url.searchParams.get("token") || "";
     if(Date.parse(manifest.expiresAt||"")<=Date.now()) return send(res,410,{error:"Срок хранения пакета истёк."});
     if(!safeEqual(sha256(supplied),manifest.tokenHash)) return send(res,401,{error:"Неверная или истёкшая ссылка доступа."});
-    if(req.method==="GET" && !kind && !isTts && !url.pathname.includes("/generated/")) {
+    if(req.method==="GET" && !kind && !isTts && !isTranscription && !url.pathname.includes("/generated/")) {
       const {tokenHash,...publicManifest}=manifest;
       return send(res,200,publicManifest);
     }
