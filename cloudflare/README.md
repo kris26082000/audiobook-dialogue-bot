@@ -16,7 +16,7 @@ The Worker now contains the first server-side processing routes. It is still an 
 - Fish Audio API key.
 - Yandex Object Storage bucket, access key ID, secret access key, region, HTTPS endpoint.
 
-The credential bundle is encrypted with AES-256-GCM before being written to KV. The connection ID is returned once and is used by the private project API; API key values are never returned by the Worker.
+The credential bundle is encrypted with AES-256-GCM before being written to KV. Encrypted credentials expire after 14 days, matching the project retention window. The connection ID is returned once and is used by the private project API; API key values are never returned by the Worker.
 
 ## Implemented Worker routes
 
