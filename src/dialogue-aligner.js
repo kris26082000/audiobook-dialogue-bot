@@ -664,6 +664,8 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
         ? override.speaker.trim() : null;
       segment.speakerConfidence = Number(override.confidence) || 0;
       segment.speakerSource = String(override.source || "ai-speaker-review");
+      segment.speakerEvidence = String(override.evidence || "");
+      segment.speakerReviewReason = String(override.reason || "");
     }
   }
   const sourceTokens = parsed.tokens;
@@ -1010,7 +1012,13 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
     if (!speakerIsGrounded) {
       review.push({
         text: segment.spokenText,
-        reason: "В тексте нет достаточно явного указания на говорящего. Назначьте персонажа вручную перед генерацией голоса."
+        speaker: segment.speaker || null,
+        speakerConfidence: segment.speakerConfidence || 0,
+        speakerSource: segment.speakerSource || "unresolved",
+        speakerEvidence: segment.speakerEvidence || "",
+        speakerReviewReason: segment.speakerReviewReason || "",
+        reason: segment.speakerReviewReason ||
+          "В тексте нет достаточно явного указания на говорящего. Назначьте персонажа вручную перед генерацией голоса."
       });
       continue;
     }
@@ -1033,6 +1041,8 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
       speaker: segment.speaker,
       speakerConfidence: segment.speakerConfidence,
       speakerSource: segment.speakerSource,
+      speakerEvidence: segment.speakerEvidence || "",
+      speakerReviewReason: segment.speakerReviewReason || "",
       insertAtMs: part.insertAtMs,
       confidence,
       deliveryDirection: segment.deliveryDirection,
