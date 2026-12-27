@@ -10,7 +10,7 @@ input{display:block;width:100%;font:inherit;padding:12px;border:1px solid #d5d8d
 button{font:inherit;font-weight:650;padding:13px 18px;border:0;border-radius:10px;background:#202124;color:#fff;cursor:pointer}
 button:disabled{opacity:.5;cursor:wait}.muted{background:#eceef1;color:#202124}
 #status{white-space:pre-wrap;margin-top:18px;min-height:24px}progress{width:100%;height:12px;margin-top:10px}
-#result{display:none;margin-top:18px;padding:14px;background:#f6f7f8;border-radius:12px;overflow-wrap:anywhere}
+#result{display:none;margin-top:18px;padding:14px;background:#f6f7f8;border-radius:12px;overflow-wrap:anywhere}textarea{width:100%;min-height:220px;margin-top:12px;padding:12px;border:1px solid #d5d8de;border-radius:10px;font:13px/1.5 ui-monospace,monospace}
 a{color:#2457c5} .note{font-size:13px;color:#777}
 </style></head><body><main>
 <h1>Загрузка материалов главы</h1>
@@ -21,7 +21,7 @@ a{color:#2457c5} .note{font-size:13px;color:#777}
 <div class="field"><label for="chapter">3. Текст главы</label><input id="chapter" type="file" accept=".txt,.docx,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document"><small>TXT или DOCX. До 10 МБ.</small></div>
 <button id="upload">Создать пакет и загрузить файлы</button>
 <progress id="progress" max="100" value="0"></progress><div id="status" role="status">После загрузки появится идентификатор пакета и защищённые ссылки.</div>
-<div id="result"><strong>Пакет создан.</strong><p id="details"></p><button class="muted" id="copy">Скопировать сведения о пакете</button></div>
+<div id="result"><strong>Пакет создан.</strong><p id="details"></p><button class="muted" id="copy">Скопировать сведения о пакете</button><p><button id="transcribe">Распознать начитку через Yandex SpeechKit</button></p><textarea id="transcript" readonly placeholder="Здесь появится расшифровка с временными отметками слов."></textarea></div>
 <p class="note">Ссылки доступа секретные — не пересылай их посторонним. API-ключ Fish Audio в браузере не используется.</p>
 </main><script>
 const $=id=>document.getElementById(id);
@@ -54,4 +54,29 @@ $("upload").addEventListener("click",async()=>{
  }catch(e){setStatus("Не удалось завершить загрузку: "+e.message);$("upload").disabled=false}
 });
 $("copy").addEventListener("click",async()=>{if(!packageInfo)return;await navigator.clipboard.writeText(JSON.stringify(packageInfo,null,2));setStatus("Сведения о пакете скопированы.")});
+$("transcribe").addEventListener("click",async()=>{
+ if(!packageInfo?.files?.narration){setStatus("Сначала загрузи файл начитки.");return}
+ $("transcribe").disabled=true;$("transcript").value="";
+ try{
+  setStatus("Отправляю начитку в Yandex SpeechKit…");
+  const base="/api/projects/"+packageInfo.id+"/transcription";
+  const headers={"Authorization":"Bearer "+packageInfo.token};
+  let response=await fetch(base,{method:"POST",headers});
+  let data=await response.json().catch(()=>({}));
+  if(!response.ok && response.status!==409)throw new Error(data.error||"Не удалось запустить распознавание");
+  setStatus("SpeechKit распознаёт аудио. Это асинхронная задача; ожидаю результат…");
+  for(let attempt=0;attempt<90;attempt++){
+   await new Promise(resolve=>setTimeout(resolve,10000));
+   response=await fetch(base,{headers});
+   data=await response.json().catch(()=>({}));
+   if(response.status===202)continue;
+   if(!response.ok)throw new Error(data.error||"Ошибка получения результата");
+   $("transcript").value=data.transcript?.timedText||data.transcript?.text||"Расшифровка получена, но текстовые сегменты не вернулись.";
+   setStatus("Распознавание завершено. Получено слов с таймкодами: "+(data.transcript?.words?.length||0)+".");
+   return;
+  }
+  setStatus("Распознавание ещё выполняется. Можно нажать кнопку позже — результат будет сохранён на сервере.");
+ }catch(e){setStatus("Ошибка распознавания: "+e.message)}
+ finally{$("transcribe").disabled=false}
+});
 </script></body></html>
