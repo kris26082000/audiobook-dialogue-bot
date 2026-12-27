@@ -1,38 +1,46 @@
-# Cloudflare audiobook gateway
+# Cloudflare audiobook service — development branch
 
-This Worker is an early deployment scaffold, not yet a working audiobook-processing service.
+The Worker now contains the first server-side processing routes. It is still an engineering build, not a deployed or end-user-ready application.
 
-## Required Cloudflare resources
+## Cloudflare resources
 
-- Worker named `audiobook-gateway`.
-- Workers KV namespace bound as `CREDENTIALS` using the namespace ID already provided by the user.
+- Worker name: `audiobook-gateway`.
+- KV binding: `CREDENTIALS`, namespace ID supplied for this project.
 - Worker secrets:
-  - `STUDIO_ACCESS_PASSWORD`: private password used to protect the credential-entry page.
+  - `STUDIO_ACCESS_PASSWORD`: private access password for the credential page.
   - `ENCRYPTION_KEY`: base64 encoding of exactly 32 cryptographically random bytes.
 
-## Credentials collected by the page
+## Credentials accepted by the protected page
 
-The page accepts and encrypts:
 - Yandex SpeechKit API key and folder ID.
 - Fish Audio API key.
-- Yandex Object Storage bucket, access key ID, secret access key, region, and HTTPS endpoint.
+- Yandex Object Storage bucket, access key ID, secret access key, region, HTTPS endpoint.
 
-Storage credentials are required because the narration file is too large to safely pass through a Worker request. The planned upload flow uses short-lived S3-compatible presigned URLs so the browser can upload directly to Yandex Object Storage.
+The credential bundle is encrypted with AES-256-GCM before being written to KV. The connection ID is returned once and is used by the private project API; API key values are never returned by the Worker.
 
-## Implemented
+## Implemented Worker routes
 
-- Mobile-friendly credential form.
-- Password-protected credential submission.
-- AES-256-GCM encryption before writing the credential bundle to Workers KV.
-- Health endpoint.
+- `GET /` — mobile-friendly credential entry page.
+- `POST /api/connect` — validates and encrypts the credential bundle.
+- `GET /api/health` — reports whether the required Worker bindings/secrets exist (does not reveal secret values).
+- `POST /api/projects` — creates a 14-day project using `x-studio-password` and `x-connection-id`; returns a bearer token once.
+- `GET /api/projects/:id` — reads project metadata with bearer token.
+- `POST /api/projects/:id/upload-url` — creates a short-lived Yandex S3-compatible presigned upload URL for narration, reference audio, or chapter text.
+- `POST /api/projects/:id/complete` — verifies uploaded object with Object Storage HEAD and records metadata.
+- `POST /api/projects/:id/transcription` — starts Yandex SpeechKit v3 async recognition.
+- `GET /api/projects/:id/transcription` — polls SpeechKit and returns text plus word timestamps.
+- `POST /api/projects/:id/tts` — generates one Fish Audio clip and stores it in Object Storage.
+- `GET /api/projects/:id/files/:kind` and `GET /api/projects/:id/generated/:clipId` — issue short-lived download redirects.
 
-## Not implemented
+Project manifests and encrypted credential bundles use KV. Large audio files are uploaded directly from the browser to Yandex Object Storage using presigned URLs, not streamed through the Worker.
 
-- Decryption and use of the stored credentials by the processing routes.
-- Project creation, upload URL creation, upload verification, and file manifests.
-- Yandex SpeechKit v3 recognition and timestamp extraction.
-- Fish Audio TTS clip generation.
-- Dialogue timeline review and final MP3 assembly.
-- A supported authenticated ChatGPT connector. A Worker URL and saved credentials alone do not grant this chat access to private files or API keys.
+## Remaining work / limitations
 
-Do not deploy yet. The page is only the secure credential intake stage; it is not the finished platform. No API credentials should be sent in ChatGPT messages.
+- The page does not yet include the complete project upload, transcription, dialogue-review, and generation interface.
+- The API routes need automated integration tests against a Cloudflare-compatible runtime and real Yandex/Fish test credentials.
+- Yandex Object Storage CORS must allow browser `PUT` from the eventual Worker page origin, and allow the required request headers.
+- Final timeline editing and MP3 assembly are not implemented. The final assembly needs a browser-side audio engine or a separate compute service; it must preserve the original narration and insert generated clips with the agreed pauses.
+- No authenticated ChatGPT connector exists in this project. A deployed Worker does not automatically give this chat access to private uploaded files or stored credentials.
+- This branch has not been deployed. Do not treat it as ready for real credentials or production use until integration testing and the assembly workflow are complete.
+
+Never paste API keys into ChatGPT messages.
