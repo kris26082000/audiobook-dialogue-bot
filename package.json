@@ -5,7 +5,9 @@
   "dependencies": {
     "ffmpeg-static": "^5.2.0",
     "@vercel/functions": "^4.0.8",
-    "@vercel/blob": "^2.0.0"
+    "@vercel/blob": "^2.0.0",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "zod": "^4.1.12"
   },
   "scripts": {
     "test": "node --test",
