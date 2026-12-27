@@ -2373,7 +2373,7 @@ module.exports = async (req, res) => {
         "/upload — загрузить большое аудио\n/test — проверить YandexGPT\n/storage_test — проверить хранилище");
       return res.status(200).send("ok");
     }
-    if (text === "/upload") {
+    if (text === "/upload" || text === "Большое аудио") {
       const uploadUrl = createLargeUploadUrl(chatId);
       await send(chatId, "Загрузи часовую начитку через защищённую страницу. Выбери MP3/M4A/WAV — вручную делить файл не нужно. Ссылка действует 20 минут:\n" + uploadUrl);
       return res.status(200).send("ok");
