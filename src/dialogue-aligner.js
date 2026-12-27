@@ -444,7 +444,7 @@ function extractChapterDialogue(chapterText) {
       const priorDialogue = partIndex >= 2 && kinds[partIndex - 2] === "dialogue" ? parts[partIndex - 2] : "";
       const continuesAttributedTurn = Boolean(previousAside &&
         ATTRIBUTION_VERB.test(normalizeToken(previousAside)) &&
-        /[,;]\s*$/u.test(priorDialogue) &&
+        /[,;]\s*$/u.test(previousAside) &&
         !nextAsideIdentifiesSpeaker);
       const localAsides = nextAside && !continuesAttributedTurn ? [nextAside] : [];
       const precedingNarration = [
