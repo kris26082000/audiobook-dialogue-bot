@@ -2330,7 +2330,7 @@ async function getAlignmentSnapshot(chatId) {
 
 
 async function saveChapterText(chatId, chapter) {
-  const text = String(chapter || "").replace(/^\\uFEFF/, "");
+  const text = String(chapter || "").replace(/^\uFEFF/, "");
   if (!text.trim()) throw new Error("Текст главы пуст.");
   if (Buffer.byteLength(text, "utf8") > 500000) throw new Error("Текст главы превышает лимит 500 КБ.");
   await uploadToYandex("projects/" + chatId + "/chapter.txt", Buffer.from(text, "utf8"), "text/plain; charset=utf-8");
