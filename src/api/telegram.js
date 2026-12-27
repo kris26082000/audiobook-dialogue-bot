@@ -631,7 +631,7 @@ function getAudio(message) {
 function createLargeUploadUrl(chatId) {
   const host = process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL || process.env.RAILWAY_PUBLIC_DOMAIN || "audiobook-dialogue-bot.vercel.app";
   const token = createUploadToken(chatId, process.env.TELEGRAM_WEBHOOK_SECRET);
-  return "https://" + host + "/api/upload?token=" + encodeURIComponent(token);
+  return "https://" + host + "/api/telegram?token=" + encodeURIComponent(token);
 }
 
 async function processUploadedAudio(chatId, bytes, name, mimeType) {
