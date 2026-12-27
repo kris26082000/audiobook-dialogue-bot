@@ -12,6 +12,8 @@ Files and a manifest are stored in the existing Yandex Object Storage bucket und
 ## Environment
 - `STUDIO_ACCESS_PASSWORD` (required; a private access code for creating upload packages)
 - `FISH_API_KEY` (required only for TTS generation)
+- `YANDEX_API_KEY` (service-account API key for SpeechKit asynchronous STT)
+- `YANDEX_FOLDER_ID` (Yandex Cloud folder ID for that service account)
 - `YANDEX_STORAGE_BUCKET`
 - `YANDEX_STORAGE_ACCESS_KEY_ID`
 - `YANDEX_STORAGE_SECRET_ACCESS_KEY`
@@ -24,6 +26,16 @@ Files and a manifest are stored in the existing Yandex Object Storage bucket und
 
 ## Important integration boundary
 The uploader creates private, token-protected download URLs. They are useful for transferring the source files, but a normal ChatGPT chat cannot automatically fetch arbitrary private URLs or invoke this service. Direct in-chat orchestration requires a supported authenticated connector/MCP route and must be proven with an actual audio round-trip before promising it. The Free plan currently has no custom-MCP connection path configured for this service.
+
+## Yandex SpeechKit transcription
+The studio uses only the existing Yandex SpeechKit API v3 asynchronous recognition flow; it does not reuse the old bot's dialogue analysis, alignment, speaker attribution, selection, or assembly logic.
+
+- Upload the narration file first.
+- `POST /api/projects/:id/transcription` starts Russian (`ru-RU`) recognition using the file already stored in Object Storage.
+- `GET /api/projects/:id/transcription` checks the operation and, when ready, returns recognized text plus word-level timestamps.
+- The result is cached in the project manifest so polling again does not repeat recognition.
+
+The Yandex service account must have `ai.speechkit-stt.user` and `storage.uploader` roles in the folder. Asynchronous SpeechKit accepts recordings up to 4 hours, files up to 1 GB, and up to two audio channels. Results are retained by Yandex for a limited period, so the studio stores the returned transcript in its own manifest.
 
 ## Fish Audio
 Only the Fish Audio TTS request should be carried over from the old project. The existing code uses `POST https://api.fish.audio/v1/tts`, Bearer authentication, model `s3-pro-free`, `reference_id`, Russian language, MP3 format and 128 kbps. Do not copy the old dialogue-analysis or assembly code.
