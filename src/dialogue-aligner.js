@@ -447,7 +447,12 @@ function extractChapterDialogue(chapterText) {
         /[,;]\s*$/u.test(priorDialogue) &&
         !nextAsideIdentifiesSpeaker);
       const localAsides = nextAside && !continuesAttributedTurn ? [nextAside] : [];
-      const inferred = inferSpeaker(localAsides, context, followingNarration, recentNarrationSpeaker);
+      const precedingNarration = [
+        ...previousNarration,
+        ...parts.slice(0, partIndex).filter((_, index) => kinds[index] === "narration")
+      ];
+      const speakerContext = precedingNarration.join(" ");
+      const inferred = inferSpeaker(localAsides, speakerContext);
       const hasNewExplicitAttribution = Boolean(nextAsideIdentifiesSpeaker && explicitSpeakerFromAttribution(nextAside));
       const resolved = hasNewExplicitAttribution
         ? { speaker: explicitSpeakerFromAttribution(nextAside), confidence: 0.99, source: "explicit-attribution" }
