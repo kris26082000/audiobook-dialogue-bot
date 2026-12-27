@@ -305,6 +305,49 @@ function paragraphForLine(chapter, lineIndex) {
   return lines.slice(start, end).join("\n").trim();
 }
 
+function paragraphContextForLine(chapter, lineIndex) {
+  const lines = String(chapter || "").split(/\r\n|\n|\r/);
+  const paragraphs = [];
+  let start = -1;
+  let current = [];
+  for (let i = 0; i <= lines.length; i++) {
+    const line = i < lines.length ? lines[i] : "";
+    if (line.trim()) {
+      if (start < 0) start = i;
+      current.push(line);
+    } else if (current.length) {
+      paragraphs.push({ start, end: i - 1, text: current.join("\n").trim() });
+      start = -1;
+      current = [];
+    }
+  }
+  const targetLine = Math.max(0, Number(lineIndex) || 0);
+  const targetIndex = paragraphs.findIndex(item => targetLine >= item.start && targetLine <= item.end);
+  if (targetIndex < 0) return paragraphForLine(chapter, targetLine);
+  return paragraphs.slice(Math.max(0, targetIndex - 1), Math.min(paragraphs.length, targetIndex + 2))
+    .map((item, index) => {
+      const absoluteIndex = Math.max(0, targetIndex - 1) + index;
+      const label = absoluteIndex === targetIndex ? "ЦЕЛЕВОЙ АБЗАЦ" :
+        absoluteIndex < targetIndex ? "ПРЕДЫДУЩИЙ КОНТЕКСТ" : "СЛЕДУЮЩИЙ КОНТЕКСТ";
+      return label + ":\n" + item.text;
+    }).join("\n\n").slice(0, 7000);
+}
+
+function hasVerifiableContextEvidence(targetParagraph, context, quote, speaker, evidence) {
+  const normalizedTarget = normalizeCharacterName(targetParagraph);
+  const normalizedContext = normalizeCharacterName(context || targetParagraph);
+  const normalizedEvidence = normalizeCharacterName(evidence);
+  const normalizedQuote = normalizeCharacterName(quote);
+  if (!normalizedQuote || !normalizedTarget.includes(normalizedQuote)) return false;
+  if (!normalizedEvidence || normalizedEvidence.length > 220 ||
+      !normalizedContext.includes(normalizedEvidence)) return false;
+  const hasAttributionCue = /(?:^|[^\p{L}\p{N}])(?:сказ\p{L}*|ответ\p{L}*|спрос\p{L}*|прошепт\p{L}*|крикнул\p{L}*|рявкнул\p{L}*|буркнул\p{L}*|протянул\p{L}*|воскликнул\p{L}*|позвал\p{L}*|добавил\p{L}*|продолжил\p{L}*|усмехнул\p{L}*|хмыкнул\p{L}*|прошипел\p{L}*|произнес\p{L}*|произн\p{L}*|выдохнул\p{L}*|выплюнул\p{L}*)(?![\p{L}\p{N}])/iu.test(String(evidence));
+  if (!hasAttributionCue) return false;
+  const hasPronoun = /(?:^|\s)(?:он|она|они)(?:\s|$)/u.test(normalizedEvidence);
+  return speakerNameAppears(evidence, speaker) ||
+    (hasPronoun && speakerNameAppears(context || targetParagraph, speaker));
+}
+
 function hasVerifiableLocalEvidence(paragraph, quote, speaker, evidence) {
   const normalizedParagraph = normalizeCharacterName(paragraph);
   const normalizedEvidence = normalizeCharacterName(evidence);
@@ -343,7 +386,8 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
     currentSpeaker: segment.speaker || null,
     currentConfidence: segment.speakerConfidence || 0,
     currentSource: segment.speakerSource || "unresolved",
-    paragraph: paragraphForLine(chapter, segment.lineIndex).slice(0, 5000)
+    paragraph: paragraphForLine(chapter, segment.lineIndex).slice(0, 5000),
+    context: paragraphContextForLine(chapter, segment.lineIndex)
   }));
   const overrides = {};
   const candidates = allCandidates.filter(item => {
@@ -364,12 +408,12 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
     try {
       const primaryPrompt = [
         "Ты специалист по атрибуции реплик в русской художественной прозе. Найди говорящего для каждого фрагмента, а не просто проверь уже предложенное имя.",
-        "Печатный абзац — единственный источник доказательства. Не используй соседние абзацы и не назначай персонажа только потому, что его имя где-то упомянуто.",
-        "Ищи авторскую ремарку, глагол речи, грамматический субъект или однозначную кореференцию местоимения внутри ТОГО ЖЕ абзаца.",
-        "Если в абзаце несколько персонажей одного рода и местоимение допускает нескольких antecedents, верни speaker:null. Не угадывай по очередности реплик или по тому, кто говорил раньше.",
-        "Список персонажей главы помогает выбрать правильное написание имени, но НЕ является доказательством. Доказательство говорящего должно быть в том же абзаце, что и реплика.",
-        "Цитируй короткое дословное evidence из текущего абзаца: авторскую ремарку или местоименную конструкцию с однозначным antecedent. Слова реплики и ремарка могут быть разными частями абзаца. Уверенность >= 0.85 ставь только при сильной локальной связи.",
-        "Верни только JSON: {\"decisions\":[{\"id\":0,\"speaker\":\"имя персонажа\" или null,\"confidence\":0.0,\"evidence\":\"дословный фрагмент из абзаца\",\"reason\":\"краткое объяснение\"}]}",
+        "Для каждой реплики доступны целевой абзац и по одному соседнему абзацу до и после. Используй контекст сцены, действия, грамматический род, кореференцию местоимений и естественную очередность диалога.",
+        "Соседние абзацы разрешено использовать для поиска antecedent и связи авторской ремарки с репликой, если связь повествовательно однозначна. Простое упоминание имени рядом НЕ является доказательством.",
+        "Если в контексте несколько персонажей одного рода и местоимение допускает нескольких antecedents, верни speaker:null. Не переноси говорящего автоматически только потому, что он говорил раньше.",
+        "Список персонажей главы помогает выбрать правильное написание имени, но НЕ является самостоятельным доказательством. Учитывай только ясную связь ремарки или местоимения с целевой репликой.",
+        "Цитируй короткое дословное evidence из целевого или соседнего абзаца и объясни связь с целевой репликой. Уверенность >= 0.85 ставь только при сильной контекстной связи.",
+        "Верни только JSON: {\"decisions\":[{\"id\":0,\"speaker\":\"имя персонажа\" или null,\"confidence\":0.0,\"evidence\":\"дословный фрагмент из контекста\",\"reason\":\"краткое объяснение\"}]}",
         rosterInstruction,
         "КАНДИДАТЫ:\n" + JSON.stringify(batch)
       ].join("\n");
@@ -389,7 +433,7 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
       const proposed = decisions.filter(item =>
         Number.isInteger(Number(item.id)) && item.speaker && Number(item.confidence) >= 0.85 &&
         batch.some(candidate => candidate.id === Number(item.id) &&
-          hasVerifiableLocalEvidence(candidate.paragraph, candidate.quote, item.speaker, item.evidence))
+          hasVerifiableContextEvidence(candidate.paragraph, candidate.context, candidate.quote, item.speaker, item.evidence))
       ).map(item => ({ ...item, speaker: canonicalSpeakerName(item.speaker) }));
       if (!proposed.length) {
         for (const candidate of batch) {
@@ -403,9 +447,9 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
 
       const verifierPrompt = [
         "Ты независимый проверяющий атрибуции реплик. Перепроверь каждое предложенное назначение, не доверяй первому анализу.",
-        "Разрешено подтверждать говорящего только по доказательству, которое находится в том же абзаце, что и реплика. Имя в соседнем абзаце само по себе не является доказательством.",
-        "Проверь связь конкретной реплики с указанным персонажем по авторской ремарке или однозначной кореференции в том же абзаце. Для местоимения проверь, что antecedent указан в этом же абзаце и нет конкурирующего персонажа того же рода. Слова реплики и ремарка не обязаны входить в один непрерывный фрагмент evidence. При сомнении approved:false.",
-        "Верни только JSON: {\"checks\":[{\"id\":0,\"approved\":true,\"speaker\":\"имя персонажа\" или null,\"confidence\":0.0,\"evidence\":\"дословный фрагмент из того же абзаца\",\"reason\":\"краткое объяснение\"}]}",
+        "Проверь целевой абзац вместе с одним соседним абзацем до и после. Соседний контекст разрешён для antecedent и связи ремарки с репликой, но одного упоминания имени недостаточно.",
+        "Проверь, что evidence связывает именно эту реплику с персонажем: глагол речи или ремарка относятся к реплике, местоимение имеет однозначный antecedent, нет конкурирующих персонажей того же рода. Не наследуй имя автоматически от предыдущего хода. При сомнении approved:false.",
+        "Верни только JSON: {\"checks\":[{\"id\":0,\"approved\":true,\"speaker\":\"имя персонажа\" или null,\"confidence\":0.0,\"evidence\":\"дословный фрагмент из контекста\",\"reason\":\"краткое объяснение\"}]}",
         rosterInstruction,
         "АБЗАЦЫ И ПРЕДЛОЖЕННЫЕ РЕШЕНИЯ:\n" + JSON.stringify(batch.map(candidate => ({
           ...candidate,
@@ -434,15 +478,15 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
         const accepted = Boolean(check && check.approved === true &&
           canonicalSpeakerName(check.speaker) === canonicalSpeakerName(proposal.speaker) &&
           Number(check.confidence) >= 0.85 &&
-          hasVerifiableLocalEvidence(candidate.paragraph, candidate.quote, check.speaker, check.evidence));
+          hasVerifiableContextEvidence(candidate.paragraph, candidate.context, candidate.quote, check.speaker, check.evidence));
         overrides[candidate.id] = accepted
           ? {
               speaker: canonicalSpeakerName(proposal.speaker),
               confidence: Math.min(Number(proposal.confidence), Number(check.confidence)),
-              source: "ai-verified-local-attribution",
+              source: "ai-verified-contextual-attribution",
               verifierModel: actualVerifierModel,
               evidence: String(check.evidence || proposal.evidence || ""),
-              reason: String(check.reason || proposal.reason || "Подтверждено двумя независимыми проходами ИИ.")
+              reason: String(check.reason || proposal.reason || "Подтверждено двумя независимыми проходами ИИ с анализом соседнего контекста.")
             }
           : {
               speaker: null, confidence: 0, source: "ai-review-rejected",
@@ -631,7 +675,7 @@ function getAudio(message) {
 function createLargeUploadUrl(chatId) {
   const host = process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL || process.env.RAILWAY_PUBLIC_DOMAIN || "audiobook-dialogue-bot.vercel.app";
   const token = createUploadToken(chatId, process.env.TELEGRAM_WEBHOOK_SECRET);
-  return "https://" + host + "/api/upload?token=" + encodeURIComponent(token);
+  return "https://" + host + "/api/telegram?token=" + encodeURIComponent(token);
 }
 
 async function processUploadedAudio(chatId, bytes, name, mimeType) {
@@ -2282,6 +2326,13 @@ async function getAlignmentSnapshot(chatId) {
 }
 
 module.exports = async (req, res) => {
+  // Large-file uploads use Vercel Blob's client protocol on this same deployed
+  // function. Telegram webhook updates are distinguished by their update_id/message
+  // payload and continue through the existing authenticated handler below.
+  if (req.method === "GET") return require("./upload")(req, res);
+  if (req.method === "POST" && String(req.body?.type || "").startsWith("blob.")) {
+    return require("./upload")(req, res);
+  }
   console.log("Telegram webhook request", { method: req.method, hasBody: Boolean(req.body), hasSecretHeader: Boolean(req.headers["x-telegram-bot-api-secret-token"]) });
   if (req.method !== "POST") return res.status(405).send("Method Not Allowed");
 
@@ -2947,5 +2998,5 @@ module.exports.processUploadedAudio = processUploadedAudio;
 module.exports.getAlignmentSnapshot = getAlignmentSnapshot;
 module.exports.previewDeterministicAlignment = previewDeterministicAlignment;
 module.exports.runAlignment = runAlignment;
-module.exports.__test = { markOrderedInsertionGroups, buildChapterChunks, normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, rejectRepeatedDialogueCandidates, deduplicateReviewItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, shouldRetryAlignment, makeModerationReview, splitTimedTextLines, formatTimedWords, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath, alignChapterToTranscript, calculateInsertionPauses, validateAssemblyClips, parseModelJson, paragraphForLine, hasVerifiableLocalEvidence, reviewSpeakerAttributionsWithAi };
+module.exports.__test = { markOrderedInsertionGroups, buildChapterChunks, normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, rejectRepeatedDialogueCandidates, deduplicateReviewItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, shouldRetryAlignment, makeModerationReview, splitTimedTextLines, formatTimedWords, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath, alignChapterToTranscript, calculateInsertionPauses, validateAssemblyClips, parseModelJson, paragraphForLine, paragraphContextForLine, hasVerifiableLocalEvidence, hasVerifiableContextEvidence, reviewSpeakerAttributionsWithAi };
 module.exports.config = { maxDuration: 300 };

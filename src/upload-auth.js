@@ -13,6 +13,10 @@ function createUploadToken(chatId, secret, now = Date.now(), ttlMs = 20 * 60 * 1
   return encoded + "." + signature;
 }
 
+function isValidChatId(value) {
+  return /^-?\d{1,20}$/.test(String(value ?? ""));
+}
+
 function verifyUploadToken(token, secret, now = Date.now()) {
   if (!secret || typeof token !== "string") return null;
   const parts = token.split(".");
@@ -22,7 +26,7 @@ function verifyUploadToken(token, secret, now = Date.now()) {
   if (received.length !== expected.length || !crypto.timingSafeEqual(received, expected)) return null;
   try {
     const payload = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8"));
-    if (payload.v !== 1 || !/^-?\d{1,20}$/.test(String(payload.chatId)) ||
+    if (payload.v !== 1 || !isValidChatId(payload.chatId) ||
         !Number.isFinite(payload.exp) || payload.exp * 1000 <= now ||
         typeof payload.nonce !== "string" || !/^[a-f0-9]{24}$/.test(payload.nonce)) return null;
     return { chatId: String(payload.chatId), expiresAt: payload.exp * 1000 };
@@ -31,4 +35,4 @@ function verifyUploadToken(token, secret, now = Date.now()) {
   }
 }
 
-module.exports = { createUploadToken, verifyUploadToken };
+module.exports = { createUploadToken, verifyUploadToken, isValidChatId };

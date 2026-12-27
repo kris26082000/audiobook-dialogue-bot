@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createUploadToken, verifyUploadToken } = require("../src/upload-auth");
+const { createUploadToken, verifyUploadToken, isValidChatId } = require("../src/upload-auth");
 
 test("signed upload token returns the originating Telegram chat", () => {
   const now = 1_800_000_000_000;
@@ -8,6 +8,14 @@ test("signed upload token returns the originating Telegram chat", () => {
   const verified = verifyUploadToken(token, "test-secret", now + 1_000);
   assert.equal(verified.chatId, "603287477");
   assert.equal(verified.expiresAt, now + 60_000);
+});
+
+test("Telegram chat ID validation accepts positive and group IDs but rejects malformed values", () => {
+  assert.equal(isValidChatId("603287477"), true);
+  assert.equal(isValidChatId("-1001234567890"), true);
+  assert.equal(isValidChatId(""), false);
+  assert.equal(isValidChatId("chat-123"), false);
+  assert.equal(isValidChatId("123456789012345678901"), false);
 });
 
 test("expired upload tokens are rejected", () => {
