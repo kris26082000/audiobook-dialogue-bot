@@ -14,5 +14,15 @@
     "api/upload.js": {
       "maxDuration": 300
     }
-  }
+  },
+  "rewrites": [
+    {
+      "source": "/api/upload",
+      "destination": "/api/telegram?route=upload"
+    },
+    {
+      "source": "/api/setup-webhook",
+      "destination": "/api/telegram?route=setup-webhook"
+    }
+  ]
 }
