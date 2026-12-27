@@ -32,7 +32,7 @@ a{color:#2457c5} .note{font-size:13px;color:#777}
 </main><script>
 const $=id=>document.getElementById(id);
 let packageInfo=null;
-const voiceMap={"Гермиона Грейнджер":"dac3a37b8a984e07ae2e5e4f3e2877a0","Гермиона":"dac3a37b8a984e07ae2e5e4f3e2877a0","Мальсибер":"4f5636abab7145598e4c2d613fe4813f","Драко Малфой":"3f0adf27161a41e0ab309188bf77188f","Драко":"3f0adf27161a41e0ab309188bf77188f","Ургхарт":"49feff4576024ee48459906548e7baeb","Толганай":"9b9bf923f0824c8ba6f92553f33d2169"};
+const voiceMap={"Гермиона Грейнджер":"dac3a37b8a984e07ae2e5e4f3e2877a0","Гермиона":"dac3a37b8a984e07ae2e5e4f3e2877a0","Грейнджер":"dac3a37b8a984e07ae2e5e4f3e2877a0","Мальсибер":"4f5636abab7145598e4c2d613fe4813f","Драко Малфой":"3f0adf27161a41e0ab309188bf77188f","Драко":"3f0adf27161a41e0ab309188bf77188f","Малфой":"3f0adf27161a41e0ab309188bf77188f","Ургхарт":"49feff4576024ee48459906548e7baeb","Толганай":"9b9bf923f0824c8ba6f92553f33d2169","девушка за баром":"9b9bf923f0824c8ba6f92553f33d2169","азиатка":"9b9bf923f0824c8ba6f92553f33d2169","случайный парень":"b3c477f1179a4b7bae72301871732b67","шалалэ 1":"a7b8d6d0a7b84fe093822d5d2877b002","случайный парень 2":"44facceacab04fcfa48f7dc3da3cfa30","парень 3":"5924df2e74a94117b33b0e31b4d9b1b5"};
 async function projectApi(path,method="GET",payload){
  const response=await fetch("/api/studio/projects/"+packageInfo.id+path,{method,headers:{"Authorization":"Bearer "+packageInfo.token,...(payload?{"Content-Type":"application/json"}:{})},body:payload?JSON.stringify(payload):undefined});
  const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||"Ошибка запроса");return data;
