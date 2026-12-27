@@ -142,17 +142,43 @@ function paragraphExplicitSpeaker(value) {
   return explicit.size === 1 ? [...explicit][0] : null;
 }
 
-function inferSpeaker(asides) {
+function inferSpeaker(asides, context = "", followingNarration = [], recentNarrationSpeaker = null) {
   const asideText = (Array.isArray(asides) ? asides : [asides]).filter(Boolean).join(" ");
   const explicit = explicitSpeakerFromAttribution(asideText);
   if (explicit) return { speaker: explicit, confidence: 0.99, source: "explicit-attribution" };
 
-  // Generic pronouns and scene continuity are deliberately left unresolved.
-  // The paragraph-local AI reviewer handles these cases; dialogue order,
-  // previous turns, and neighboring paragraphs are not speaker evidence.
   if (new RegExp(WB + "(?:сказал[аи]?|ответил[аи]?|прошептал[аи]?|спросил[аи]?|крикнул[аи]?|рявкнул[аи]?|позвал[аи]?|воскликнул[аи]?|добавил[аи]?|усмехнул(?:ся|ась|а|и)?)" + WE + "\\s+(?:какая-то\\s+)?(?:женщина|девушка|незнакомка)" + WE, "iu").test(asideText)) {
     return { speaker: null, confidence: 0, source: "unidentified-female-speaker" };
   }
+
+  // Resolve pronouns only from a named actor in the same paragraph.
+  // A character mentioned in the scene roster or an earlier turn is not enough.
+  const contextText = String(context || "");
+  const contextSentences = contextText.split(/(?<=[.!?…])\\s+/u).filter(Boolean);
+  const nearestSentence = contextSentences[contextSentences.length - 1] || contextText;
+  const nearestActor = lastNarratedActorName(nearestSentence);
+  const nearestNames = characterNames(nearestSentence);
+  const femaleNames = nearestNames.filter(name => name === "Гермиона" || name === "Эсма");
+  const maleNames = nearestNames.filter(name => name !== "Гермиона" && name !== "Эсма");
+  const femalePronoun = /(?:сказала|ответила|прошептала|крикнула|рявкнула|позвала|усмехнулась|добавила|спросила)\\s+она(?:$|[\\s,.!?])/iu.test(asideText);
+  const malePronoun = /(?:сказал|ответил|прошептал|спросил|крикнул|рявкнул|позвал|усмехнулся|добавил|продолжил)\\s+он(?:$|[\\s,.!?])/iu.test(asideText) ||
+    /(?:^|\\s)он\\s+(?:коснулся|провел|провёл|дотронулся|обнял|поднял|качнул)(?:$|\\s)/iu.test(asideText);
+
+  if (femalePronoun && femaleNames.length === 1) {
+    return { speaker: femaleNames[0], confidence: 0.91, source: "same-paragraph-female-pronoun" };
+  }
+  if (malePronoun && maleNames.length === 1 && nearestActor === maleNames[0]) {
+    return { speaker: maleNames[0], confidence: 0.91, source: "same-paragraph-male-pronoun" };
+  }
+
+  // A generic "man" can be resolved only when the immediately relevant
+  // same-paragraph sentence names exactly one male actor.
+  if (/(?:\\bмужчина\\b|\\bпарень\\b)/iu.test(asideText) &&
+      maleNames.length === 1 && nearestActor === maleNames[0]) {
+    return { speaker: maleNames[0], confidence: 0.9, source: "same-paragraph-named-actor" };
+  }
+
+  // Ambiguous pronouns, unnamed speakers, and scene-level continuity go to AI.
   return { speaker: null, confidence: 0, source: "unresolved" };
 }
 
@@ -421,7 +447,7 @@ function extractChapterDialogue(chapterText) {
         /[,;]\s*$/u.test(priorDialogue) &&
         !nextAsideIdentifiesSpeaker);
       const localAsides = nextAside && !continuesAttributedTurn ? [nextAside] : [];
-      const inferred = inferSpeaker(localAsides);
+      const inferred = inferSpeaker(localAsides, context, followingNarration, recentNarrationSpeaker);
       const hasNewExplicitAttribution = Boolean(nextAsideIdentifiesSpeaker && explicitSpeakerFromAttribution(nextAside));
       const resolved = hasNewExplicitAttribution
         ? { speaker: explicitSpeakerFromAttribution(nextAside), confidence: 0.99, source: "explicit-attribution" }
