@@ -3,10 +3,11 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { extractChapterDialogue } = require("../src/dialogue-aligner");
 
-test("resolves a feminine pronoun only from a named antecedent in the same paragraph", () => {
+test("leaves same-paragraph feminine pronoun attribution for the independent AI reviewer", () => {
   const parsed = extractChapterDialogue("Гермиона посмотрела на него.\n— Ты пришёл? — спросила она.");
   assert.equal(parsed.segments.length, 1);
-  assert.equal(parsed.segments[0].speaker, "Гермиона");
+  assert.equal(parsed.segments[0].speaker, null);
+  assert.equal(parsed.segments[0].speakerSource, "unresolved");
 });
 
 test("does not borrow a speaker name from the previous paragraph", () => {
@@ -35,8 +36,16 @@ test("keeps a direct explicit attribution", () => {
   assert.equal(parsed.segments[0].speaker, "Драко");
 });
 
-test("resolves a masculine pronoun from a named actor in the same paragraph", () => {
+test("leaves same-paragraph masculine pronoun attribution for independent verification", () => {
   const parsed = extractChapterDialogue("Драко повернулся к Гермионе.\n— Что? — спросил он.");
   assert.equal(parsed.segments.length, 1);
+  assert.equal(parsed.segments[0].speaker, null);
+  assert.equal(parsed.segments[0].speakerSource, "unresolved");
+});
+
+test("does not carry a speaker from an earlier turn to a new unmarked turn in the same paragraph", () => {
+  const parsed = extractChapterDialogue("— Да. — сказал Драко.\n— Нет.");
+  assert.equal(parsed.segments.length, 2);
   assert.equal(parsed.segments[0].speaker, "Драко");
+  assert.equal(parsed.segments[1].speaker, null);
 });
