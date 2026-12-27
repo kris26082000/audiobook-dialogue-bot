@@ -101,8 +101,10 @@ async function connect(r,e){if(!passwordOk(r,e)||!e.CREDENTIALS||!e.ENCRYPTION_K
  const {yandexApiKey,yandexFolderId,fishApiKey,storageBucket,storageAccessKeyId,storageSecretAccessKey,storageRegion,storageEndpoint}=b||{};
  if(![yandexApiKey,yandexFolderId,fishApiKey,storageBucket,storageAccessKeyId,storageSecretAccessKey].every(x=>typeof x==="string"&&x.trim()))return json({error:"Заполнены не все обязательные поля."},400);
  const ep=String(storageEndpoint||"https://storage.yandexcloud.net");let u;try{u=new URL(ep)}catch{return json({error:"Некорректный адрес хранилища."},400)}
- if(u.protocol!=="https:"||u.hostname!=="storage.yandexcloud.net")return json({error:"Поддерживается только стандартный адрес Yandex Object Storage."},400);
- const id=crypto.randomUUID(),bundle={yandexApiKey:yandexApiKey.trim(),yandexFolderId:yandexFolderId.trim(),fishApiKey:fishApiKey.trim(),storageBucket:storageBucket.trim(),storageAccessKeyId:storageAccessKeyId.trim(),storageSecretAccessKey:storageSecretAccessKey.trim(),storageRegion:String(storageRegion||"ru-central1"),storageEndpoint:ep};
+ if(u.protocol!=="https:"||u.hostname!=="storage.yandexcloud.net"||u.pathname!=="/"||u.search||u.hash)return json({error:"Поддерживается только стандартный адрес Yandex Object Storage без дополнительных путей."},400);
+ if(!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(String(storageBucket).trim()))return json({error:"Некорректное имя бакета."},400);
+ if(!/^[a-z0-9-]{3,63}$/.test(String(storageRegion||"ru-central1").trim()))return json({error:"Некорректный регион хранилища."},400);
+ const id=crypto.randomUUID(),bundle={yandexApiKey:yandexApiKey.trim(),yandexFolderId:yandexFolderId.trim(),fishApiKey:fishApiKey.trim(),storageBucket:storageBucket.trim(),storageAccessKeyId:storageAccessKeyId.trim(),storageSecretAccessKey:storageSecretAccessKey.trim(),storageRegion:String(storageRegion||"ru-central1"),storageEndpoint:u.origin};
  const enc=await encrypt(JSON.stringify(bundle),e.ENCRYPTION_KEY);await e.CREDENTIALS.put("connection:"+id,JSON.stringify(enc));return json({ok:true,connectionId:id},201)}
 async function getCredentials(r,e){return getCredentialsById(e,r.headers.get("x-connection-id"))}
 async function getCredentialsById(e,id){if(!id||!e.CREDENTIALS||!e.ENCRYPTION_KEY)return null;const v=await e.CREDENTIALS.get("connection:"+id);if(!v)return null;try{return await decrypt(JSON.parse(v),e.ENCRYPTION_KEY)}catch{return null}}
