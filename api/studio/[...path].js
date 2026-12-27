@@ -1,6 +1,12 @@
 "use strict";
 
 const crypto = require("node:crypto");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+const { spawn } = require("node:child_process");
+const ffmpegPath = require("ffmpeg-static");
+const { mp3Duration, buildFilterGraph } = require("../../studio/audio-assembly.js");
 const { analyzeWithOpenAI } = require("../../studio/openai-analysis.js");
 
 const MAX_AUDIO = 250 * 1024 * 1024;
@@ -157,6 +163,54 @@ module.exports=async function handler(req,res){
    const clipId=crypto.randomBytes(8).toString("hex"),key="chatgpt-studio/"+id+"/generated/"+clipId+".mp3";
    await storage("PUT",key,audio,"audio/mpeg");m.generated=m.generated||[];m.generated.push({id:clipId,key,size:audio.length,createdAt:new Date().toISOString(),text,referenceId,speaker:String(b.speaker||"").slice(0,80),insertAtMs:Number.isFinite(Number(b.insertAtMs))?Math.max(0,Math.round(Number(b.insertAtMs))):null,chapterOrder:Number.isFinite(Number(b.chapterOrder))?Math.max(0,Math.round(Number(b.chapterOrder))):null,deliveryDirection:direction});await writeManifest(id,m);
    return json(res,200,{ok:true,clipId,size:audio.length,downloadUrl:"/api/studio/projects/"+id+"/generated/"+clipId+"?token="+encodeURIComponent(tokenFrom(req))});
+  }
+  if(action==="assemble"&&(req.method==="POST"||req.method==="GET")){
+   if(req.method==="GET"){
+    if(!m.assembly)return json(res,404,{error:"Итоговый MP3 ещё не собран."});
+    return json(res,200,{ok:true,assembly:{...m.assembly,downloadUrl:presignGet(m.assembly.key)}});
+   }
+   if(!ffmpegPath)return json(res,503,{error:"FFmpeg не установлен в сборке Vercel."});
+   const source=m.files?.narration;
+   if(!source)return json(res,400,{error:"В проекте нет исходной начитки."});
+   if(!["audio/mpeg","audio/mp3"].includes(String(source.contentType||"").toLowerCase()))return json(res,415,{error:"Для серверной сборки исходная начитка должна быть MP3."});
+   const clips=(m.generated||[]).filter(x=>x.key);
+   if(!clips.length)return json(res,400,{error:"Сначала сгенерируйте хотя бы одну реплику."});
+   const invalid=clips.filter(x=>!Number.isInteger(x.insertAtMs)||!String(x.text||"").trim());
+   if(invalid.length)return json(res,409,{error:"Есть реплики без таймкода или текста. Исправьте их в монтажном списке."});
+   if(clips.length>50)return json(res,429,{error:"За один раз можно собрать не более 50 реплик."});
+   const temp=await fs.mkdtemp(path.join(os.tmpdir(),"audiobook-"));
+   try{
+    const sourceBytes=await storage("GET",source.key);
+    const duration=mp3Duration(sourceBytes);
+    if(clips.some(x=>x.insertAtMs/1000>duration))return json(res,400,{error:"Таймкод одной из реплик выходит за длительность исходной записи ("+duration.toFixed(1)+" сек.)."});
+    let totalBytes=sourceBytes.length;
+    const sourcePath=path.join(temp,"narration.mp3");
+    await fs.writeFile(sourcePath,sourceBytes);
+    const args=["-hide_banner","-loglevel","error","-i",sourcePath];
+    const ordered=[...clips].sort((a,b)=>a.insertAtMs-b.insertAtMs||(a.chapterOrder??0)-(b.chapterOrder??0));
+    for(let i=0;i<ordered.length;i++){
+     const bytes=await storage("GET",ordered[i].key);totalBytes+=bytes.length;
+     if(totalBytes>350*1024*1024)return json(res,413,{error:"Суммарный размер исходника и реплик превышает лимит серверной сборки."});
+     await fs.writeFile(path.join(temp,"clip-"+i+".mp3"),bytes);
+     args.push("-i",path.join(temp,"clip-"+i+".mp3"));
+    }
+    const graph=buildFilterGraph(ordered,duration),outputPath=path.join(temp,"audiobook-restored.mp3");
+    args.push("-filter_complex",graph.filterComplex,"-map","[out]","-c:a","libmp3lame","-b:a","128k","-ar","44100","-ac","2","-write_xing","0","-id3v2_version","0","-write_id3v1","0",outputPath);
+    await new Promise((resolve,reject)=>{
+     const child=spawn(ffmpegPath,args,{stdio:["ignore","ignore","pipe"]});let stderr="";
+     child.stderr.on("data",chunk=>{if(stderr.length<5000)stderr+=chunk.toString().slice(0,5000-stderr.length)});
+     const timer=setTimeout(()=>{child.kill("SIGKILL");reject(Object.assign(new Error("Сборка превысила лимит времени Vercel. Попробуйте уменьшить количество реплик."),{status:504}))},245000);
+     child.on("error",error=>{clearTimeout(timer);reject(error)});
+     child.on("close",code=>{clearTimeout(timer);if(code===0)resolve();else reject(Object.assign(new Error("FFmpeg не смог собрать MP3: "+stderr.slice(0,700)),{status:502}))});
+    });
+    const output=await fs.readFile(outputPath);
+    if(!output.length)return json(res,502,{error:"FFmpeg создал пустой MP3."});
+    const key="chatgpt-studio/"+id+"/assembled/audiobook-restored-"+Date.now()+".mp3";
+    await storage("PUT",key,output,"audio/mpeg");
+    m.assembly={key,size:output.length,createdAt:new Date().toISOString(),durationSeconds:duration,clipCount:ordered.length};
+    await writeManifest(id,m);
+    return json(res,200,{ok:true,assembly:{...m.assembly,downloadUrl:presignGet(key)}});
+   }finally{await fs.rm(temp,{recursive:true,force:true}).catch(()=>{})}
   }
   if(action==="timeline"&&req.method==="GET"){
    const entries=(m.generated||[]).map(clip=>({
