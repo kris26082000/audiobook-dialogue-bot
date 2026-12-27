@@ -1,6 +1,7 @@
 const crypto = require("node:crypto");
 const { McpServer } = require("@modelcontextprotocol/sdk/server/mcp.js");
 const { StreamableHTTPServerTransport } = require("@modelcontextprotocol/sdk/server/streamableHttp.js");
+const { z } = require("zod");
 const bot = require("./api/telegram");
 
 const MAX_FILE_BYTES = 250 * 1024 * 1024;
@@ -72,17 +73,12 @@ function verifyDownloadToken(token) {
 }
 function createServer(ownerId) {
   const server = new McpServer({ name: "audiobook-dialogue", version: "1.0.0" });
-  const fileDefinition = {
-    type: "object",
-    properties: {
-      download_url: { type: "string" },
-      file_id: { type: "string" },
-      mime_type: { type: "string" },
-      file_name: { type: "string" }
-    },
-    required: ["download_url", "file_id"],
-    additionalProperties: false
-  };
+  const openAIFileSchema = z.object({
+    download_url: z.string(),
+    file_id: z.string(),
+    mime_type: z.string().optional(),
+    file_name: z.string().optional()
+  });
   const commonMeta = {
     "openai/toolInvocation/invoking": "Обрабатываю аудиокнигу…",
     "openai/toolInvocation/invoked": "Готово"
@@ -92,29 +88,14 @@ function createServer(ownerId) {
     title: "Загрузить главу и начитку",
     description: "Use when the user attaches the original narrator audio and the full chapter text. Reads ChatGPT file attachments directly; stores the chapter and starts Yandex SpeechKit transcription. Optional voice_assignments is a list of character names, Fish Audio reference IDs and aliases. Fish Audio credentials stay on the server.",
     inputSchema: {
-      type: "object",
-      properties: {
-        audio_file: { $ref: "#/$defs/OpenAIFile" },
-        chapter_file: { $ref: "#/$defs/OpenAIFile" },
-        chapter_text: { type: "string", maxLength: 500000 },
-        voice_assignments: {
-          type: "array",
-          maxItems: 200,
-          items: {
-            type: "object",
-            properties: {
-              character: { type: "string", minLength: 1, maxLength: 120 },
-              reference_id: { type: "string", minLength: 1, maxLength: 200 },
-              aliases: { type: "array", items: { type: "string", maxLength: 120 }, maxItems: 30 }
-            },
-            required: ["character", "reference_id"],
-            additionalProperties: false
-          }
-        }
-      },
-      required: ["audio_file"],
-      additionalProperties: false,
-      $defs: { OpenAIFile: fileDefinition }
+      audio_file: openAIFileSchema,
+      chapter_file: openAIFileSchema.optional(),
+      chapter_text: z.string().max(500000).optional(),
+      voice_assignments: z.array(z.object({
+        character: z.string().min(1).max(120),
+        reference_id: z.string().min(1).max(200),
+        aliases: z.array(z.string().max(120)).max(30).optional()
+      })).max(200).optional()
     },
     _meta: { ...commonMeta, "openai/fileParams": ["audio_file", "chapter_file"] }
   }, async ({ audio_file, chapter_file, chapter_text, voice_assignments }) => {
@@ -143,7 +124,7 @@ function createServer(ownerId) {
   server.registerTool("check_transcription", {
     title: "Проверить распознавание",
     description: "Use after uploading audio to check Yandex SpeechKit. When complete, returns the full transcript with word-level timestamps.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    inputSchema: {},
     _meta: commonMeta
   }, async () => {
     try {
@@ -157,7 +138,7 @@ function createServer(ownerId) {
   server.registerTool("align_chapter", {
     title: "Сопоставить текст и начитку",
     description: "Use after transcription is complete. Runs deterministic alignment without a second LLM provider and returns missing dialogue candidates, timings, source excerpts, speaker hints and items requiring review. ChatGPT should independently review speaker attribution and ask the user to confirm uncertain cases.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    inputSchema: {},
     _meta: commonMeta
   }, async () => {
     try {
@@ -170,26 +151,11 @@ function createServer(ownerId) {
     title: "Подтвердить реплики и говорящих",
     description: "Use only after ChatGPT has shown the detected dialogue list and the user has confirmed or corrected it. Applies the user's speaker corrections and generation selection. Do not generate audio before this confirmation.",
     inputSchema: {
-      type: "object",
-      properties: {
-        decisions: {
-          type: "array",
-          minItems: 1,
-          maxItems: 500,
-          items: {
-            type: "object",
-            properties: {
-              number: { type: "integer", minimum: 1 },
-              speaker: { type: "string", maxLength: 120 },
-              selected: { type: "boolean" }
-            },
-            required: ["number"],
-            additionalProperties: false
-          }
-        }
-      },
-      required: ["decisions"],
-      additionalProperties: false
+      decisions: z.array(z.object({
+        number: z.number().int().min(1),
+        speaker: z.string().max(120).optional(),
+        selected: z.boolean().optional()
+      })).min(1).max(500)
     },
     _meta: commonMeta
   }, async ({ decisions }) => {
@@ -202,7 +168,7 @@ function createServer(ownerId) {
   server.registerTool("generate_dialogue", {
     title: "Сгенерировать реплики через Fish Audio",
     description: "Use only after the user has confirmed dialogue and speaker assignments. Generates up to five eligible missing dialogue fragments per call using the configured Fish Audio voices.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    inputSchema: {},
     _meta: commonMeta
   }, async () => {
     try {
@@ -215,7 +181,7 @@ function createServer(ownerId) {
   server.registerTool("assemble_chapter", {
     title: "Собрать итоговую аудиоглаву",
     description: "Use after all selected dialogue fragments have been generated and checked. Inserts dialogue into the original narrator track with the configured pauses and preserves the source track.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    inputSchema: {},
     _meta: commonMeta
   }, async () => {
     try {
@@ -228,7 +194,7 @@ function createServer(ownerId) {
   server.registerTool("get_assembled_audio", {
     title: "Получить готовую аудиоглаву",
     description: "Use after assembly succeeds. Returns a short-lived private download link to the finished MP3 file.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    inputSchema: {},
     _meta: commonMeta
   }, async () => {
     try {
@@ -263,7 +229,7 @@ async function handleMcpHttp(req, res) {
   const server = createServer(ownerId);
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await server.connect(transport);
-  await transport.handleRequest(req, res);
+  await transport.handleRequest(req, res, req.body);
   await transport.close().catch(() => {});
 }
 
