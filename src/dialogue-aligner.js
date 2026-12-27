@@ -160,8 +160,16 @@ function inferSpeaker(asides, context = "", followingNarration = [], recentNarra
   const nearestNames = characterNames(nearestSentence);
   const voiceCue = /(?:услышал[аи]?|услышав|послышался)[^.!?]{0,100}(?:знакомый|знакомую|знакомое)?\s*голос/iu;
   let wrappedVoiceName = null;
+  const asideVoiceCue = asideText.match(voiceCue);
+  if (asideVoiceCue) {
+    const cueEnd = asideText.indexOf(asideVoiceCue[0]) + asideVoiceCue[0].length;
+    const tail = [asideText.slice(cueEnd), ...(followingNarration || []).slice(0, 1)]
+      .join(" ").split(/[—–]/u)[0];
+    wrappedVoiceName = lastCharacterName(tail);
+  }
   let voiceCueSeen = false;
   for (const fragment of followingNarration || []) {
+    if (wrappedVoiceName) break;
     const fragmentText = String(fragment);
     const cueMatch = fragmentText.match(voiceCue);
     if (cueMatch) {
