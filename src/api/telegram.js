@@ -343,7 +343,8 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
     currentSpeaker: segment.speaker || null,
     currentConfidence: segment.speakerConfidence || 0,
     currentSource: segment.speakerSource || "unresolved",
-    paragraph: paragraphForLine(chapter, segment.lineIndex).slice(0, 5000)
+    paragraph: paragraphForLine(chapter, segment.lineIndex).slice(0, 5000),
+    context: paragraphContextForLine(chapter, segment.lineIndex)
   }));
   const overrides = {};
   const candidates = allCandidates.filter(item => {
@@ -389,7 +390,7 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
       const proposed = decisions.filter(item =>
         Number.isInteger(Number(item.id)) && item.speaker && Number(item.confidence) >= 0.85 &&
         batch.some(candidate => candidate.id === Number(item.id) &&
-          hasVerifiableLocalEvidence(candidate.paragraph, candidate.quote, item.speaker, item.evidence))
+          hasVerifiableContextEvidence(candidate.paragraph, candidate.context, candidate.quote, item.speaker, item.evidence))
       ).map(item => ({ ...item, speaker: canonicalSpeakerName(item.speaker) }));
       if (!proposed.length) {
         for (const candidate of batch) {
@@ -434,15 +435,15 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
         const accepted = Boolean(check && check.approved === true &&
           canonicalSpeakerName(check.speaker) === canonicalSpeakerName(proposal.speaker) &&
           Number(check.confidence) >= 0.85 &&
-          hasVerifiableLocalEvidence(candidate.paragraph, candidate.quote, check.speaker, check.evidence));
+          hasVerifiableContextEvidence(candidate.paragraph, candidate.context, candidate.quote, check.speaker, check.evidence));
         overrides[candidate.id] = accepted
           ? {
               speaker: canonicalSpeakerName(proposal.speaker),
               confidence: Math.min(Number(proposal.confidence), Number(check.confidence)),
-              source: "ai-verified-local-attribution",
+              source: "ai-verified-contextual-attribution",
               verifierModel: actualVerifierModel,
               evidence: String(check.evidence || proposal.evidence || ""),
-              reason: String(check.reason || proposal.reason || "Подтверждено двумя независимыми проходами ИИ.")
+              reason: String(check.reason || proposal.reason || "Подтверждено двумя независимыми проходами ИИ с анализом соседнего контекста.")
             }
           : {
               speaker: null, confidence: 0, source: "ai-review-rejected",
@@ -2954,5 +2955,5 @@ module.exports.processUploadedAudio = processUploadedAudio;
 module.exports.getAlignmentSnapshot = getAlignmentSnapshot;
 module.exports.previewDeterministicAlignment = previewDeterministicAlignment;
 module.exports.runAlignment = runAlignment;
-module.exports.__test = { markOrderedInsertionGroups, buildChapterChunks, normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, rejectRepeatedDialogueCandidates, deduplicateReviewItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, shouldRetryAlignment, makeModerationReview, splitTimedTextLines, formatTimedWords, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath, alignChapterToTranscript, calculateInsertionPauses, validateAssemblyClips, parseModelJson, paragraphForLine, hasVerifiableLocalEvidence, reviewSpeakerAttributionsWithAi };
+module.exports.__test = { markOrderedInsertionGroups, buildChapterChunks, normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, rejectRepeatedDialogueCandidates, deduplicateReviewItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, shouldRetryAlignment, makeModerationReview, splitTimedTextLines, formatTimedWords, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath, alignChapterToTranscript, calculateInsertionPauses, validateAssemblyClips, parseModelJson, paragraphForLine, paragraphContextForLine, hasVerifiableLocalEvidence, hasVerifiableContextEvidence, reviewSpeakerAttributionsWithAi };
 module.exports.config = { maxDuration: 300 };
