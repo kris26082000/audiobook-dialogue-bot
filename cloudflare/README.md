@@ -34,7 +34,7 @@ The credential bundle is encrypted with AES-256-GCM before being written to KV. 
 - `POST /api/projects/:id/tts` — generates one Fish Audio clip and stores it in Object Storage. Clip records retain speaker, insertion timestamp, chapter order, and delivery direction.
 - `GET /api/projects/:id/files/:kind` and `GET /api/projects/:id/generated/:clipId` — issue short-lived download redirects.
 
-The page supports uploading the narration and chapter, running SpeechKit, reviewing candidate missing lines, selecting a known voice ID or entering a custom ID, and generating each selected line separately.
+The page supports uploading the narration and chapter, running SpeechKit, reviewing candidate missing lines, selecting a known voice ID or entering a custom ID, and generating each selected line separately. Ambiguous review items can also be manually assigned a speaker, voice, and insertion time before generation. The page can display the generated-clip timeline and play each stored clip.
 
 ## Accuracy boundaries
 
