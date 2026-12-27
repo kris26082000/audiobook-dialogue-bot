@@ -34,3 +34,9 @@ test("keeps a direct explicit attribution", () => {
   assert.equal(parsed.segments.length, 1);
   assert.equal(parsed.segments[0].speaker, "Драко");
 });
+
+test("resolves a masculine pronoun from a named actor in the same paragraph", () => {
+  const parsed = extractChapterDialogue("Драко повернулся к Гермионе.\n— Что? — спросил он.");
+  assert.equal(parsed.segments.length, 1);
+  assert.equal(parsed.segments[0].speaker, "Драко");
+});
