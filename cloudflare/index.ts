@@ -1,5 +1,6 @@
 import { alignChapterToTranscript } from "../src/dialogue-aligner.js";
 import { transcriptFrom } from "./speechkit-parser.js";
+import { buildTimeline } from "./timeline.js";
 const MAX_AUDIO=250*1024*1024,MAX_TEXT=10*1024*1024;
 export default { async fetch(request,env) {
  const u=new URL(request.url),p=u.pathname.split("/").filter(Boolean);
@@ -99,6 +100,16 @@ export default { async fetch(request,env) {
   if(action==="generated"&&request.method==="GET"){
    const clip=(m.generated||[]).find(x=>x.id===kind);if(!clip)return json({error:"Аудиофрагмент не найден."},404);
    const dl=await presign(c,"GET",clip.key,"",900);return Response.redirect(dl.url,302);
+  }
+  if(action==="timeline"&&request.method==="GET"){
+   const timeline=buildTimeline(m);
+   const entries=await Promise.all(timeline.entries.map(async entry=>{
+    const clip=(m.generated||[]).find(item=>item.id===entry.id);
+    if(!clip?.key)return {...entry,downloadUrl:null};
+    const dl=await presign(c,"GET",clip.key,"",900);
+    return {...entry,downloadUrl:dl.url};
+   }));
+   return json({ok:true,timeline:{...timeline,entries}});
   }
   return json({error:"Not found"},404);
  } catch(e) { return json({error:e?.publicMessage||"Внутренняя ошибка сервиса."},e?.status||500); }
