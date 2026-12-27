@@ -71,6 +71,7 @@ const BOT_COMMANDS = [
   { command: "help", description: "Показать справку" }
 ];
 async function send(chatId, text) {
+  if (String(chatId).startsWith("mcp_")) return { ok: true, skippedTelegramDelivery: true };
   return telegramCall("sendMessage", {
     chat_id: chatId,
     text: String(text).slice(0, 4000),
@@ -83,6 +84,7 @@ async function configureBotCommands() {
 }
 
 async function sendAudio(chatId, audioKey, title, performer) {
+  if (String(chatId).startsWith("mcp_")) return { ok: true, skippedTelegramDelivery: true };
   const audio = await storageRequest("GET", audioKey);
   if (!audio) throw new Error("Аудиофайл не найден: " + audioKey);
   const form = new FormData();
@@ -1915,6 +1917,7 @@ async function runAssembly(chatId) {
   let clipNumber = 0;
   for (let i = 0; i < alignment.missing.length; i++) {
     const item = alignment.missing[i] || {};
+    if (alignment.selectionMode === true && item.selectedForGeneration !== true) continue;
     const segments = Array.isArray(item.segments) && item.segments.length
       ? item.segments
       : [{ spokenText: item.spokenText, insertAtMs: item.insertAtMs, audioKey: item.audioKey }];
@@ -1946,13 +1949,14 @@ async function runAssembly(chatId) {
       }
     }
   }
+  if (!clipNumber) issues.push("Нет выбранных реплик для сборки.");
   if (issues.length) {
     const detail = issues.slice(0, 25).map(x => "• " + x).join("\n");
     await send(chatId, "Сборку не начинаю: проверка нашла " + issues.length +
       " проблем. Ничего не пропущено молча.\n\n" + detail +
       (issues.length > 25 ? "\n…и ещё " + (issues.length - 25) : "") +
       "\n\nИсправь недостающие фрагменты и снова отправь /assemble.");
-    return;
+    return { ok: false, issues };
   }
   await send(chatId, "Проверка пройдена: " + clips.length +
     " аудиофрагментов имеют аудио и таймкоды. Добавлю паузы около 1 секунды до и после реплик, учитывая естественные паузы в начитке. Проверяю итоговую длительность после сборки…");
@@ -1968,6 +1972,7 @@ async function runAssembly(chatId) {
   await send(chatId, "Сборка завершена. Вставлено реплик: " + clips.length +
     ". Исходная дорожка сохранена без изменений. Отправляю итоговый файл…");
   await sendAudio(chatId, outputKey, "Аудиокнига — собранная глава", "Audiobook Dialogue Bot");
+  return { ok: true, outputKey, clipCount: clips.length, jobId: job.id, size: assembled.bytes.length };
 }
 
 
@@ -2323,6 +2328,210 @@ async function getAlignmentSnapshot(chatId) {
       }))
     }))
   };
+}
+
+
+async function saveChapterText(chatId, chapter) {
+  const text = String(chapter || "").replace(/^\uFEFF/, "");
+  if (!text.trim()) throw new Error("Текст главы пуст.");
+  if (Buffer.byteLength(text, "utf8") > 500000) throw new Error("Текст главы превышает лимит 500 КБ.");
+  await uploadToYandex("projects/" + chatId + "/chapter.txt", Buffer.from(text, "utf8"), "text/plain; charset=utf-8");
+  return { chars: text.length, bytes: Buffer.byteLength(text, "utf8") };
+}
+
+async function saveVoiceAssignments(chatId, entries) {
+  if (!Array.isArray(entries)) throw new Error("Назначения голосов должны быть списком.");
+  const assignments = {};
+  for (const entry of entries) {
+    const character = String(entry && entry.character || "").trim();
+    const referenceId = String(entry && (entry.reference_id || entry.referenceId) || "").trim();
+    if (!character || !referenceId) throw new Error("У каждого голоса должны быть персонаж и Fish Audio reference ID.");
+    const key = normalizeCharacterName(character);
+    if (!key) throw new Error("Некорректное имя персонажа.");
+    assignments[key] = {
+      character,
+      aliases: Array.isArray(entry.aliases) ? entry.aliases.map(value => String(value).trim()).filter(Boolean).slice(0, 30) : [],
+      referenceId,
+      voiceTitle: String(entry.voice_title || entry.voiceTitle || referenceId),
+      updatedAt: new Date().toISOString()
+    };
+  }
+  await saveJson("voices/" + chatId + "/assignments.json", assignments);
+  return { count: Object.keys(assignments).length, characters: Object.values(assignments).map(item => item.character) };
+}
+
+async function refreshTranscription(chatId) {
+  const job = await readJson("jobs/" + chatId + "/active.json");
+  if (!job) throw new Error("Сначала загрузи исходную начитку.");
+  if (job.status === "failed") return { status: "failed", error: job.error || "Распознавание завершилось ошибкой." };
+  if (job.status === "done" && job.transcriptKey) {
+    const bytes = await storageRequest("GET", job.transcriptKey);
+    if (!bytes) throw new Error("Файл расшифровки не найден.");
+    const transcript = JSON.parse(bytes.toString("utf8"));
+    return { status: "done", jobId: job.id, wordCount: job.wordCount || (transcript.words || []).length, transcript };
+  }
+  if (!job.operationId) return { status: job.status || "starting", jobId: job.id };
+  const operation = await getSpeechOperation(job.operationId);
+  if (!operation.done) return { status: "processing", jobId: job.id };
+  if (operation.error) {
+    job.status = "failed";
+    job.error = operation.error.message || JSON.stringify(operation.error);
+    await saveJson("jobs/" + chatId + "/active.json", job);
+    return { status: "failed", error: job.error };
+  }
+  const events = await getSpeechResults(job.operationId);
+  const transcript = buildTranscript(events);
+  if (!transcript.text && !transcript.words.length) throw new Error("SpeechKit завершил распознавание, но не вернул распознанный текст.");
+  job.status = "done";
+  job.wordCount = transcript.words.length;
+  job.transcriptKey = "jobs/" + chatId + "/" + job.id + "-transcript.json";
+  await saveJson(job.transcriptKey, transcript);
+  await saveJson("jobs/" + chatId + "/active.json", job);
+  return { status: "done", jobId: job.id, wordCount: job.wordCount, transcript };
+}
+
+async function runChatGptAlignment(chatId) {
+  const result = await buildDeterministicAlignment(chatId);
+  await saveJson("jobs/" + chatId + "/" + result.job.id + "-alignment.json", result.alignment);
+  const snapshot = await getAlignmentSnapshot(chatId);
+  const review = (result.alignment.review || []).map((item, index) => ({
+    number: index + 1,
+    speaker: item.speaker || null,
+    text: item.spokenText || item.text || "",
+    reason: item.reason || "",
+    insertAtMs: item.insertAtMs ?? null,
+    segments: Array.isArray(item.segments) ? item.segments : []
+  }));
+  return {
+    jobId: result.job.id,
+    candidateCount: snapshot.candidates.length,
+    reviewCount: review.length,
+    candidates: snapshot.candidates,
+    review,
+    stats: result.alignment.stats || {}
+  };
+}
+
+async function confirmChatGptDialogue(chatId, decisions) {
+  const job = await readJson("jobs/" + chatId + "/active.json");
+  if (!job || job.status !== "done") throw new Error("Нет завершённой задачи распознавания.");
+  const key = "jobs/" + chatId + "/" + job.id + "-alignment.json";
+  const alignment = await readJson(key);
+  if (!alignment || !Array.isArray(alignment.missing)) throw new Error("Сначала выполни сопоставление главы.");
+  if (decisions.length !== alignment.missing.length) throw new Error("Нужно подтвердить каждую найденную реплику: передай решение для всех " + alignment.missing.length + " пунктов.");
+  if (new Set(decisions.map(item => Number(item && item.number))).size !== decisions.length) {
+    throw new Error("В списке подтверждений есть повторяющиеся номера.");
+  }
+  let selectedCount = 0;
+  const changed = [];
+  for (const decision of decisions) {
+    const number = Number(decision && decision.number);
+    if (!Number.isInteger(number) || number < 1 || number > alignment.missing.length) {
+      throw new Error("Не найдена реплика №" + number + ".");
+    }
+    const item = alignment.missing[number - 1];
+    if (typeof decision.speaker === "string" && decision.speaker.trim()) {
+      item.speaker = decision.speaker.trim();
+      item.speakerConfidence = 1;
+      item.speakerSource = "chatgpt_user_confirmed";
+    }
+    item.selectedForGeneration = decision.selected !== false;
+    if (item.selectedForGeneration) selectedCount++;
+    changed.push({ number, speaker: item.speaker || null, selected: item.selectedForGeneration });
+  }
+  alignment.selectionMode = true;
+  await saveJson(key, alignment);
+  return { changed, selectedCount, totalCount: alignment.missing.length };
+}
+
+async function acceptChatGptReview(chatId, decisions) {
+  const job = await readJson("jobs/" + chatId + "/active.json");
+  if (!job || job.status !== "done") throw new Error("Нет завершённой задачи распознавания.");
+  const key = "jobs/" + chatId + "/" + job.id + "-alignment.json";
+  const alignment = await readJson(key);
+  if (!alignment || !Array.isArray(alignment.review)) throw new Error("Сначала выполни сопоставление главы.");
+  const assignments = await getVoiceAssignments(chatId);
+  if (new Set(decisions.map(item => Number(item && item.number))).size !== decisions.length) {
+    throw new Error("В списке принятия есть повторяющиеся номера.");
+  }
+  const accepted = [];
+  const orderedDecisions = decisions.slice().sort((a, b) => Number(b.number) - Number(a.number));
+  for (const decision of orderedDecisions) {
+    const number = Number(decision && decision.number);
+    if (!Number.isInteger(number) || number < 1 || number > alignment.review.length) {
+      throw new Error("Не найдена запись проверки №" + number + ".");
+    }
+    const candidate = alignment.review[number - 1];
+    const speaker = String(decision.speaker || "").trim();
+    if (!speaker) throw new Error("Для принятой реплики укажи персонажа.");
+    const voice = findCharacterVoice(assignments, speaker);
+    if (!voice) throw new Error("Для персонажа «" + speaker + "» сначала назначь Fish Audio voice ID.");
+    const parts = Array.isArray(candidate.segments) ? candidate.segments : [];
+    const hasAnchors = parts.length > 0 && parts.every(part => part.insertAtMs !== null && part.insertAtMs !== undefined && part.insertAtMs !== "" && Number.isFinite(Number(part.insertAtMs)));
+    const text = candidate.spokenText || candidate.text || parts.map(part => part.spokenText || "").join(" … ");
+    if (!String(text || "").trim()) throw new Error("У записи проверки нет текста произносимой реплики.");
+    const suppliedTime = Number(decision.insert_at_ms);
+    if (!hasAnchors && (!Number.isFinite(suppliedTime) || suppliedTime < 0)) {
+      throw new Error("У записи нет точного таймкода. Укажи примерное время вставки в миллисекундах.");
+    }
+    const item = { ...candidate, speaker: voice.character || speaker, confidence: 1, manualApproval: true,
+      selectedForGeneration: true, spokenText: String(text).trim() };
+    delete item.reason;
+    delete item.text;
+    if (!hasAnchors) {
+      item.insertAtMs = Math.round(suppliedTime);
+      item.segments = [{ spokenText: item.spokenText, insertAtMs: item.insertAtMs,
+        replaceUntilMs: item.insertAtMs, confidence: 1, manualApproval: true }];
+    } else {
+      item.segments = parts.map(part => ({ ...part, confidence: 1, manualApproval: true }));
+    }
+    alignment.missing.push(item);
+    accepted.push({ number, generationNumber: alignment.missing.length, speaker: item.speaker, text: item.spokenText, insertAtMs: item.insertAtMs ?? item.segments[0].insertAtMs });
+    alignment.review.splice(number - 1, 1);
+  }
+  await saveJson(key, alignment);
+  return { accepted: accepted.reverse(), remainingReviewCount: alignment.review.length, candidateCount: alignment.missing.length };
+}
+
+async function getMcpJobSnapshot(chatId) {
+  const job = await readJson("jobs/" + chatId + "/active.json");
+  if (!job) throw new Error("Для этой сессии ещё нет загруженной начитки.");
+  const alignment = job.id ? await readJson("jobs/" + chatId + "/" + job.id + "-alignment.json") : null;
+  let generatedCount = 0;
+  for (const item of alignment && alignment.missing || []) {
+    for (const segment of item.segments || []) if (segment.audioKey) generatedCount++;
+    if (!Array.isArray(item.segments) && item.audioKey) generatedCount++;
+  }
+  return {
+    jobId: job.id,
+    status: job.status,
+    wordCount: job.wordCount || null,
+    generatedCount,
+    selectedCount: alignment ? (alignment.selectionMode ? alignment.missing.filter(item => item.selectedForGeneration).length : alignment.missing.length) : 0,
+    assembledKey: job.assembledKey || null,
+    alignmentReady: Boolean(alignment)
+  };
+}
+
+async function runMcpCommand(chatId, command) {
+  const req = {
+    method: "POST",
+    headers: { "x-telegram-bot-api-secret-token": process.env.TELEGRAM_WEBHOOK_SECRET },
+    body: { message: { chat: { id: chatId }, text: String(command || "") } }
+  };
+  let statusCode = 200;
+  let responseBody = "";
+  const res = {
+    status(code) { statusCode = code; return this; },
+    send(value) { responseBody = value == null ? "" : String(value); return this; }
+  };
+  await module.exports(req, res);
+  if (statusCode >= 400) throw new Error(responseBody || "Команда завершилась ошибкой.");
+  return responseBody;
+}
+
+async function readObject(key) {
+  return storageRequest("GET", String(key || ""));
 }
 
 module.exports = async (req, res) => {
@@ -3000,4 +3209,15 @@ module.exports.getAlignmentSnapshot = getAlignmentSnapshot;
 module.exports.previewDeterministicAlignment = previewDeterministicAlignment;
 module.exports.runAlignment = runAlignment;
 module.exports.__test = { markOrderedInsertionGroups, buildChapterChunks, normalizeAnchorTokens, selectTranscriptWindow, rejectCollidingAlignmentItems, rejectRepeatedDialogueCandidates, deduplicateReviewItems, splitDialogueFromSourceExcerpt, resolveSegmentAnchor, shouldRetryAlignment, makeModerationReview, splitTimedTextLines, formatTimedWords, orderClipsForAssembly, assembleAudioTrack, mediaDuration, ffmpegPath, alignChapterToTranscript, calculateInsertionPauses, validateAssemblyClips, parseModelJson, paragraphForLine, paragraphContextForLine, hasVerifiableLocalEvidence, hasVerifiableContextEvidence, reviewSpeakerAttributionsWithAi };
+module.exports.saveChapterText = saveChapterText;
+module.exports.saveVoiceAssignments = saveVoiceAssignments;
+module.exports.processUploadedAudio = processUploadedAudio;
+module.exports.refreshTranscription = refreshTranscription;
+module.exports.runChatGptAlignment = runChatGptAlignment;
+module.exports.confirmChatGptDialogue = confirmChatGptDialogue;
+module.exports.acceptChatGptReview = acceptChatGptReview;
+module.exports.getMcpJobSnapshot = getMcpJobSnapshot;
+module.exports.runMcpCommand = runMcpCommand;
+module.exports.runAssembly = runAssembly;
+module.exports.readObject = readObject;
 module.exports.config = { maxDuration: 300 };
