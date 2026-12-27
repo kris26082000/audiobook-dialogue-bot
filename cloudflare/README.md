@@ -36,7 +36,7 @@ Project manifests and encrypted credential bundles use KV. Large audio files are
 
 ## Remaining work / limitations
 
-- The page does not yet include the complete project upload, transcription, dialogue-review, and generation interface.
+- The page now supports credential setup, creating a project, uploading narration/reference/chapter files, starting and polling SpeechKit, and manually generating individual Fish Audio clips. The dialogue-review and speaker-mapping workflow is still not implemented.
 - The API routes need automated integration tests against a Cloudflare-compatible runtime and real Yandex/Fish test credentials.
 - Yandex Object Storage CORS must allow browser `PUT` from the eventual Worker page origin, and allow the required request headers.
 - Final timeline editing and MP3 assembly are not implemented. The final assembly needs a browser-side audio engine or a separate compute service; it must preserve the original narration and insert generated clips with the agreed pauses.
