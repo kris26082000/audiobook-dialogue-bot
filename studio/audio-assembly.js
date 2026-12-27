@@ -12,7 +12,7 @@ function mp3Duration(bytes) {
   let samples=0,rate=0,frames=0;
   while(p+4<=bytes.length){
     const h=(bytes[p]*0x1000000)+(bytes[p+1]<<16)+(bytes[p+2]<<8)+bytes[p+3];
-    if((h&0xffe00000)!==0xffe00000){if(!frames){p++;continue}break}
+    if(((h&0xffe00000)>>>0)!==0xffe00000){if(!frames){p++;continue}break}
     const ver=(h>>>19)&3,layer=(h>>>17)&3,bi=(h>>>12)&15,si=(h>>>10)&3,pad=(h>>>9)&1;
     if(ver===1||layer!==1||bi===0||bi===15||si===3){if(!frames){p++;continue}break}
     const hz=sr[si]/(ver===3?1:ver===2?2:4),kb=(ver===3?br1:br2)[bi];
