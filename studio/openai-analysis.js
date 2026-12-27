@@ -70,18 +70,13 @@ function normalizeItem(item, index, words, transcriptText) {
   let insertAtMs = Number.isInteger(item?.insertAtMs) && item.insertAtMs >= 0 ? item.insertAtMs : null;
   let anchor = null;
   if (anchorText) {
-    const normalizedAnchor = anchorText.toLocaleLowerCase("ru-RU");
-    anchor = words.find(w => w.t.toLocaleLowerCase("ru-RU") === normalizedAnchor) || null;
-    if (!anchor && transcriptText.toLocaleLowerCase("ru-RU").includes(normalizedAnchor)) {
-      const phraseWords = anchorText.trim().split(/\s+/u);
-      const first = phraseWords[0].toLocaleLowerCase("ru-RU");
-      anchor = words.find(w => w.t.toLocaleLowerCase("ru-RU") === first) || null;
-    }
+    const anchorTokens = anchorText.toLocaleLowerCase("ru-RU").match(/[\p{L}\p{N}]+/gu) || [];
+    const first = anchorTokens[0] || "";
+    anchor = first ? words.find(w => w.t.toLocaleLowerCase("ru-RU").replace(/[^\p{L}\p{N}]/gu,"") === first) || null : null;
   }
-  if (insertAtMs !== null && words.length && !words.some(w => Math.abs(w.s-insertAtMs) <= 120000 || Math.abs(w.e-insertAtMs) <= 120000)) {
-    insertAtMs = null;
-  }
-  if (insertAtMs === null && anchor) insertAtMs = anchor.s;
+  if (anchorText && !anchor) insertAtMs = null;
+  if (anchor && (insertAtMs === null || Math.min(Math.abs(anchor.s-insertAtMs),Math.abs(anchor.e-insertAtMs)) > 15000)) insertAtMs = anchor.s;
+  if (insertAtMs !== null && words.length && !words.some(w => Math.abs(w.s-insertAtMs) <= 15000 || Math.abs(w.e-insertAtMs) <= 15000)) insertAtMs = null;
   const confidence = Math.max(0, Math.min(1, Number(item?.confidence) || 0));
   return {
     id: "ai-" + index,
