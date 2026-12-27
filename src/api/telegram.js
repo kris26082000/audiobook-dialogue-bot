@@ -2408,6 +2408,7 @@ async function confirmChatGptDialogue(chatId, decisions) {
   const key = "jobs/" + chatId + "/" + job.id + "-alignment.json";
   const alignment = await readJson(key);
   if (!alignment || !Array.isArray(alignment.missing)) throw new Error("Сначала выполни сопоставление главы.");
+  if (decisions.length !== alignment.missing.length) throw new Error("Нужно подтвердить каждую найденную реплику: передай решение для всех " + alignment.missing.length + " пунктов.");
   let selectedCount = 0;
   const changed = [];
   for (const decision of decisions) {
