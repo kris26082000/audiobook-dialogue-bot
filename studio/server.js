@@ -93,6 +93,10 @@ const server=http.createServer(async(req,res)=>{
   if(req.method==="GET" && url.pathname==="/") return send(res,200,html(),"text/html; charset=utf-8");
   try {
     if(req.method==="POST" && url.pathname==="/api/projects") {
+      const expected=process.env.STUDIO_ACCESS_PASSWORD||"";
+      const provided=String(req.headers["x-studio-password"]||"");
+      if(!expected) return send(res,503,{error:"Загрузчик ещё не настроен: требуется STUDIO_ACCESS_PASSWORD."});
+      if(!safeEqual(provided,expected)) return send(res,401,{error:"Неверный код доступа."});
       const id=crypto.randomBytes(12).toString("hex");
       const token=crypto.randomBytes(32).toString("base64url");
       const manifest={id,createdAt:new Date().toISOString(),expiresAt:new Date(Date.now()+14*24*60*60*1000).toISOString(),tokenHash:sha256(token),files:{}};
@@ -116,6 +120,7 @@ const server=http.createServer(async(req,res)=>{
       const raw=await readBody(req,128*1024);
       let input;
       try { input=JSON.parse(raw.toString("utf8")); } catch { return send(res,400,{error:"Ожидается JSON."}); }
+      if((manifest.generated||[]).length>=50) return send(res,429,{error:"Для одного пакета достигнут лимит в 50 сгенерированных фрагментов."});
       const textValue=String(input.text||"").trim();
       const referenceId=String(input.referenceId||"").trim();
       const direction=String(input.deliveryDirection||"").replace(/[\[\]<>]/g," ").trim().slice(0,420);
