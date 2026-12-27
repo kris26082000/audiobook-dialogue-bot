@@ -1,6 +1,7 @@
 const crypto = require("node:crypto");
 const { handleUpload } = require("@vercel/blob/client");
 const bot = require("./telegram");
+const { waitUntil } = require("@vercel/functions");
 const { verifyUploadToken, isValidChatId } = require("../upload-auth");
 
 // Large uploads go directly to Vercel Blob; this function only handles tokens and completion callbacks.
@@ -68,19 +69,27 @@ module.exports = async (req, res) => {
         };
       },
       onUploadCompleted: async ({ blob, tokenPayload }) => {
-        // The signed Blob callback authenticates this payload. Do not re-check the
-        // short-lived browser token here: a slow 250 MB upload may outlive its TTL.
-        const payload = JSON.parse(tokenPayload || "{}");
-        const chatId = String(payload.chatId || "");
-        if (!isValidChatId(chatId)) throw new Error("Не удалось подтвердить владельца загрузки.");
-        const response = await fetch(blob.url, { headers: { authorization: "Bearer " + process.env.BLOB_READ_WRITE_TOKEN } });
-        if (!response.ok) throw new Error("Не удалось получить загруженный файл из хранилища: " + response.status);
-        const declaredType = String(blob.contentType || "application/octet-stream").toLowerCase();
-        if (!ALLOWED_TYPES.includes(declaredType)) throw new Error("Недопустимый тип аудиофайла.");
-        const bytes = Buffer.from(await response.arrayBuffer());
-        if (!bytes.length || bytes.length > MAX_UPLOAD_BYTES) throw new Error("Размер загруженного файла недопустим.");
-        const filename = String(blob.pathname || "audio.mp3").split("/").pop().replace(/^\d+-/, "") || "audio.mp3";
-        await bot.processUploadedAudio(chatId, bytes, filename, declaredType);
+        // Acknowledge Blob completion quickly; long audio processing runs in the background.
+        const backgroundTask = (async () => {
+          let chatId = "";
+          try {
+            const payload = JSON.parse(tokenPayload || "{}");
+            chatId = String(payload.chatId || "");
+            if (!isValidChatId(chatId)) throw new Error("Не удалось подтвердить владельца загрузки.");
+            const response = await fetch(blob.url, { headers: { authorization: "Bearer " + process.env.BLOB_READ_WRITE_TOKEN } });
+            if (!response.ok) throw new Error("Не удалось получить загруженный файл из хранилища: " + response.status);
+            const declaredType = String(blob.contentType || "application/octet-stream").toLowerCase();
+            if (!ALLOWED_TYPES.includes(declaredType)) throw new Error("Недопустимый тип аудиофайла.");
+            const bytes = Buffer.from(await response.arrayBuffer());
+            if (!bytes.length || bytes.length > MAX_UPLOAD_BYTES) throw new Error("Размер загруженного файла недопустим.");
+            const filename = String(blob.pathname || "audio.mp3").split("/").pop().replace(/^\\d+-/, "") || "audio.mp3";
+            await bot.processUploadedAudio(chatId, bytes, filename, declaredType);
+          } catch (error) {
+            console.error("Background Blob processing failed:", error);
+            if (chatId) await bot.send(chatId, "Файл загрузился, но не удалось начать распознавание: " + String(error && error.message || error).slice(0, 700)).catch(() => {});
+          }
+        })();
+        waitUntil(backgroundTask);
       }
     });
     return res.status(200).json(result);
