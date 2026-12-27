@@ -1,6 +1,6 @@
 # Cloudflare audiobook service — development branch
 
-The Worker now contains the first server-side processing routes. It is still an engineering build, not a deployed or end-user-ready application.
+The Worker contains a working development scaffold for a mobile-first audiobook restoration workflow. It is **not deployed and is not production-ready**.
 
 ## Cloudflare resources
 
@@ -20,29 +20,36 @@ The credential bundle is encrypted with AES-256-GCM before being written to KV. 
 
 ## Implemented Worker routes
 
-- `GET /` — mobile-friendly credential entry page.
+- `GET /` — mobile-friendly credential entry and project page.
 - `POST /api/connect` — validates and encrypts the credential bundle.
-- `GET /api/health` — reports whether the required Worker bindings/secrets exist (does not reveal secret values).
+- `GET /api/health` — reports whether required Worker bindings/secrets exist without revealing values.
 - `POST /api/projects` — creates a 14-day project using `x-studio-password` and `x-connection-id`; returns a bearer token once.
 - `GET /api/projects/:id` — reads project metadata with bearer token.
 - `POST /api/projects/:id/upload-url` — creates a short-lived Yandex S3-compatible presigned upload URL for narration, reference audio, or chapter text.
-- `POST /api/projects/:id/complete` — verifies uploaded object with Object Storage HEAD and records metadata.
-- `POST /api/projects/:id/transcription` — starts Yandex SpeechKit v3 async recognition.
-- `GET /api/projects/:id/transcription` — polls SpeechKit and returns text plus word timestamps.
-- `POST /api/projects/:id/analysis` — aligns the uploaded chapter against SpeechKit word timestamps, returning missing-dialogue candidates and a separate conservative review list; `GET` retrieves the saved analysis.
-- Generated clip records retain their proposed insertion timestamp and chapter order for the later assembly stage.
-- `POST /api/projects/:id/tts` — generates one Fish Audio clip and stores it in Object Storage.
+- `POST /api/projects/:id/complete` — verifies uploaded objects with Object Storage HEAD and records metadata.
+- `POST /api/projects/:id/transcription` — starts Yandex SpeechKit v3 asynchronous recognition.
+- `GET /api/projects/:id/transcription` — polls SpeechKit and returns recognized text plus word timestamps.
+- `POST /api/projects/:id/analysis` — compares chapter text with SpeechKit word timestamps and returns missing-dialogue candidates plus a separate manual-review list.
+- `GET /api/projects/:id/analysis` — retrieves the saved comparison.
+- `POST /api/projects/:id/tts` — generates one Fish Audio clip and stores it in Object Storage. Clip records retain speaker, insertion timestamp, chapter order, and delivery direction.
 - `GET /api/projects/:id/files/:kind` and `GET /api/projects/:id/generated/:clipId` — issue short-lived download redirects.
 
-Project manifests and encrypted credential bundles use KV. Large audio files are uploaded directly from the browser to Yandex Object Storage using presigned URLs, not streamed through the Worker.
+The page supports uploading the narration and chapter, running SpeechKit, reviewing candidate missing lines, selecting a known voice ID or entering a custom ID, and generating each selected line separately.
 
-## Remaining work / limitations
+## Accuracy boundaries
 
-- The page now supports credential setup, creating a project, uploading narration/reference/chapter files, starting and polling SpeechKit, and manually generating individual Fish Audio clips. The dialogue-review and speaker-mapping workflow is still not implemented.
-- The API routes need automated integration tests against a Cloudflare-compatible runtime and real Yandex/Fish test credentials.
-- Yandex Object Storage CORS must allow browser `PUT` from the eventual Worker page origin, and allow the required request headers.
-- Final timeline editing and MP3 assembly are not implemented. The final assembly needs a browser-side audio engine or a separate compute service; it must preserve the original narration and insert generated clips with the agreed pauses.
-- No authenticated ChatGPT connector exists in this project. A deployed Worker does not automatically give this chat access to private uploaded files or stored credentials.
-- This branch has not been deployed. Do not treat it as ready for real credentials or production use until integration testing and the assembly workflow are complete.
+- Chapter-to-transcript matching currently uses deterministic token alignment, not an LLM or ChatGPT scene-understanding call.
+- Speaker labels are heuristic hints from nearby narration. Ambiguous speakers are sent to the manual-review list; verify every line and voice before generating audio.
+- The system does not yet have a validated end-to-end accuracy result on the supplied 58-minute recording.
+- Generated clips retain proposed insertion timestamps, but there is no final timeline editor or MP3 assembler yet.
+
+## Deployment and integration blockers
+
+- This branch has not been deployed. Do not enter real API keys until deployment and integration testing are complete.
+- Worker secrets `STUDIO_ACCESS_PASSWORD` and `ENCRYPTION_KEY` must be configured in Cloudflare.
+- Yandex Object Storage CORS must allow browser `PUT` from the eventual Worker page origin and the required request headers.
+- API routes still need integration tests against real Yandex SpeechKit, Yandex Object Storage, and Fish Audio test credentials.
+- Final assembly of the 58-minute MP3 requires a separate audio-processing stage. Cloudflare Workers do not include FFmpeg; decoding/re-encoding the full recording in an iPhone browser is not yet validated and must not be promised as reliable.
+- A deployed Worker does not automatically give this ChatGPT conversation access to private uploaded files or stored credentials.
 
 Never paste API keys into ChatGPT messages.
