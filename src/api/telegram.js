@@ -1828,7 +1828,7 @@ async function runAssembly(chatId) {
 
 
 
-async function buildDeterministicAlignment(chatId) {
+async function buildDeterministicAlignment(chatId, options = {}) {
   // Read the existing chapter and SpeechKit word timings. No LLM or speech
   // synthesis provider is called by this pipeline.
   const activeJobBefore = await readJson("jobs/" + chatId + "/active.json");
@@ -1860,7 +1860,19 @@ async function buildDeterministicAlignment(chatId) {
   }
 
   const parsed = extractChapterDialogue(chapter);
-  const alignment = alignChapterToTranscript(chapter, words, { maxCells: 50000000 });
+  const speakerOverrides = options.useAiSpeakerReview
+    ? await reviewSpeakerAttributionsWithAi(chapter, parsed) : {};
+  for (const segment of parsed.segments) {
+    const override = speakerOverrides[segment.id];
+    if (!override) continue;
+    segment.speaker = override.speaker;
+    segment.speakerConfidence = override.confidence;
+    segment.speakerSource = override.source;
+  }
+  const alignment = alignChapterToTranscript(chapter, words, {
+    maxCells: 50000000,
+    speakerOverrides
+  });
   markOrderedInsertionGroups(alignment, chapter);
   rejectCollidingAlignmentItems(alignment, 80);
   rejectRepeatedDialogueCandidates(alignment);
@@ -1929,7 +1941,9 @@ async function buildDeterministicAlignment(chatId) {
     }
   }
 
-  alignment.method = "deterministic-lcs-v1";
+  alignment.method = options.useAiSpeakerReview
+    ? "deterministic-lcs-v1+two-pass-ai-speaker-review"
+    : "deterministic-lcs-v1";
   alignment.stats = {
     ...alignment.stats,
     sourceTextWords: chapterWordCount,
@@ -1943,11 +1957,9 @@ async function buildDeterministicAlignment(chatId) {
 }
 
 async function runAlignment(chatId) {
-  // Safe default: use the existing full-sequence deterministic alignment.
-  // Do not call paid YandexGPT during ordinary /align runs. The dual-consensus
-  // experiment is intentionally disabled until it can reduce review noise
-  // without merging both engines' entire review queues.
-  const result = await buildDeterministicAlignment(chatId);
+  // Dialogue extraction and audio matching remain deterministic. YandexGPT is
+  // used only for a separate, two-pass speaker check with same-paragraph evidence.
+  const result = await buildDeterministicAlignment(chatId, { useAiSpeakerReview: true });
   await saveJson("jobs/" + chatId + "/" + result.job.id + "-alignment.json", result.alignment);
   return result.alignment;
 }
