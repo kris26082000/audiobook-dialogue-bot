@@ -29,6 +29,15 @@ async function storage(method,key,body,contentType) {
   if(method==="GET")return Buffer.from(await r.arrayBuffer());
   return r.headers;
 }
+function presignGet(key,expires=900) {
+  const c=config(),u=new URL(c.endpoint),now=new Date(),amz=now.toISOString().replace(/[:-]|\\.\\d{3}/g,""),date=amz.slice(0,8);
+  const scope=date+"/"+c.region+"/s3/aws4_request",credential=c.access+"/"+scope;
+  const params={"X-Amz-Algorithm":"AWS4-HMAC-SHA256","X-Amz-Credential":credential,"X-Amz-Date":amz,"X-Amz-Expires":String(expires),"X-Amz-SignedHeaders":"host"};
+  const query=Object.keys(params).sort().map(k=>enc(k)+"="+enc(params[k])).join("&");
+  const canonical=["GET",objectPath(key,c.bucket),query,"host:"+u.host+"\\n","host","UNSIGNED-PAYLOAD"].join("\\n");
+  const sig=hmac(signingKey(c.secret,date,c.region),["AWS4-HMAC-SHA256",amz,scope,sha256(canonical)].join("\\n"),"hex");
+  return c.endpoint+objectPath(key,c.bucket)+"?"+query+"&X-Amz-Signature="+sig;
+}
 function presignPut(key,contentType,expires=900) {
   const c=config(),u=new URL(c.endpoint),now=new Date(),amz=now.toISOString().replace(/[:-]|\.\d{3}/g,""),date=amz.slice(0,8);
   const scope=date+"/"+c.region+"/s3/aws4_request",credential=c.access+"/"+scope;
@@ -133,12 +142,12 @@ module.exports=async function handler(req,res){
    return json(res,200,{ok:true,clipId,size:audio.length,downloadUrl:"/api/studio/projects/"+id+"/generated/"+clipId+"?token="+encodeURIComponent(tokenFrom(req))});
   }
   if(action==="files"&&req.method==="GET"){
-   const f=m.files?.[kind];if(!f)return json(res,404,{error:"Файл не найден."});const bytes=await storage("GET",f.key);
-   res.statusCode=200;res.setHeader("content-type",f.contentType);res.setHeader("content-length",bytes.length);res.setHeader("content-disposition","attachment; filename*=UTF-8''"+encodeURIComponent(f.filename));res.setHeader("cache-control","private, no-store");return res.end(bytes);
+   const f=m.files?.[kind];if(!f)return json(res,404,{error:"Файл не найден."});
+   res.statusCode=302;res.setHeader("location",presignGet(f.key));res.setHeader("cache-control","no-store");return res.end();
   }
   if(action==="generated"&&req.method==="GET"){
-   const clip=(m.generated||[]).find(x=>x.id===kind);if(!clip)return json(res,404,{error:"Аудиофрагмент не найден."});const bytes=await storage("GET",clip.key);
-   res.statusCode=200;res.setHeader("content-type","audio/mpeg");res.setHeader("content-length",bytes.length);res.setHeader("content-disposition","attachment; filename=dialogue-"+clip.id+".mp3");res.setHeader("cache-control","private, no-store");return res.end(bytes);
+   const clip=(m.generated||[]).find(x=>x.id===kind);if(!clip)return json(res,404,{error:"Аудиофрагмент не найден."});
+   res.statusCode=302;res.setHeader("location",presignGet(clip.key));res.setHeader("cache-control","no-store");return res.end();
   }
   return json(res,405,{error:"Method not allowed"});
  }catch(e){console.error("studio api error",e);return json(res,e.status||500,{error:e.status?e.message:"Внутренняя ошибка студии."});}
