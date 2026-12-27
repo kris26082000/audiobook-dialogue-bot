@@ -186,13 +186,6 @@ function inferSpeaker(asides, context = "", followingNarration = [], recentNarra
     return { speaker: maleNamesInParagraph[0], confidence: 0.91, source: "same-paragraph-male-pronoun" };
   }
 
-  // A generic "man" can be resolved only when the immediately relevant
-  // same-paragraph sentence names exactly one male actor.
-  if (/(?:\bмужчина\b|\bпарень\b)/iu.test(asideText) &&
-      nearestActor && !nearestActorIsFemale) {
-    return { speaker: nearestActor, confidence: 0.9, source: "same-paragraph-named-actor" };
-  }
-
   // Ambiguous pronouns, unnamed speakers, and scene-level continuity go to AI.
   return { speaker: null, confidence: 0, source: "unresolved" };
 }
