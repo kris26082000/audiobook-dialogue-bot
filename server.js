@@ -2,6 +2,7 @@ const http = require("node:http");
 const crypto = require("node:crypto");
 const handler = require("./src/api/telegram");
 const { verifyUploadToken } = require("./src/upload-auth");
+const mcp = require("./src/mcp-server");
 
 const PORT = Number(process.env.PORT || 3000);
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
@@ -44,6 +45,15 @@ button.addEventListener("click",()=>{
 </script></body></html>`;
 
 const server = http.createServer(async (req, res) => {
+  const requestPath = new URL(req.url, "http://localhost").pathname;
+  if (requestPath === "/mcp/download" && req.method === "GET") {
+    await mcp.handleMcpDownload(req, res);
+    return;
+  }
+  if (requestPath === "/mcp" && ["GET", "POST", "DELETE"].includes(req.method)) {
+    await mcp.handleMcpHttp(req, res);
+    return;
+  }
 
 
   if (req.method === "GET" &&
