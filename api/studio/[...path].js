@@ -31,7 +31,7 @@ async function storage(method,key,body,contentType) {
 }
 function presignPut(key,contentType,expires=900) {
   const c=config(),u=new URL(c.endpoint),now=new Date(),amz=now.toISOString().replace(/[:-]|\.\d{3}/g,""),date=amz.slice(0,8);
-  const scope=date+"/"+c.region+"/s3/aws4_request",credential=enc(c.access+"/"+scope);
+  const scope=date+"/"+c.region+"/s3/aws4_request",credential=c.access+"/"+scope;
   const params={"X-Amz-Algorithm":"AWS4-HMAC-SHA256","X-Amz-Credential":credential,"X-Amz-Date":amz,"X-Amz-Expires":String(expires),"X-Amz-SignedHeaders":"host"};
   const query=Object.keys(params).sort().map(k=>enc(k)+"="+enc(params[k])).join("&");
   const canonical=["PUT",objectPath(key,c.bucket),query,"host:"+u.host+"\n","host","UNSIGNED-PAYLOAD"].join("\n");
