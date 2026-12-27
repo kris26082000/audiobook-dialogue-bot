@@ -22,6 +22,10 @@ a{color:#2457c5} .note{font-size:13px;color:#777}
 <button id="upload">Создать пакет и загрузить файлы</button>
 <progress id="progress" max="100" value="0"></progress><div id="status" role="status">После загрузки появится идентификатор пакета и защищённые ссылки.</div>
 <div id="result"><strong>Пакет создан.</strong><p id="details"></p><button class="muted" id="copy">Скопировать сведения о пакете</button><p><button id="transcribe">Распознать начитку через Yandex SpeechKit</button></p><textarea id="transcript" readonly placeholder="Здесь появится расшифровка с временными отметками слов."></textarea></div>
+<div class="field"><label for="dialogueText">Озвучить подтверждённую реплику через Fish Audio</label><textarea id="dialogueText" placeholder="Текст одной реплики" style="min-height:100px"></textarea><small>Генерация запускается только по отдельному нажатию после проверки текста и голоса.</small></div>
+<div class="field"><label for="voiceId">Fish Audio reference_id</label><input id="voiceId" type="text" placeholder="ID выбранного голоса"></div>
+<div class="field"><label for="deliveryDirection">Направление подачи (необязательно)</label><input id="deliveryDirection" type="text" placeholder="Например: тихо, сдержанно, с тревогой"></div>
+<button id="generate" class="muted" disabled>Сгенерировать реплику</button><div id="clips" aria-live="polite"></div>
 <p class="note">Ссылки доступа секретные — не пересылай их посторонним. API-ключ Fish Audio в браузере не используется.</p>
 </main><script>
 const $=id=>document.getElementById(id);
@@ -55,10 +59,24 @@ $("upload").addEventListener("click",async()=>{
   packageInfo.projectUrl=base+"?token="+encodeURIComponent(created.token);
   for(const kind of Object.keys(packageInfo.files))packageInfo.files[kind].url=base+"/files/"+kind+"?token="+encodeURIComponent(created.token);
   $("details").textContent="ID: "+created.id+"\n"+Object.entries(packageInfo.files).map(([k,v])=>k+": "+v.filename+" — "+v.url).join("\n");
-  $("result").style.display="block";setStatus("Все выбранные файлы загружены напрямую в Object Storage. Сохрани сведения о пакете.");
+  $("result").style.display="block";$("generate").disabled=false;setStatus("Все выбранные файлы загружены напрямую в Object Storage. Сохрани сведения о пакете.");
  }catch(e){setStatus("Не удалось завершить загрузку: "+e.message);$("upload").disabled=false}
 });
 $("copy").addEventListener("click",async()=>{if(!packageInfo)return;await navigator.clipboard.writeText(JSON.stringify(packageInfo,null,2));setStatus("Сведения о пакете скопированы.")});
+$("generate").addEventListener("click",async()=>{
+ if(!packageInfo?.id){setStatus("Сначала создай пакет и загрузи материалы.");return}
+ const text=$("dialogueText").value.trim(),referenceId=$("voiceId").value.trim();
+ if(!text||!referenceId){setStatus("Укажи текст реплики и reference_id голоса.");return}
+ $("generate").disabled=true;
+ try{
+  setStatus("Отправляю подтверждённую реплику в Fish Audio…");
+  const response=await fetch("/api/studio/projects/"+packageInfo.id+"/tts",{method:"POST",headers:{"Authorization":"Bearer "+packageInfo.token,"Content-Type":"application/json"},body:JSON.stringify({text,referenceId,deliveryDirection:$("deliveryDirection").value})});
+  const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||"Ошибка Fish Audio");
+  const link=document.createElement("a");link.href=data.downloadUrl;link.textContent="Скачать сгенерированную реплику ("+data.clipId+")";link.style.display="block";link.style.marginTop="10px";$("clips").prepend(link);
+  setStatus("Fish Audio создал фрагмент. Его можно скачать по ссылке ниже.");
+ }catch(e){setStatus("Ошибка генерации: "+e.message)}
+ finally{$("generate").disabled=false}
+});
 $("transcribe").addEventListener("click",async()=>{
  if(!packageInfo?.files?.narration){setStatus("Сначала загрузи файл начитки.");return}
  $("transcribe").disabled=true;$("transcript").value="";
