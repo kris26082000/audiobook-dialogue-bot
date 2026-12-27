@@ -156,7 +156,7 @@ const server=http.createServer(async(req,res)=>{
         const parsed=JSON.parse(raw);
         events=Array.isArray(parsed)?parsed:Array.isArray(parsed.events)?parsed.events:Array.isArray(parsed.results)?parsed.results:parsed.result&&Array.isArray(parsed.result.events)?parsed.result.events:[parsed];
       } catch {
-        events=raw.split(/\\r?\\n/).filter(Boolean).map(line=>{try{return JSON.parse(line)}catch{return null}}).filter(Boolean);
+        events=raw.split(/\r?\n/).filter(Boolean).map(line=>{try{return JSON.parse(line)}catch{return null}}).filter(Boolean);
       }
       const words=[],texts=[];
       for(const event0 of events) {
@@ -169,7 +169,7 @@ const server=http.createServer(async(req,res)=>{
         }
       }
       words.sort((a,b)=>a.startMs-b.startMs);
-      const transcript={text:texts.join(" ").replace(/\\s+/g," ").trim()||words.map(w=>w.text).join(" "),words,timedText:words.map(w=>"["+((w.startMs||0)/1000).toFixed(3)+"s] "+w.text).join("\\n"),eventsCount:events.length};
+      const transcript={text:texts.join(" ").replace(/\s+/g," ").trim()||words.map(w=>w.text).join(" "),words,timedText:words.map(w=>"["+((w.startMs||0)/1000).toFixed(3)+"s] "+w.text).join("\n"),eventsCount:events.length};
       manifest.transcription={...manifest.transcription,done:true,completedAt:new Date().toISOString(),result:transcript};
       await writeManifest(id,manifest);
       return send(res,200,{ok:true,status:"done",transcript});
