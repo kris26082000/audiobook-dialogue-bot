@@ -35,7 +35,7 @@ test("real Hermione–Malsiber excerpt: preserves both speech fragments split by
   // Only the two turns with an explicit same-paragraph attribution are
   // assigned automatically. The generic "он/мужчина" turns are review items.
   assert.deepEqual(parsed.segments.map(item => item.speaker), [
-    "Мальсибер", "Мальсибер", null, "Гермиона", null, null
+    "Мальсибер", "Мальсибер", null, null, null, null
   ]);
 });
 
@@ -53,12 +53,12 @@ test("real excerpt: every source token survives inventory and every omitted utte
   const transcript = transcriptFromNarration(parsed);
   const result = alignChapterToTranscript(chapter, transcript);
   assert.equal(result.stats.narrationCoverage, 1);
-  assert.equal(result.missing.length, 2);
-  assert.equal(result.review.length, 4);
+  assert.equal(result.missing.length, 1);
+  assert.equal(result.review.length, 5);
   const allDetectedTexts = result.missing.map(item => item.spokenText)
     .concat(result.review.map(item => item.text)).sort();
   assert.deepEqual(allDetectedTexts, parsed.segments.map(item => item.spokenText).sort());
-  assert.deepEqual(result.missing.map(item => item.speaker), ["Мальсибер", "Мальсибер"]);
+  assert.deepEqual(result.missing.map(item => item.speaker), ["Мальсибер"]);
   assert.ok(result.review.every(item => item.speakerSource !== "ai-verified-local-attribution"));
   // The author attribution is narrated between these two speech fragments,
   // so they must keep separate anchors while preserving their source order.
