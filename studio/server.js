@@ -95,7 +95,7 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==="POST" && url.pathname==="/api/projects") {
       const id=crypto.randomBytes(12).toString("hex");
       const token=crypto.randomBytes(32).toString("base64url");
-      const manifest={id,createdAt:new Date().toISOString(),tokenHash:sha256(token),files:{}};
+      const manifest={id,createdAt:new Date().toISOString(),expiresAt:new Date(Date.now()+14*24*60*60*1000).toISOString(),tokenHash:sha256(token),files:{}};
       await writeManifest(id,manifest);
       return send(res,201,{id,token,uploadKinds:["narration","reference","chapter"]});
     }
@@ -105,6 +105,7 @@ const server=http.createServer(async(req,res)=>{
     let manifest;
     try { manifest=await readManifest(id); } catch { return send(res,404,{error:"Проект не найден."}); }
     const supplied=(req.headers.authorization||"").replace(/^Bearer\s+/i,"") || url.searchParams.get("token") || "";
+    if(Date.parse(manifest.expiresAt||"")<=Date.now()) return send(res,410,{error:"Срок хранения пакета истёк."});
     if(!safeEqual(sha256(supplied),manifest.tokenHash)) return send(res,401,{error:"Неверная или истёкшая ссылка доступа."});
     if(req.method==="GET" && !kind && !isTts && !url.pathname.includes("/generated/")) {
       const {tokenHash,...publicManifest}=manifest;
