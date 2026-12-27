@@ -275,7 +275,7 @@ function hasVerifiableLocalEvidence(paragraph, quote, speaker, evidence) {
   const evidenceTokens = new Set(normalizedEvidence.split(/\s+/u));
   const quoteOverlap = quoteTokens.filter(token => evidenceTokens.has(token)).length;
   if (quoteTokens.length && quoteOverlap < Math.min(2, quoteTokens.length)) return false;
-  const hasAttributionCue = /(?:^|[^\p{L}\p{N}])(?:сказал|сказала|сказали|ответил|ответила|ответили|спросил|спросила|спросили|прошептал|прошептала|крикнул|крикнула|добавил|добавила|усмехнул|усмехнулась|он|она|они)(?![\p{L}\p{N}])/iu.test(String(evidence));
+  const hasAttributionCue = /(?:^|[^\p{L}\p{N}])(?:сказал|сказала|сказали|ответил|ответила|ответили|спросил|спросила|спросили|прошептал|прошептала|крикнул|крикнула|рявкнул|рявкнула|буркнул|буркнула|протянул|протянула|воскликнул|воскликнула|позвал|позвала|добавил|добавила|продолжил|продолжила|усмехнулся|усмехнулась|хмыкнул|хмыкнула|он|она|они)(?![\p{L}\p{N}])/iu.test(String(evidence));
   const hasSpeakerOrPronoun = (normalizedSpeaker && normalizedEvidence.includes(normalizedSpeaker)) ||
     /(?:^|\s)(?:он|она|они)(?:\s|$)/u.test(normalizedEvidence);
   return hasAttributionCue && hasSpeakerOrPronoun;
@@ -286,7 +286,12 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
     segment.speakerSource !== "explicit-attribution" &&
     segment.speakerSource !== "same-speaker-after-attribution"
   );
-  if (!segments.length || !process.env.YANDEX_API_KEY || !process.env.YANDEX_FOLDER_ID) return {};
+  if (!segments.length) return {};
+  if (!process.env.YANDEX_API_KEY || !process.env.YANDEX_FOLDER_ID) {
+    return Object.fromEntries(segments.map(segment => [segment.id, {
+      speaker: null, confidence: 0, source: "ai-review-unavailable"
+    }]));
+  }
 
   const candidates = segments.map(segment => ({
     id: segment.id,
@@ -352,7 +357,10 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
       }
     } catch (error) {
       // Model moderation, timeout, or malformed output must not block alignment.
-      // Keep deterministic results; unresolved speakers remain in manual review.
+      // Unverified heuristic assignments are demoted to manual review.
+      for (const candidate of batch) {
+        overrides[candidate.id] = { speaker: null, confidence: 0, source: "ai-review-unavailable" };
+      }
       console.warn("AI speaker review skipped for batch:", String(error.message || error).slice(0, 300));
     }
   }
