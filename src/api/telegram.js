@@ -4,6 +4,8 @@ const os = require("os");
 const path = require("path");
 const { execFile } = require("child_process");
 const { promisify } = require("util");
+let vercelWaitUntil = null;
+try { vercelWaitUntil = require("@vercel/functions").waitUntil; } catch (_) {}
 const { createUploadToken } = require("../upload-auth");
 const { alignChapterToTranscript, extractChapterDialogue } = require("../dialogue-aligner");
 const { mergeDualAlignmentResults } = require("../dual-consensus");
@@ -627,9 +629,9 @@ function getAudio(message) {
 }
 
 function createLargeUploadUrl(chatId) {
-  const host = process.env.RAILWAY_PUBLIC_DOMAIN || "audiobook-dialogue-bot-production.up.railway.app";
+  const host = process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL || process.env.RAILWAY_PUBLIC_DOMAIN || "audiobook-dialogue-bot.vercel.app";
   const token = createUploadToken(chatId, process.env.TELEGRAM_WEBHOOK_SECRET);
-  return "https://" + host + "/upload?token=" + encodeURIComponent(token);
+  return "https://" + host + "/api/upload?token=" + encodeURIComponent(token);
 }
 
 async function processUploadedAudio(chatId, bytes, name, mimeType) {
@@ -2797,7 +2799,7 @@ module.exports = async (req, res) => {
       // A full chapter alignment can exceed Telegram's 60-second webhook deadline.
       // Acknowledge the update first, then continue independently and report via sendMessage.
       res.status(200).send("ok");
-      void (async () => {
+      const backgroundTask = (async () => {
         try {
           await send(chatId, "Сопоставляю текст главы с распознанной начиткой…");
           const alignment = await runAlignment(chatId);
@@ -2840,6 +2842,10 @@ module.exports = async (req, res) => {
           await send(chatId, "Не удалось завершить поиск реплик: " + String(error.message || error).slice(0, 700)).catch(() => {});
         }
       })();
+      if (typeof vercelWaitUntil === "function") {
+        try { vercelWaitUntil(backgroundTask); }
+        catch (error) { console.warn("Vercel waitUntil unavailable; background task continues in current runtime:", error.message || error); }
+      }
       return;
     }
     if (text === "/help") {
