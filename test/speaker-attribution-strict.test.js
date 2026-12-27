@@ -49,3 +49,13 @@ test("does not carry a speaker from an earlier turn to a new unmarked turn in th
   assert.equal(parsed.segments[0].speaker, "Драко");
   assert.equal(parsed.segments[1].speaker, null);
 });
+
+test("does not resolve a masculine pronoun when two male characters are competing antecedents", () => {
+  const parsed = extractChapterDialogue("Драко и Мальсибер переглянулись. — Что? — спросил он.");
+  assert.equal(parsed.segments[0].speaker, null);
+});
+
+test("does not resolve a feminine pronoun when two female characters are competing antecedents", () => {
+  const parsed = extractChapterDialogue("Гермиона и Эсма переглянулись. — Что? — спросила она.");
+  assert.equal(parsed.segments[0].speaker, null);
+});
