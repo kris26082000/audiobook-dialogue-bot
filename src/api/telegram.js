@@ -389,7 +389,7 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
           ...candidate,
           proposal: proposed.find(item => Number(item.id) === candidate.id) || null
         })))
-      ].join("\n"), 3000;
+      ].join("\n");
       const verifierModel = process.env.YANDEX_SPEAKER_VERIFIER_MODEL || "deepseek-v4.1-flash";
       let verify;
       let actualVerifierModel = verifierModel;
