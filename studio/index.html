@@ -77,7 +77,8 @@ async function refreshTimeline(){
   if(entry.downloadUrl){const audio=document.createElement("audio");audio.controls=true;audio.src=entry.downloadUrl;audio.style.width="100%";row.append(audio)}
   root.append(row);
  });
- $("assemble").disabled=!data.timeline.entries.length||data.timeline.entries.some(x=>x.insertAtMs===null);\n return data.timeline;
+ $("assemble").disabled=!data.timeline.entries.length||data.timeline.entries.some(x=>x.insertAtMs===null);
+ return data.timeline;
 }
 
 function setStatus(s){$("status").textContent=s}
