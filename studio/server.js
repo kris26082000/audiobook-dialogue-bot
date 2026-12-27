@@ -99,16 +99,50 @@ const server=http.createServer(async(req,res)=>{
       await writeManifest(id,manifest);
       return send(res,201,{id,token,uploadKinds:["narration","reference","chapter"]});
     }
-    const match=url.pathname.match(/^\/api\/projects\/([a-f0-9]{24})(?:\/files\/(narration|reference|chapter))?$/);
+    const match=url.pathname.match(/^\/api\/projects\/([a-f0-9]{24})(?:\/files\/(narration|reference|chapter)|\/tts|\/generated\/[a-f0-9]{16})?$/);
     if(!match) return send(res,404,{error:"Not found"});
-    const id=match[1], kind=match[2];
+    const id=match[1], kind=match[2], isTts=url.pathname.endsWith("/tts");
     let manifest;
     try { manifest=await readManifest(id); } catch { return send(res,404,{error:"Проект не найден."}); }
     const supplied=(req.headers.authorization||"").replace(/^Bearer\s+/i,"") || url.searchParams.get("token") || "";
     if(!safeEqual(sha256(supplied),manifest.tokenHash)) return send(res,401,{error:"Неверная или истёкшая ссылка доступа."});
-    if(req.method==="GET" && !kind) {
+    if(req.method==="GET" && !kind && !isTts && !url.pathname.includes("/generated/")) {
       const {tokenHash,...publicManifest}=manifest;
       return send(res,200,publicManifest);
+    }
+    if(req.method==="POST" && isTts) {
+      if(!process.env.FISH_API_KEY) return send(res,503,{error:"Fish Audio не настроен на сервере."});
+      const raw=await readBody(req,128*1024);
+      let input;
+      try { input=JSON.parse(raw.toString("utf8")); } catch { return send(res,400,{error:"Ожидается JSON."}); }
+      const textValue=String(input.text||"").trim();
+      const referenceId=String(input.referenceId||"").trim();
+      const direction=String(input.deliveryDirection||"").replace(/[\[\]<>]/g," ").trim().slice(0,420);
+      if(!textValue || textValue.length>5000 || !referenceId || referenceId.length>200)
+        return send(res,400,{error:"Нужны text (до 5000 символов) и referenceId."});
+      const fishResponse=await fetch("https://api.fish.audio/v1/tts",{
+        method:"POST",
+        headers:{"Authorization":"Bearer "+process.env.FISH_API_KEY,"Content-Type":"application/json","model":"s3-pro-free"},
+        body:JSON.stringify({text:(direction?"["+direction+"] ":"")+textValue,reference_id:referenceId,language:"ru",format:"mp3",mp3_bitrate:128})
+      });
+      if(!fishResponse.ok) return send(res,502,{error:"Fish Audio TTS ("+fishResponse.status+"): "+(await fishResponse.text()).slice(0,300)});
+      const audio=Buffer.from(await fishResponse.arrayBuffer());
+      if(!audio.length) return send(res,502,{error:"Fish Audio вернул пустой аудиофайл."});
+      const clipId=crypto.randomBytes(8).toString("hex");
+      const key="chatgpt-studio/"+id+"/generated/"+clipId+".mp3";
+      await storage("PUT",key,audio,"audio/mpeg");
+      manifest.generated=manifest.generated||[];
+      manifest.generated.push({id:clipId,key,size:audio.length,createdAt:new Date().toISOString(),text:textValue,referenceId});
+      await writeManifest(id,manifest);
+      return send(res,200,{ok:true,clipId,size:audio.length,downloadUrl:"/api/projects/"+id+"/generated/"+clipId+"?token="+encodeURIComponent(supplied)});
+    }
+    const generatedMatch=url.pathname.match(/^\/api\/projects\/([a-f0-9]{24})\/generated\/([a-f0-9]{16})$/);
+    if(req.method==="GET" && generatedMatch) {
+      const clip=(manifest.generated||[]).find(item=>item.id===generatedMatch[2]);
+      if(!clip) return send(res,404,{error:"Аудиофрагмент не найден."});
+      const audio=await storage("GET",clip.key);
+      res.writeHead(200,{"content-type":"audio/mpeg","content-length":audio.length,"content-disposition":"attachment; filename=dialogue-"+clip.id+".mp3","cache-control":"private, no-store"});
+      return res.end(audio);
     }
     if(req.method==="POST" && kind) {
       const type=String(req.headers["content-type"]||"application/octet-stream").split(";")[0].toLowerCase();
