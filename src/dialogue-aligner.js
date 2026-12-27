@@ -158,9 +158,21 @@ function inferSpeaker(asides, context = "", followingNarration = [], recentNarra
   const nearestSentence = contextSentences[contextSentences.length - 1] || contextText;
   const nearestActor = lastNarratedActorName(nearestSentence);
   const nearestNames = characterNames(nearestSentence);
-  const heardNamedVoice = /(?:услышал[аи]?|услышав|послышался)[^.!?]{0,100}(?:знакомый|знакомую|знакомое)?\s*голос/iu.test(contextText);
-  const wrappedVoiceName = lastCharacterName(nearestSentence);
-  if (heardNamedVoice && wrappedVoiceName) {
+  const voiceCue = /(?:услышал[аи]?|услышав|послышался)[^.!?]{0,100}(?:знакомый|знакомую|знакомое)?\s*голос/iu;
+  let wrappedVoiceName = null;
+  let voiceCueSeen = false;
+  for (const fragment of followingNarration || []) {
+    if (voiceCue.test(String(fragment))) {
+      voiceCueSeen = true;
+      continue;
+    }
+    if (voiceCueSeen && normalizeToken(fragment).split(/\s+/u).length <= 2) {
+      wrappedVoiceName = lastCharacterName(fragment);
+      if (wrappedVoiceName) break;
+    }
+  }
+  if (!wrappedVoiceName && voiceCue.test(contextText)) wrappedVoiceName = lastCharacterName(nearestSentence);
+  if (wrappedVoiceName) {
     return { speaker: wrappedVoiceName, confidence: 0.92, source: "same-paragraph-heard-voice-identification" };
   }
   const femaleNamesInNearestSentence = nearestNames.filter(name => name === "Гермиона" || name === "Эсма");
@@ -466,7 +478,7 @@ function extractChapterDialogue(chapterText) {
         ...parts.slice(0, partIndex).filter((_, index) => kinds[index] === "narration")
       ];
       const speakerContext = precedingNarration.join(" ");
-      const inferred = inferSpeaker(localAsides, speakerContext);
+      const inferred = inferSpeaker(localAsides, speakerContext, followingNarration);
       const hasNewExplicitAttribution = Boolean(nextAsideIdentifiesSpeaker && explicitSpeakerFromAttribution(nextAside));
       const resolved = hasNewExplicitAttribution
         ? { speaker: explicitSpeakerFromAttribution(nextAside), confidence: 0.99, source: "explicit-attribution" }
