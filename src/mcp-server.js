@@ -11,7 +11,7 @@ function textResult(value) {
   return { content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value) }] };
 }
 function jsonResult(value, summary) {
-  return { content: [{ type: "text", text: summary || JSON.stringify(value) }], structuredContent: value };
+  return { content: [{ type: "text", text: (summary ? summary + "\\n\\n" : "") + JSON.stringify(value) }] };
 }
 function safeEqual(a, b) {
   const left = Buffer.from(String(a || ""));
@@ -200,7 +200,7 @@ function createServer(ownerId) {
     try {
       const job = await bot.getMcpJobSnapshot(ownerId);
       if (!job.assembledKey) throw new Error("Итоговый файл ещё не собран.");
-      const domain = String(process.env.RAILWAY_PUBLIC_DOMAIN || "").trim();
+      const domain = String(process.env.RAILWAY_PUBLIC_DOMAIN || "audiobook-dialogue-bot-production.up.railway.app").trim();
       if (!domain) throw new Error("Не задан публичный домен Railway.");
       const token = createDownloadToken(ownerId, job.assembledKey);
       const url = "https://" + domain + "/mcp/download?token=" + encodeURIComponent(token);
@@ -208,8 +208,7 @@ function createServer(ownerId) {
         content: [
           { type: "text", text: "Готовый MP3: " + url + "\nСсылка действует 30 минут." },
           { type: "resource_link", uri: url, name: "audiobook-chapter.mp3", mimeType: "audio/mpeg", description: "Собранная аудиоглава" }
-        ],
-        structuredContent: { downloadUrl: url, fileName: "audiobook-chapter.mp3", mimeType: "audio/mpeg" }
+        ]
       };
     } catch (error) { return textResult("Не удалось получить итоговый файл: " + String(error.message || error)); }
   });
