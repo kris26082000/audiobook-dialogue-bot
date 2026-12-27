@@ -69,7 +69,7 @@ function lastNonHeroCharacterName(value) {
 
 function lastNarratedActorName(value) {
   const text = normalizeToken(value);
-  const actorVerb = /^(?:сказал[аи]?|ответил[аи]?|спросил[аи]?|прошептал[аи]?|крикнул[аи]?|рявкнул[аи]?|буркнул[аи]?|воскликнул[аи]?|добавил[аи]?|позвал[аи]?|усмехнул(?:ся|ась|а|и)?|хмыкнул(?:ся|ась|а|и)?|повернул[аи]?|повернулся|обернул[аи]?|обернулся|посмотрел[аи]?|взглянул[аи]?|наклонил(?:ся|ась|а|и)?|подошел|подошла|должен[аоы]?|предупреждал[аи]?|стоял[аи]?|находил[аи]?|знал[аи]?|чувствовал[аи]?|почувствовал[аи]?|заметил[аи]?|увидел[аи]?|услышал[аи]?|кивнул[аи]?|пожал[аи]?|отступил[аи]?|улыбнул(?:ся|ась|а|и)?|сжал[аи]?|обратился|перевел[аи]?|перевела)(?![\p{L}\p{N}])/iu;
+  const actorVerb = /^(?:сказал[аи]?|ответил[аи]?|спросил[аи]?|прошептал[аи]?|крикнул[аи]?|рявкнул[аи]?|буркнул[аи]?|воскликнул[аи]?|добавил[аи]?|позвал[аи]?|усмехнул(?:ся|ась|а|и)?|хмыкнул(?:ся|ась|а|и)?|повернул(?:ся|ась|а|и)?|повернул[аи]?|повернулся|обернул[аи]?|обернулся|посмотрел[аи]?|взглянул[аи]?|наклонил(?:ся|ась|а|и)?|подошел|подошла|должен[аоы]?|предупреждал[аи]?|стоял[аи]?|находил[аи]?|знал[аи]?|чувствовал[аи]?|почувствовал[аи]?|заметил[аи]?|увидел[аи]?|услышал[аи]?|кивнул[аи]?|пожал[аи]?|отступил[аи]?|улыбнул(?:ся|ась|а|и)?|сжал[аи]?|обратился|перевел[аи]?|перевела)(?![\p{L}\p{N}])/iu;
   const preposition = /^(?:к|ко|на|у|от|для|с|со|о|об|из|в|во|за|перед|между|над|под|при)$/iu;
   let best = null;
   for (const entry of SPEAKER_ALIASES) {
@@ -142,79 +142,7 @@ function paragraphExplicitSpeaker(value) {
   return explicit.size === 1 ? [...explicit][0] : null;
 }
 
-function resolveSurroundingParagraphSpeaker(currentAside, surroundingParagraphs = {}) {
-  const asideText = String(currentAside || "");
-  const cue = asideText.match(/(?:(?<![\p{L}\p{N}])(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула|продолжил|продолжила|добавил|добавила|усмехнулся|усмехнулась)(?![\p{L}\p{N}])\s+(он|она)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])(он|она)(?![\p{L}\p{N}])\s+(?:сказал|сказала|ответил|ответила|спросил|спросила|прошептал|прошептала|крикнул|крикнула|коснулся|провел|провёл|дотронулся|обнял|поднял|качнул))/iu);
-  const genericMaleCue = /(?:(?:мужчина|парень)[^.!?]{0,80}(?:качнул|пожал|отмахнулся|ответил|спросил|сказал|усмехнулся)|(?:качнул|пожал|отмахнулся|ответил|спросил|сказал|усмехнулся)[^.!?]{0,80}(?:мужчина|парень))/iu.test(asideText);
-  if (!cue && !genericMaleCue) return null;
-  const pronoun = cue ? (cue[1] || cue[2]) : "он";
-  const compatible = speaker => {
-    if (!speaker) return false;
-    const femaleNames = new Set(["Гермиона", "Эсма"]);
-    return pronoun === "она" ? femaleNames.has(speaker) : !femaleNames.has(speaker);
-  };
-
-  const nearestExplicit = paragraphs => {
-    for (let index = 0; index < paragraphs.length; index++) {
-      const speaker = paragraphExplicitSpeaker(paragraphs[index]);
-      if (speaker && compatible(speaker)) return { speaker, distance: index };
-    }
-    return null;
-  };
-  const previousExplicit = nearestExplicit(surroundingParagraphs.previous || []);
-  const followingExplicit = nearestExplicit(surroundingParagraphs.following || []);
-  if (previousExplicit && followingExplicit) {
-    return previousExplicit.speaker === followingExplicit.speaker
-      ? { speaker: previousExplicit.speaker, confidence: 0.94, source: "surrounding-paragraphs-agree" }
-      : { speaker: null, confidence: 0, source: "conflicting-surrounding-paragraphs" };
-  }
-  if (previousExplicit) {
-    return {
-      speaker: previousExplicit.speaker,
-      confidence: previousExplicit.distance === 0 ? 0.92 : 0.89,
-      source: "preceding-paragraph-context"
-    };
-  }
-  if (followingExplicit) {
-    return {
-      speaker: followingExplicit.speaker,
-      confidence: followingExplicit.distance === 0 ? 0.92 : 0.89,
-      source: "following-paragraph-context"
-    };
-  }
-
-  if (!genericMaleCue) {
-    const nearestActor = paragraphs => {
-      for (const paragraph of paragraphs.slice(0, 1)) {
-        const speaker = lastNarratedActorName(paragraph);
-        if (speaker && compatible(speaker)) return speaker;
-      }
-      return null;
-    };
-    const previousActor = nearestActor(surroundingParagraphs.previous || []);
-    const followingActor = nearestActor(surroundingParagraphs.following || []);
-    if (previousActor && followingActor) {
-      return previousActor === followingActor
-        ? { speaker: previousActor, confidence: 0.93, source: "surrounding-paragraphs-agree" }
-        : { speaker: null, confidence: 0, source: "conflicting-surrounding-paragraphs" };
-    }
-    if (previousActor) return { speaker: previousActor, confidence: 0.91, source: "preceding-paragraph-context" };
-    if (followingActor) return { speaker: followingActor, confidence: 0.91, source: "following-paragraph-context" };
-  }
-
-  const surroundingText = [
-    ...(surroundingParagraphs.previous || []),
-    ...(surroundingParagraphs.following || [])
-  ].join(" ");
-  const contextualNames = characterNames(surroundingText).filter(compatible);
-  const uniqueNames = [...new Set(contextualNames)];
-  if (uniqueNames.length === 1) {
-    return { speaker: uniqueNames[0], confidence: 0.84, source: "surrounding-character-reference" };
-  }
-  return null;
-}
-
-function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarration = [], recentNarrationSpeaker = null, surroundingParagraphs = {}) {
+function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarration = [], recentNarrationSpeaker = null) {
   const asideText = asides.join(" ");
   const explicit = explicitSpeakerFromAttribution(asideText);
   if (explicit) return { speaker: explicit, confidence: 0.99, source: "explicit-attribution" };
@@ -238,9 +166,6 @@ function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarrat
       return { speaker: seenNames[0], confidence: 0.91, source: "identified-voice" };
     }
   }
-
-  const paragraphContext = resolveSurroundingParagraphSpeaker(asideText, surroundingParagraphs);
-  if (paragraphContext) return paragraphContext;
 
   if (new RegExp(WB + "(?:сказал[аи]?|ответил[аи]?|прошептал[аи]?|спросил[аи]?|крикнул[аи]?|рявкнул[аи]?|позвал[аи]?|воскликнул[аи]?|добавил[аи]?|усмехнул(?:ся|ась|а|и)?)" + WE + "\\s+(?:какая-то\\s+)?(?:женщина|девушка|незнакомка)" + WE, "iu").test(asideText)) {
     return { speaker: null, confidence: 0, source: "unidentified-female-speaker" };
@@ -551,8 +476,9 @@ function extractChapterDialogue(chapterText) {
     const followingNarration = [];
     for (let nextIndex = lineIndex + 1; nextIndex < lines.length; nextIndex++) {
       const nextLine = lines[nextIndex];
+      if (!nextLine.trim()) break; // never cross a paragraph boundary for speaker evidence
       if (/^\s*[—–]/u.test(nextLine)) break;
-      if (nextLine.trim()) followingNarration.push(nextLine);
+      followingNarration.push(nextLine);
       if (followingNarration.length >= 3) break;
     }
     const context = [...previousNarration, ...asides, recentNarrationSpeaker].filter(Boolean).join(" ");
@@ -583,12 +509,7 @@ function extractChapterDialogue(chapterText) {
       const inheritFutureSpeaker = !continuesAttributedTurn && !nextAsideIdentifiesSpeaker &&
         futureExplicitSpeaker && !interveningAttribution;
       const localAsides = nextAside && !continuesAttributedTurn ? [nextAside] : [];
-      const currentParagraphIndex = paragraphIndexByLine[lineIndex];
-    const surroundingParagraphs = {
-      previous: paragraphs.slice(Math.max(0, currentParagraphIndex - 6), currentParagraphIndex).reverse(),
-      following: paragraphs.slice(currentParagraphIndex + 1, currentParagraphIndex + 7)
-    };
-    const inferred = inferSpeaker(localAsides, context, lastSpeaker, lastNonHero, followingNarration, recentNarrationSpeaker, surroundingParagraphs);
+      const inferred = inferSpeaker(localAsides, context, lastSpeaker, lastNonHero, followingNarration, recentNarrationSpeaker);
       const hasNewExplicitAttribution = Boolean(nextAsideIdentifiesSpeaker && explicitSpeakerFromAttribution(nextAside));
       const resolved = hasNewExplicitAttribution
         ? { speaker: explicitSpeakerFromAttribution(nextAside), confidence: 0.95, source: "explicit-attribution" }
@@ -734,6 +655,19 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
   }
 
   const parsed = extractChapterDialogue(chapterText);
+  // AI may adjust speaker labels only; transcript matching and timing remain deterministic.
+  if (options.speakerOverrides && typeof options.speakerOverrides === "object") {
+    for (const segment of parsed.segments) {
+      const override = options.speakerOverrides[segment.id];
+      if (!override || typeof override !== "object") continue;
+      segment.speaker = typeof override.speaker === "string" && override.speaker.trim()
+        ? override.speaker.trim() : null;
+      segment.speakerConfidence = Number(override.confidence) || 0;
+      segment.speakerSource = String(override.source || "ai-speaker-review");
+      segment.speakerEvidence = String(override.evidence || "");
+      segment.speakerReviewReason = String(override.reason || "");
+    }
+  }
   const sourceTokens = parsed.tokens;
   const asrTokens = words.map(word => normalizeWordToken(word.text));
   const n = sourceTokens.length;
@@ -837,16 +771,17 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
       .filter(item => item.lineIndex > span.lineIndex && item.text.trim())
       .slice(0, 3).map(item => item.text);
     const localContext = contextBefore.concat([line], contextAfter).join(" ");
-    const resolved = inferSpeaker([], localContext, null, null, contextAfter);
+    // Recovered spans have only broad neighboring text, not a proven local
+    // attribution clause. Preserve the utterance but require speaker review.
     const segment = {
       id: parsed.segments.length,
       lineIndex: span.lineIndex,
       sourceLine: line,
       spokenText: raw,
-      speaker: resolved.speaker,
-      speakerConfidence: resolved.confidence,
-      speakerSource: "recovered-from-unmatched-source-span:" + resolved.source,
-      deliveryDirection: inferDeliveryDirection([localContext], raw, localContext, resolved.speaker),
+      speaker: null,
+      speakerConfidence: 0,
+      speakerSource: "recovered-from-source-diff:needs-speaker-review",
+      deliveryDirection: inferDeliveryDirection([localContext], raw, localContext, null),
       tokenIndices: indexes,
       recoveredFromSourceDiff: true
     };
@@ -1068,9 +1003,7 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
       "same-speaker-after-attribution",
       "same-speaker-within-paragraph",
       "same-paragraph-explicit-context",
-      "preceding-paragraph-context",
-      "following-paragraph-context",
-      "surrounding-paragraphs-agree"
+      "ai-verified-local-attribution"
     ]);
     const speakerIsGrounded = Boolean(segment.speaker) &&
       groundedSpeakerSources.has(segment.speakerSource) &&
@@ -1079,7 +1012,13 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
     if (!speakerIsGrounded) {
       review.push({
         text: segment.spokenText,
-        reason: "В тексте нет достаточно явного указания на говорящего. Назначьте персонажа вручную перед генерацией голоса."
+        speaker: segment.speaker || null,
+        speakerConfidence: segment.speakerConfidence || 0,
+        speakerSource: segment.speakerSource || "unresolved",
+        speakerEvidence: segment.speakerEvidence || "",
+        speakerReviewReason: segment.speakerReviewReason || "",
+        reason: segment.speakerReviewReason ||
+          "В тексте нет достаточно явного указания на говорящего. Назначьте персонажа вручную перед генерацией голоса."
       });
       continue;
     }
@@ -1102,6 +1041,8 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
       speaker: segment.speaker,
       speakerConfidence: segment.speakerConfidence,
       speakerSource: segment.speakerSource,
+      speakerEvidence: segment.speakerEvidence || "",
+      speakerReviewReason: segment.speakerReviewReason || "",
       insertAtMs: part.insertAtMs,
       confidence,
       deliveryDirection: segment.deliveryDirection,
