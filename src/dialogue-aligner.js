@@ -279,8 +279,6 @@ function extractChapterDialogue(chapterText) {
   const tokens = [];
   const segments = [];
   let lastSpeaker = null;
-  let lastNonHero = null;
-  let paragraphSpeaker = null;
   let previousNarration = [];
   let recentNarrationSpeaker = null;
   let pendingStandaloneDash = false;
@@ -323,9 +321,7 @@ function extractChapterDialogue(chapterText) {
     if (!line.trim()) {
       // A blank line starts a new paragraph: do not carry the previous
       // paragraph's speaker into the next one.
-      paragraphSpeaker = null;
       lastSpeaker = null;
-      lastNonHero = null;
       previousNarration = [];
       recentNarrationSpeaker = null;
       continue;
@@ -422,7 +418,7 @@ function extractChapterDialogue(chapterText) {
       const priorDialogue = partIndex >= 2 && kinds[partIndex - 2] === "dialogue" ? parts[partIndex - 2] : "";
       const continuesAttributedTurn = Boolean(previousAside &&
         ATTRIBUTION_VERB.test(normalizeToken(previousAside)) &&
-        /[,;]\\s*$/u.test(priorDialogue) &&
+        /[,;]\s*$/u.test(priorDialogue) &&
         !nextAsideIdentifiesSpeaker);
       const localAsides = nextAside && !continuesAttributedTurn ? [nextAside] : [];
       const inferred = inferSpeaker(localAsides);
