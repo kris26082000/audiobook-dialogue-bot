@@ -1,7 +1,7 @@
 const crypto = require("node:crypto");
 const { handleUpload } = require("@vercel/blob/client");
 const bot = require("./telegram");
-const { verifyUploadToken } = require("../upload-auth");
+const { verifyUploadToken, isValidChatId } = require("../upload-auth");
 
 // Large uploads go directly to Vercel Blob; this function only handles tokens and completion callbacks.
 const MAX_UPLOAD_BYTES = 250 * 1024 * 1024;
@@ -72,7 +72,7 @@ module.exports = async (req, res) => {
         // short-lived browser token here: a slow 250 MB upload may outlive its TTL.
         const payload = JSON.parse(tokenPayload || "{}");
         const chatId = String(payload.chatId || "");
-        if (!/^-?\\d{1,20}$/.test(chatId)) throw new Error("Не удалось подтвердить владельца загрузки.");
+        if (!isValidChatId(chatId)) throw new Error("Не удалось подтвердить владельца загрузки.");
         const response = await fetch(blob.url, { headers: { authorization: "Bearer " + process.env.BLOB_READ_WRITE_TOKEN } });
         if (!response.ok) throw new Error("Не удалось получить загруженный файл из хранилища: " + response.status);
         const declaredType = String(blob.contentType || "application/octet-stream").toLowerCase();
