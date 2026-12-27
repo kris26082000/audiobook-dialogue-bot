@@ -763,3 +763,9 @@ test("an opening phrase found far inside a long pre-anchor region is reviewed, n
 });
 
 
+
+test("debug inline attribution parsing", () => {
+  const chapter = "Грейнджер, — протянул Мальсибер, подходя ближе, — неужели ты без своего надзирателя? — добавил он, — и ты ещё смеешь спорить?";
+  const parsed = extractChapterDialogue(chapter);
+  console.log("INLINE_DEBUG", JSON.stringify({ segments: parsed.segments.map(x => ({text:x.spokenText,speaker:x.speaker,source:x.speakerSource})), unclassified: parsed.unclassifiedSource }));
+});
