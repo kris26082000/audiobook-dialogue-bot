@@ -29,6 +29,8 @@ The credential bundle is encrypted with AES-256-GCM before being written to KV. 
 - `POST /api/projects/:id/complete` — verifies uploaded object with Object Storage HEAD and records metadata.
 - `POST /api/projects/:id/transcription` — starts Yandex SpeechKit v3 async recognition.
 - `GET /api/projects/:id/transcription` — polls SpeechKit and returns text plus word timestamps.
+- `POST /api/projects/:id/analysis` — aligns the uploaded chapter against SpeechKit word timestamps, returning missing-dialogue candidates and a separate conservative review list; `GET` retrieves the saved analysis.
+- Generated clip records retain their proposed insertion timestamp and chapter order for the later assembly stage.
 - `POST /api/projects/:id/tts` — generates one Fish Audio clip and stores it in Object Storage.
 - `GET /api/projects/:id/files/:kind` and `GET /api/projects/:id/generated/:clipId` — issue short-lived download redirects.
 
