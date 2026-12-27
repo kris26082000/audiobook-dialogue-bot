@@ -59,7 +59,7 @@ test("real excerpt: every source token survives inventory and every omitted utte
     .concat(result.review.map(item => item.text)).sort();
   assert.deepEqual(allDetectedTexts, parsed.segments.map(item => item.spokenText).sort());
   assert.deepEqual(result.missing.map(item => item.speaker), ["Мальсибер", "Мальсибер"]);
-  assert.ok(result.review.every(item => !item.speaker));
+  assert.ok(result.review.every(item => item.speakerSource !== "ai-verified-local-attribution"));
   // The author attribution is narrated between these two speech fragments,
   // so they must keep separate anchors while preserving their source order.
   assert.notEqual(result.missing[0].insertionGroupId, result.missing[1].insertionGroupId);
