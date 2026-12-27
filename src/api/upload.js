@@ -68,9 +68,11 @@ module.exports = async (req, res) => {
         };
       },
       onUploadCompleted: async ({ blob, tokenPayload }) => {
+        // The signed Blob callback authenticates this payload. Do not re-check the
+        // short-lived browser token here: a slow 250 MB upload may outlive its TTL.
         const payload = JSON.parse(tokenPayload || "{}");
-        const verified = verifyUploadToken(String(payload.uploadToken || ""), process.env.TELEGRAM_WEBHOOK_SECRET);
-        if (!verified || verified.chatId !== String(payload.chatId)) throw new Error("Не удалось подтвердить владельца загрузки.");
+        const chatId = String(payload.chatId || "");
+        if (!/^-?\\d{1,20}$/.test(chatId)) throw new Error("Не удалось подтвердить владельца загрузки.");
         const response = await fetch(blob.url);
         if (!response.ok) throw new Error("Не удалось получить загруженный файл из хранилища: " + response.status);
         const declaredType = String(blob.contentType || "application/octet-stream").toLowerCase();
@@ -78,7 +80,7 @@ module.exports = async (req, res) => {
         const bytes = Buffer.from(await response.arrayBuffer());
         if (!bytes.length || bytes.length > MAX_UPLOAD_BYTES) throw new Error("Размер загруженного файла недопустим.");
         const filename = String(blob.pathname || "audio.mp3").split("/").pop().replace(/^\d+-/, "") || "audio.mp3";
-        await bot.processUploadedAudio(verified.chatId, bytes, filename, declaredType);
+        await bot.processUploadedAudio(chatId, bytes, filename, declaredType);
       }
     });
     return res.status(200).json(result);
