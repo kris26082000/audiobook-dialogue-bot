@@ -147,6 +147,24 @@ function createServer(ownerId) {
     } catch (error) { return textResult("Ошибка сопоставления: " + String(error.message || error)); }
   });
 
+  server.registerTool("accept_review_dialogue", {
+    title: "Принять реплики из списка проверки",
+    description: "Use only after ChatGPT has shown the uncertain review candidates and the user explicitly approves particular entries. Each accepted entry must have a confirmed speaker with an assigned Fish Audio voice. If the candidate has no timing anchors, provide an approximate insert_at_ms timestamp confirmed by the user. Accepted candidates are moved into the generation list with manual approval.",
+    inputSchema: {
+      decisions: z.array(z.object({
+        number: z.number().int().min(1),
+        speaker: z.string().min(1).max(120),
+        insert_at_ms: z.number().min(0).optional()
+      })).min(1).max(500)
+    },
+    _meta: commonMeta
+  }, async ({ decisions }) => {
+    try {
+      const result = await bot.acceptChatGptReview(ownerId, decisions);
+      return jsonResult(result, "Принято реплик из проверки: " + result.accepted.length + ". Осталось на проверке: " + result.remainingReviewCount + ".");
+    } catch (error) { return textResult("Не удалось принять реплики: " + String(error.message || error)); }
+  });
+
   server.registerTool("confirm_dialogue", {
     title: "Подтвердить реплики и говорящих",
     description: "Use only after ChatGPT has shown the detected dialogue list and the user has confirmed or corrected it. Applies the user's speaker corrections and generation selection. Do not generate audio before this confirmation.",
@@ -222,6 +240,13 @@ async function handleMcpHttp(req, res) {
   if (!expected || !safeEqual(expected, supplied)) {
     res.writeHead(401, { "content-type": "application/json; charset=utf-8", "www-authenticate": "Bearer", "cache-control": "no-store" });
     res.end(JSON.stringify({ error: "Unauthorized" }));
+    return;
+  }
+  const expectedHost = String(process.env.RAILWAY_PUBLIC_DOMAIN || "audiobook-dialogue-bot-production.up.railway.app").split(":")[0].toLowerCase();
+  const suppliedHost = String(req.headers.host || "").split(":")[0].toLowerCase();
+  if (suppliedHost !== expectedHost) {
+    res.writeHead(421, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+    res.end(JSON.stringify({ error: "Misdirected Request" }));
     return;
   }
   const ownerId = ownerForToken(supplied);
