@@ -289,7 +289,8 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
   if (!segments.length) return {};
   if (!process.env.YANDEX_API_KEY || !process.env.YANDEX_FOLDER_ID) {
     return Object.fromEntries(segments.map(segment => [segment.id, {
-      speaker: null, confidence: 0, source: "ai-review-unavailable"
+      speaker: null, confidence: 0, source: "ai-review-unavailable",
+      evidence: "", reason: "ИИ-проверка недоступна; говорящего нужно назначить вручную."
     }]));
   }
 
@@ -324,7 +325,10 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
       );
       if (!proposed.length) {
         for (const candidate of batch) {
-          overrides[candidate.id] = { speaker: null, confidence: 0, source: "ai-review-unresolved" };
+          overrides[candidate.id] = {
+            speaker: null, confidence: 0, source: "ai-review-unresolved",
+            evidence: "", reason: "ИИ не нашёл однозначного доказательства в этом абзаце."
+          };
         }
         continue;
       }
@@ -352,14 +356,27 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
           Number(check.confidence) >= 0.9 &&
           hasVerifiableLocalEvidence(candidate.paragraph, candidate.quote, check.speaker, check.evidence));
         overrides[candidate.id] = accepted
-          ? { speaker: String(proposal.speaker), confidence: Math.min(Number(proposal.confidence), Number(check.confidence)), source: "ai-verified-local-attribution" }
-          : { speaker: null, confidence: 0, source: "ai-review-rejected" };
+          ? {
+              speaker: String(proposal.speaker),
+              confidence: Math.min(Number(proposal.confidence), Number(check.confidence)),
+              source: "ai-verified-local-attribution",
+              evidence: String(check.evidence || proposal.evidence || ""),
+              reason: String(check.reason || proposal.reason || "Подтверждено двумя независимыми проходами ИИ.")
+            }
+          : {
+              speaker: null, confidence: 0, source: "ai-review-rejected",
+              evidence: String(check?.evidence || ""),
+              reason: String(check?.reason || "Второй проход ИИ не подтвердил говорящего.")
+            };
       }
     } catch (error) {
       // Model moderation, timeout, or malformed output must not block alignment.
       // Unverified heuristic assignments are demoted to manual review.
       for (const candidate of batch) {
-        overrides[candidate.id] = { speaker: null, confidence: 0, source: "ai-review-unavailable" };
+        overrides[candidate.id] = {
+          speaker: null, confidence: 0, source: "ai-review-unavailable",
+          evidence: "", reason: "ИИ-проверка не завершилась; говорящего нужно назначить вручную."
+        };
       }
       console.warn("AI speaker review skipped for batch:", String(error.message || error).slice(0, 300));
     }
