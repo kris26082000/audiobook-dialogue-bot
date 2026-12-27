@@ -11,14 +11,8 @@
     "api/setup-webhook.js": {
       "maxDuration": 30
     },
-    "api/upload/index.js": {
+    "api/upload.js": {
       "maxDuration": 300
     }
-  },
-  "rewrites": [
-    {
-      "source": "/api/setup-webhook",
-      "destination": "/api/telegram?route=setup-webhook"
-    }
-  ]
+  }
 }
