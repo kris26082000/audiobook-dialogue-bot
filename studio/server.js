@@ -103,9 +103,9 @@ const server=http.createServer(async(req,res)=>{
       await writeManifest(id,manifest);
       return send(res,201,{id,token,uploadKinds:["narration","reference","chapter"]});
     }
-    const match=url.pathname.match(/^\/api\/projects\/([a-f0-9]{24})(?:\/files\/(narration|reference|chapter)|\/tts|\/generated\/[a-f0-9]{16})?$/);
+    const match=url.pathname.match(/^\/api\/projects\/([a-f0-9]{24})(?:\/files\/(narration|reference|chapter)|\/tts|\/transcription|\/generated\/[a-f0-9]{16})?$/);
     if(!match) return send(res,404,{error:"Not found"});
-    const id=match[1], kind=match[2], isTts=url.pathname.endsWith("/tts");
+    const id=match[1], kind=match[2], isTts=url.pathname.endsWith("/tts"), isTranscription=url.pathname.endsWith("/transcription");
     let manifest;
     try { manifest=await readManifest(id); } catch { return send(res,404,{error:"Проект не найден."}); }
     const supplied=(req.headers.authorization||"").replace(/^Bearer\s+/i,"") || url.searchParams.get("token") || "";
@@ -114,6 +114,65 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==="GET" && !kind && !isTts && !url.pathname.includes("/generated/")) {
       const {tokenHash,...publicManifest}=manifest;
       return send(res,200,publicManifest);
+    }
+    if((req.method==="POST" || req.method==="GET") && isTranscription) {
+      if(!process.env.YANDEX_API_KEY || !process.env.YANDEX_FOLDER_ID)
+        return send(res,503,{error:"SpeechKit не настроен: нужны YANDEX_API_KEY и YANDEX_FOLDER_ID."});
+      if(req.method==="POST") {
+        if(!manifest.files?.narration) return send(res,400,{error:"Сначала загрузите файл начитки."});
+        if(manifest.transcription?.operationId && !manifest.transcription?.done)
+          return send(res,409,{error:"Распознавание уже запущено.",operationId:manifest.transcription.operationId});
+        const audio=manifest.files.narration;
+        const formats={"audio/mpeg":"MP3","audio/mp3":"MP3","audio/wav":"WAV","audio/x-wav":"WAV","audio/flac":"FLAC","audio/mp4":"MP4","audio/x-m4a":"MP4","audio/ogg":"OGG_OPUS","audio/opus":"OGG_OPUS"};
+        const containerType=formats[audio.contentType];
+        if(!containerType) return send(res,415,{error:"SpeechKit не поддерживает этот формат аудио: "+audio.contentType});
+        const uri="https://storage.yandexcloud.net/"+process.env.YANDEX_STORAGE_BUCKET+"/"+audio.key.split("/").map(encodeURIComponent).join("/");
+        const recognitionModel={model:"general",language_restriction:{restriction_type:"WHITELIST",language_code:["ru-RU"]},audio_format:{container_audio:{container_audio_type:containerType}}};
+        const response=await fetch("https://stt.api.cloud.yandex.net/stt/v3/recognizeFileAsync",{
+          method:"POST",
+          headers:{"content-type":"application/json","Authorization":"Api-Key "+process.env.YANDEX_API_KEY,"x-folder-id":process.env.YANDEX_FOLDER_ID},
+          body:JSON.stringify({uri,recognition_model:recognitionModel})
+        });
+        const data=await response.json().catch(()=>({}));
+        if(!response.ok || !data.id) return send(res,502,{error:"SpeechKit не запустил распознавание ("+response.status+"): "+String(data.message||data.error?.message||JSON.stringify(data)).slice(0,300)});
+        manifest.transcription={operationId:data.id,startedAt:new Date().toISOString(),done:false};
+        await writeManifest(id,manifest);
+        return send(res,202,{ok:true,operationId:data.id,status:"processing",message:"Распознавание запущено. Проверяйте GET /transcription."});
+      }
+      if(!manifest.transcription?.operationId) return send(res,404,{error:"Распознавание ещё не запускалось."});
+      if(manifest.transcription.result) return send(res,200,{ok:true,status:"done",transcript:manifest.transcription.result});
+      const operationId=manifest.transcription.operationId;
+      const headers={"Authorization":"Api-Key "+process.env.YANDEX_API_KEY,"x-folder-id":process.env.YANDEX_FOLDER_ID};
+      const statusResponse=await fetch("https://operation.api.cloud.yandex.net/operations/"+encodeURIComponent(operationId),{headers});
+      const statusData=await statusResponse.json().catch(()=>({}));
+      if(!statusResponse.ok) return send(res,502,{error:"Не удалось проверить статус SpeechKit ("+statusResponse.status+")."});
+      if(!statusData.done) return send(res,202,{ok:true,status:"processing",operationId});
+      if(statusData.error) return send(res,502,{error:"SpeechKit завершил распознавание с ошибкой: "+String(statusData.error.message||JSON.stringify(statusData.error)).slice(0,300)});
+      const resultResponse=await fetch("https://stt.api.cloud.yandex.net/stt/v3/getRecognition?operation_id="+encodeURIComponent(operationId),{headers});
+      const raw=await resultResponse.text();
+      if(!resultResponse.ok) return send(res,502,{error:"Не удалось получить расшифровку SpeechKit ("+resultResponse.status+"): "+raw.slice(0,250)});
+      let events;
+      try {
+        const parsed=JSON.parse(raw);
+        events=Array.isArray(parsed)?parsed:Array.isArray(parsed.events)?parsed.events:Array.isArray(parsed.results)?parsed.results:parsed.result&&Array.isArray(parsed.result.events)?parsed.result.events:[parsed];
+      } catch {
+        events=raw.split(/\\r?\\n/).filter(Boolean).map(line=>{try{return JSON.parse(line)}catch{return null}}).filter(Boolean);
+      }
+      const words=[],texts=[];
+      for(const event0 of events) {
+        const event=event0?.result&&typeof event0.result==="object"?{...event0,...event0.result}:event0||{};
+        const alt=event.finalRefinement?.normalizedText?.alternatives?.[0]||event.final_refinement?.normalized_text?.alternatives?.[0]||event.final?.alternatives?.[0]||event.alternatives?.[0]||{};
+        if(alt.text) texts.push(alt.text);
+        for(const word of alt.words||[]) {
+          const start=Number(word.startTimeMs??word.start_time_ms??0), end=Number(word.endTimeMs??word.end_time_ms??0);
+          if(word.text) words.push({text:word.text,startMs:start,endMs:end});
+        }
+      }
+      words.sort((a,b)=>a.startMs-b.startMs);
+      const transcript={text:texts.join(" ").replace(/\\s+/g," ").trim()||words.map(w=>w.text).join(" "),words,timedText:words.map(w=>"["+((w.startMs||0)/1000).toFixed(3)+"s] "+w.text).join("\\n"),eventsCount:events.length};
+      manifest.transcription={...manifest.transcription,done:true,completedAt:new Date().toISOString(),result:transcript};
+      await writeManifest(id,manifest);
+      return send(res,200,{ok:true,status:"done",transcript});
     }
     if(req.method==="POST" && isTts) {
       if(!process.env.FISH_API_KEY) return send(res,503,{error:"Fish Audio не настроен на сервере."});
