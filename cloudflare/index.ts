@@ -88,7 +88,7 @@ export default { async fetch(request,env) {
    if(!r.ok)return json({error:"Fish Audio TTS вернул ошибку ("+r.status+")."},502);
    const audio=await r.arrayBuffer();if(!audio.byteLength)return json({error:"Fish Audio вернул пустой файл."},502);
    const clipId=hex(crypto.getRandomValues(new Uint8Array(8))),key="chatgpt-studio/"+id+"/generated/"+clipId+".mp3";
-   await storageRequest(c,"PUT",key,audio,"audio/mpeg");m.generated=m.generated||[];m.generated.push({id:clipId,key,size:audio.byteLength,createdAt:new Date().toISOString(),text:textValue,referenceId});await saveManifest(env,m);
+   await storageRequest(c,"PUT",key,audio,"audio/mpeg");m.generated=m.generated||[];m.generated.push({id:clipId,key,size:audio.byteLength,createdAt:new Date().toISOString(),text:textValue,referenceId,speaker:String(b.speaker||"").slice(0,80),insertAtMs:Number.isFinite(Number(b.insertAtMs))?Math.max(0,Math.round(Number(b.insertAtMs))):null,chapterOrder:Number.isFinite(Number(b.chapterOrder))?Math.max(0,Math.round(Number(b.chapterOrder))):null,deliveryDirection:direction});await saveManifest(env,m);
    const dl=await presign(c,"GET",key,"",900);return json({ok:true,clipId,size:audio.byteLength,downloadUrl:dl.url});
   }
   if(action==="files"&&request.method==="GET"){
