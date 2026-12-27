@@ -108,7 +108,7 @@ $("upload").addEventListener("click",async()=>{
   const base=location.origin+"/api/studio/projects/"+created.id;
   packageInfo.projectUrl=base+"?token="+encodeURIComponent(created.token);
   for(const kind of Object.keys(packageInfo.files))packageInfo.files[kind].url=base+"/files/"+kind+"?token="+encodeURIComponent(created.token);
-  $("details").textContent="ID: "+created.id+"\  $("analyze").disabled=!packageInfo.files.chapter;$("refreshTimeline").disabled=false;\nn"+Object.entries(packageInfo.files).map(([k,v])=>k+": "+v.filename+" — "+v.url).join("\n");
+  $("details").textContent="ID: "+created.id+"\\n"+Object.entries(packageInfo.files).map(([k,v])=>k+": "+v.filename+" — "+v.url).join("\\n");\n  $("analyze").disabled=!packageInfo.files.chapter;$("refreshTimeline").disabled=false;
   $("result").style.display="block";$("generate").disabled=false;setStatus("Все выбранные файлы загружены напрямую в Object Storage. Сохрани сведения о пакете.");
  }catch(e){setStatus("Не удалось завершить загрузку: "+e.message);$("upload").disabled=false}
 });
