@@ -86,7 +86,7 @@ test("single-paragraph helper stays available for strict deterministic checks", 
 
 test("context evidence can link a target quote to an explicit speech tag in the adjacent paragraph", () => {
   const target = "— Ты пришёл? — спросила она.";
-  const context = "ПРЕДЫДУЩИЙ КОНТЕКСТ:\\nГермиона подошла к двери.\\n\\nЦЕЛЕВОЙ АБЗАЦ:\\n" + target;
+  const context = "ПРЕДЫДУЩИЙ КОНТЕКСТ:\nГермиона подошла к двери.\n\nЦЕЛЕВОЙ АБЗАЦ:\n" + target;
   assert.equal(
     telegramTest.hasVerifiableContextEvidence(target, context, "Ты пришёл?", "Гермиона", "спросила она"),
     true
@@ -95,7 +95,7 @@ test("context evidence can link a target quote to an explicit speech tag in the 
 
 test("context evidence still requires the target quote and a speech attribution cue", () => {
   const target = "— Ты пришёл?";
-  const context = "ПРЕДЫДУЩИЙ КОНТЕКСТ:\\nГермиона сказала что-то.\\n\\nЦЕЛЕВОЙ АБЗАЦ:\\n" + target;
+  const context = "ПРЕДЫДУЩИЙ КОНТЕКСТ:\nГермиона сказала что-то.\n\nЦЕЛЕВОЙ АБЗАЦ:\n" + target;
   assert.equal(
     telegramTest.hasVerifiableContextEvidence(target, context, "Ты пришёл?", "Гермиона", "Гермиона сказала что-то"),
     true
@@ -111,7 +111,7 @@ test("context evidence still requires the target quote and a speech attribution 
 });
 
 test("paragraph context extraction includes one adjacent paragraph on each side and labels the target", () => {
-  const chapter = "Гермиона подошла к двери.\\n\\n— Ты пришёл? — спросила она.\\n\\nДрако отвернулся.";
+  const chapter = "Гермиона подошла к двери.\n\n— Ты пришёл? — спросила она.\n\nДрако отвернулся.";
   const context = telegramTest.paragraphContextForLine(chapter, 2);
   assert.match(context, /ПРЕДЫДУЩИЙ КОНТЕКСТ/);
   assert.match(context, /ЦЕЛЕВОЙ АБЗАЦ/);
