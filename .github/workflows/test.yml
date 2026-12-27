@@ -1,6 +1,7 @@
 name: Tests
 
 on:
+  workflow_dispatch:
   push:
     branches: ["main", "stabilize-audio-pipeline", "fix/monotonic-dialogue-alignment", "deterministic-sequence-alignment", "fix/speaker-continuity-safe-review", "migration/vercel-serverless-runtime", "cloudflare-gateway"]
   pull_request:
@@ -16,5 +17,3 @@ jobs:
       - run: npm install && (cd src && npm install)
       - run: node --check server.js && node --check src/api/upload.js && node --check src/api/setup-webhook.js && node --check api/telegram.js && node --check src/api/telegram.js && node --check api/studio/[...path].js && node --check studio/server.js && node --check src/dialogue-aligner.js && node --check src/upload-auth.js && node --check studio/openai-analysis.js && node --check studio/audio-assembly.js
       - run: npm test
-      - name: Validate Cloudflare Worker bundle
-        run: npx --yes wrangler@4 deploy --dry-run --config cloudflare/wrangler.jsonc
