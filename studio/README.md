@@ -19,10 +19,15 @@ Files and a manifest are stored in the existing Yandex Object Storage bucket und
 - `YANDEX_STORAGE_SECRET_ACCESS_KEY`
 - optional `YANDEX_STORAGE_ENDPOINT` (defaults to Yandex S3)
 - optional `YANDEX_STORAGE_REGION` (defaults to ru-central1)
-- `PORT` (defaults to 8080)
+- `PORT` (defaults to 8080; local server only)
 
-## Run
+## Run locally
 `node studio/server.js`
+
+## Run on Vercel
+The production entry point is `api/studio/[...path].js` (Node.js serverless function). Open `/studio/` to use the static uploader page. Large files are uploaded from the browser directly to Yandex Object Storage using short-lived SigV4 presigned PUT URLs; the Vercel function only creates the project, signs uploads, confirms uploaded objects, and handles SpeechKit/Fish Audio requests. This avoids routing 250 MB audio through a Vercel Function.
+
+The Yandex Object Storage bucket must allow browser CORS `PUT` requests from the Vercel deployment origins, with `Content-Type` as an allowed request header and `ETag` exposed if needed. If CORS is not configured, browser uploads will fail before reaching Object Storage.
 
 ## Important integration boundary
 The uploader creates private, token-protected download URLs. They are useful for transferring the source files, but a normal ChatGPT chat cannot automatically fetch arbitrary private URLs or invoke this service. Direct in-chat orchestration requires a supported authenticated connector/MCP route and must be proven with an actual audio round-trip before promising it. The Free plan currently has no custom-MCP connection path configured for this service.
