@@ -59,3 +59,11 @@ test("does not resolve a feminine pronoun when two female characters are competi
   const parsed = extractChapterDialogue("Гермиона и Эсма переглянулись. — Что? — спросила она.");
   assert.equal(parsed.segments[0].speaker, null);
 });
+
+test("marks a continuation after a pronoun attribution for independent AI verification", () => {
+  const parsed = extractChapterDialogue("Гермиона посмотрела на него. — Я думаю, — сказала она, — что ты прав.");
+  assert.equal(parsed.segments.length, 2);
+  assert.equal(parsed.segments[0].speaker, "Гермиона");
+  assert.equal(parsed.segments[1].speaker, "Гермиона");
+  assert.equal(parsed.segments[1].speakerSource, "same-speaker-after-pronoun-attribution");
+});
