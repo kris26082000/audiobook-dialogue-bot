@@ -140,7 +140,37 @@ async function storageRequest(c,method,key,body,contentType){const u=new URL(c.s
  const headers={"x-amz-content-sha256":hash,"x-amz-date":amz,"authorization":"AWS4-HMAC-SHA256 Credential="+c.storageAccessKeyId+"/"+scope+", SignedHeaders="+signedHeaders+", Signature="+sig};if(contentType)headers["content-type"]=contentType;
  const resp=await fetch(c.storageEndpoint+uri,{method,headers,body:method==="PUT"?payload:undefined});if(!resp.ok)throw Object.assign(new Error("storage"),{status:502});return resp}
 function parseEvents(raw){try{const p=JSON.parse(raw);return Array.isArray(p)?p:Array.isArray(p.events)?p.events:Array.isArray(p.results)?p.results:p.result&&Array.isArray(p.result.events)?p.result.events:[p]}catch{return raw.split(/\r?\n/).filter(Boolean).map(x=>{try{return JSON.parse(x)}catch{return null}}).filter(Boolean)}}
-function transcriptFrom(raw){const events=parseEvents(raw),words=[],texts=[];for(const item of events){const e=item?.result&&typeof item.result==="object"?{...item,...item.result}:item||{};for(const c of [e.finalRefinement,e.final_refinement,e.final,e]){const n=c?.normalizedText||c?.normalized_text||c,a=n?.alternatives?.[0];if(a?.text&&!texts.includes(a.text))texts.push(a.text);if(a?.words)for(const w of a.words){const start=Number(w.startTimeMs??w.start_time_ms??0),end=Number(w.endTimeMs??w.end_time_ms??0);if(w.text)words.push({text:w.text,startMs:start,endMs:end})}}}words.sort((a,b)=>a.startMs-b.startMs);return {text:texts.join(" ").replace(/\s+/g," ").trim()||words.map(w=>w.text).join(" "),words,timedText:words.map(w=>"["+((w.startMs||0)/1000).toFixed(3)+"s] "+w.text).join("\n"),eventsCount:events.length}}
+function transcriptFrom(raw){
+ const events=parseEvents(raw),wordMap=new Map(),finals=new Map(),refinements=new Map(),fallbackTexts=[];
+ for(const item of events){
+  const e=item?.result&&typeof item.result==="object"?{...item,...item.result}:item||{};
+  const final=e.final||e.finalResult||e.final_result;
+  const refinement=e.finalRefinement||e.final_refinement;
+  const finalIndex=String(final?.finalIndex??final?.final_index??refinement?.finalIndex??refinement?.final_index??fallbackTexts.length);
+  const candidates=[final,refinement,e].filter(Boolean);
+  for(const c of candidates){
+   const n=c?.normalizedText||c?.normalized_text||c;
+   const a=n?.alternatives?.[0];
+   if(a?.text){
+    if(c===refinement)refinements.set(finalIndex,a.text);
+    else if(c===final)finals.set(finalIndex,a.text);
+    else fallbackTexts.push(a.text);
+   }
+   if(a?.words)for(const w of a.words){
+    const text=String(w.text||"").trim();
+    const start=Number(w.startTimeMs??w.start_time_ms),end=Number(w.endTimeMs??w.end_time_ms);
+    if(!text||!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<start)continue;
+    const key=[text.toLocaleLowerCase("ru"),start,end].join("|");
+    if(!wordMap.has(key))wordMap.set(key,{text,startMs:start,endMs:end});
+   }
+  }
+ }
+ const words=[...wordMap.values()].sort((a,b)=>a.startMs-b.startMs||a.endMs-b.endMs);
+ const indexes=new Set([...finals.keys(),...refinements.keys()]);
+ const texts=[...indexes].sort((a,b)=>Number(a)-Number(b)).map(k=>refinements.get(k)||finals.get(k)).filter(Boolean);
+ const transcriptText=(texts.length?texts:fallbackTexts).join(" ").replace(/\s+/g," ").trim();
+ return {text:transcriptText||words.map(w=>w.text).join(" "),words,timedText:words.map(w=>"["+(w.startMs/1000).toFixed(3)+"s] "+w.text).join("\n"),eventsCount:events.length};
+}
 const PAGE = `<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Аудиокнига — студия</title><style>
 :root{color-scheme:light}*{box-sizing:border-box}body{font:16px system-ui;background:#f3f4f6;margin:0;padding:16px;color:#202124}main{max-width:680px;margin:3vh auto;background:white;padding:22px;border-radius:16px;box-shadow:0 4px 24px #0001}h2{margin-top:0}label{display:block;font-weight:600;margin:14px 0 6px}input,textarea{width:100%;padding:12px;border:1px solid #ccd0d7;border-radius:9px;font:inherit}input[type=file]{padding:9px}button{margin-top:16px;padding:12px 18px;background:#202124;color:white;border:0;border-radius:9px;font:inherit}button:disabled{opacity:.5}section{border-top:1px solid #e5e7eb;margin-top:22px;padding-top:18px}#status{white-space:pre-wrap;margin-top:14px;color:#245}small{color:#666}textarea{min-height:180px}#workspace{display:none}.muted{color:#666;font-size:14px}
 </style><main><h2>Студия аудиокниги</h2><p class="muted">Сначала подключи сервисы. Ключи передаются по HTTPS и сохраняются зашифрованными; не отправляй их в чат.</p>
