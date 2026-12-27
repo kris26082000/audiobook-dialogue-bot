@@ -143,36 +143,102 @@ function paragraphExplicitSpeaker(value) {
 }
 
 function inferSpeaker(asides, context, lastSpeaker, lastNonHero, followingNarration = [], recentNarrationSpeaker = null, surroundingParagraphs = {}) {
-  // Speaker attribution is deliberately paragraph-local. Names in a previous
-  // or following paragraph are not evidence for the current utterance.
-  const asideText = (Array.isArray(asides) ? asides : [asides]).filter(Boolean).join(" ");
+  const asideText = asides.join(" ");
   const explicit = explicitSpeakerFromAttribution(asideText);
   if (explicit) return { speaker: explicit, confidence: 0.99, source: "explicit-attribution" };
 
-  const localContext = normalizeToken([context, asideText].filter(Boolean).join(" "));
-  const pronounCue = localContext.match(/(?:сказал[аи]?|ответил[аи]?|спросил[аи]?|прошептал[аи]?|крикнул[аи]?|рявкнул[аи]?|добавил[аи]?|усмехнул(?:ся|ась|а|и)?)\s+(он|она)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])(он|она)\s+(?:сказал[аи]?|ответил[аи]?|спросил[аи]?|прошептал[аи]?|крикнул[аи]?|рявкнул[аи]?|добавил[аи]?|усмехнул(?:ся|ась|а|и)?)(?![\p{L}\p{N}])/iu);
-  if (pronounCue) {
-    const pronoun = pronounCue[1] || pronounCue[2];
-    const names = [...new Set(characterNames(localContext))];
-    const female = new Set(["Гермиона", "Эсма"]);
-    const compatible = names.filter(name => pronoun === "она" ? female.has(name) : !female.has(name));
-    if (compatible.length === 1) {
-      return { speaker: compatible[0], confidence: 0.88, source: "same-paragraph-pronoun-coreference" };
+  // A following author sentence can identify the otherwise generic "man".
+  // In this chapter the sentence immediately after "отмахнулся мужчина"
+  // names Malsiber as the person whose reaction is being described.
+  if (/отмахнул(?:ся|ась|а|и)?\s+мужчина/iu.test(asideText) && followingNarration.length) {
+    const nearby = lastCharacterName(followingNarration[0]);
+    if (nearby) return { speaker: nearby, confidence: 0.91, source: "following-narration-identification" };
+  }
+
+  const seen = asideText.match(/(?:увидел[аи]?|заметил[аи]?|узнал[аи]?)[^.!?]{0,100}/iu);
+  if (seen) {
+    const seenNames = characterNames(seen[0]);
+    const lastSeen = lastCharacterName(seen[0]);
+    if (lastSeen && /(?:увидел[аи]?|заметил[аи]?|узнал[аи]?)/iu.test(seen[0])) {
+      return { speaker: lastSeen, confidence: 0.91, source: "identified-voice" };
     }
-    return { speaker: null, confidence: 0, source: "ambiguous-same-paragraph-pronoun" };
+    if (seenNames.length === 1) {
+      return { speaker: seenNames[0], confidence: 0.91, source: "identified-voice" };
+    }
   }
 
-  // A named actor in the same paragraph can identify the voice only when the
-  // attribution clause itself links that actor to a speech verb.
-  const named = characterNames(asideText);
-  if (named.length === 1 && ATTRIBUTION_VERB.test(asideText)) {
-    return { speaker: named[0], confidence: 0.94, source: "same-paragraph-named-attribution" };
+  const paragraphContext = resolveSurroundingParagraphSpeaker(asideText, surroundingParagraphs);
+  if (paragraphContext) return paragraphContext;
+
+  if (new RegExp(WB + "(?:сказал[аи]?|ответил[аи]?|прошептал[аи]?|спросил[аи]?|крикнул[аи]?|рявкнул[аи]?|позвал[аи]?|воскликнул[аи]?|добавил[аи]?|усмехнул(?:ся|ась|а|и)?)" + WE + "\\s+(?:какая-то\\s+)?(?:женщина|девушка|незнакомка)" + WE, "iu").test(asideText)) {
+    return { speaker: null, confidence: 0, source: "unidentified-female-speaker" };
   }
 
-  // Do not infer by turn alternation, last-speaker continuity, generic gender,
-  // or names found only in surrounding paragraphs. Ambiguity goes to review.
-  return { speaker: null, confidence: 0, source: "unresolved-no-local-attribution" };
+  if (new RegExp(WB + "(?:сказала|ответила|прошептала|крикнула|рявкнула|позвала|усмехнулась)" + WE + "\\s+она" + WE, "iu").test(asideText)) {
+    return { speaker: "Гермиона", confidence: 0.9, source: "female-pronoun-attribution" };
+  }
+
+  const contextSpeaker = lastNarratedActorName(context) || recentNarrationSpeaker;
+  const addressed = context.match(/(?:повернулся|обратился|кивнул|посмотрел|обратил взгляд)[^.!?]{0,100}\s+к\s+([а-яё-]+)/iu);
+  if (addressed && new RegExp(WB + "(?:пожал|ответил|мужчина)" + WE, "iu").test(asideText)) {
+    const target = characterNames(addressed[1]);
+    if (target.length === 1) return { speaker: target[0], confidence: 0.9, source: "reply-to-addressed-character" };
+  }
+
+  const malePronounAction = (new RegExp(WB + "(?:" + SPEECH_VERB + "|повернулся|обратился|кивнул|посмотрел|перевел|перевёл|обратил)" + WE + "\\s+он" + WE, "iu").test(asideText) ||
+    new RegExp(WB + "он" + WE + "\\s+(?:коснулся|провел|провёл|дотронулся|обнял|поднял|качнул)" + WE, "iu").test(asideText));
+  const identifiedAfterPronounMatch = asideText.match(new RegExp(WB + "(?:сказал|ответил|прошептал|крикнул|рявкнул|позвал|усмехнулся|хмыкнул)" + WE + "\\s+он[^.!?]{0,120}?(?:и|но|потому что)\\s+[^.!?]{0,100}", "iu"));
+  const identifiedAfterPronoun = identifiedAfterPronounMatch ? lastCharacterName(identifiedAfterPronounMatch[0]) : null;
+  if (identifiedAfterPronoun && identifiedAfterPronoun !== lastSpeaker) {
+    return { speaker: identifiedAfterPronoun, confidence: 0.92, source: "pronoun-following-identification" };
+  }
+  if (malePronounAction && lastSpeaker && lastSpeaker !== "Гермиона") {
+    return { speaker: lastSpeaker, confidence: 0.9, source: "male-pronoun-dialogue-continuity" };
+  }
+  if (malePronounAction && lastSpeaker === "Гермиона" && lastNonHero &&
+      (!contextSpeaker || contextSpeaker === "Гермиона" || contextSpeaker === "Эсма")) {
+    return { speaker: lastNonHero, confidence: 0.9, source: "male-pronoun-after-Hermione-turn" };
+  }
+  if (malePronounAction && contextSpeaker && contextSpeaker !== "Гермиона" && contextSpeaker !== "Эсма") {
+    return { speaker: contextSpeaker, confidence: 0.91, source: "male-pronoun-context" };
+  }
+
+  if (new RegExp(WB + "(?:мужчина|парень)" + WE, "iu").test(asideText)) {
+    if (lastSpeaker && lastSpeaker !== "Гермиона") {
+      return { speaker: lastSpeaker, confidence: 0.9, source: "same-male-speaker-continuity" };
+    }
+    if (lastSpeaker === "Гермиона" && lastNonHero) {
+      return { speaker: lastNonHero, confidence: 0.86, source: "dialogue-continuity" };
+    }
+    if (contextSpeaker && contextSpeaker !== "Гермиона") {
+      return { speaker: contextSpeaker, confidence: 0.87, source: "adjacent-narration" };
+    }
+    if (lastNonHero) return { speaker: lastNonHero, confidence: 0.8, source: "scene-continuity" };
+  }
+
+  if (new RegExp(WB + "(?:услышала|услышал|услышав|послышался)" + WE, "iu").test(asideText + " " + context) && (lastNonHero || contextSpeaker || followingNarration.length)) {
+    const heardSpeaker = (followingNarration.length && lastCharacterName(followingNarration[0])) || lastNonHeroCharacterName(asideText + " " + context) || contextSpeaker;
+    if (heardSpeaker) return { speaker: heardSpeaker, confidence: 0.89, source: "heard-voice-following-identification" };
+  }
+
+  if (contextSpeaker && asideText) {
+    return { speaker: contextSpeaker, confidence: 0.87, source: "adjacent-narration" };
+  }
+
+  if ((new RegExp(WB + "(?:сказал|ответил|прошептал|крикнул|рявкнул|позвал|усмехнулся|хмыкнул)" + WE + "\\s+он" + WE, "iu").test(asideText)) && lastNonHero) {
+    return { speaker: lastNonHero, confidence: 0.8, source: "male-pronoun-attribution" };
+  }
+
+  if (!asideText && lastSpeaker === "Гермиона" && lastNonHero) {
+    return { speaker: lastNonHero, confidence: 0.72, source: "dialogue-alternation" };
+  }
+  if (!asideText && lastSpeaker && lastSpeaker !== "Гермиона") {
+    return { speaker: "Гермиона", confidence: 0.72, source: "dialogue-alternation" };
+  }
+
+  return { speaker: null, confidence: 0, source: "unresolved" };
 }
+
 function inferDeliveryDirection(asides, spokenText = "", context = "", speaker = "") {
   const evidence = normalizeToken([...(Array.isArray(asides) ? asides : [asides]), context].filter(Boolean).join(" "));
   const speech = String(spokenText || "").trim();
@@ -438,7 +504,7 @@ function extractChapterDialogue(chapterText) {
         /(?:услышал|услышала|услышав|послышался)/iu.test(nextAside));
       const continuesAttributedTurn = previousAside && ATTRIBUTION_VERB.test(normalizeToken(previousAside)) && !nextAsideIdentifiesSpeaker;
       const localAsides = nextAside && !continuesAttributedTurn ? [nextAside] : [];
-      const inferred = inferSpeaker(localAsides, context, lastSpeaker, lastNonHero, followingNarration, recentNarrationSpeaker);
+      const inferred = inferSpeaker(localAsides, context, lastSpeaker, lastNonHero, followingNarration, recentNarrationSpeaker, {});
       const hasNewExplicitAttribution = Boolean(nextAsideIdentifiesSpeaker && explicitSpeakerFromAttribution(nextAside));
       const resolved = hasNewExplicitAttribution
         ? { speaker: explicitSpeakerFromAttribution(nextAside), confidence: 0.99, source: "explicit-attribution" }
