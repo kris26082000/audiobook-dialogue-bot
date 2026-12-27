@@ -360,17 +360,29 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
   for (let offset = 0; offset < candidates.length; offset += batchSize) {
     const batch = candidates.slice(offset, offset + batchSize);
     try {
-      const primary = await requestYandexJson([
-        "Ты специалист по атрибуции реплик в русской художественной прозе. Определи говорящего для каждого фрагмента.",
+      const primaryPrompt = [
+        "Ты специалист по атрибуции реплик в русской художественной прозе. Найди говорящего для каждого фрагмента, а не просто проверь уже предложенное имя.",
         "Печатный абзац — единственный источник доказательства. Не используй соседние абзацы и не назначай персонажа только потому, что его имя где-то упомянуто.",
         "Ищи авторскую ремарку, глагол речи, грамматический субъект или однозначную кореференцию местоимения внутри ТОГО ЖЕ абзаца.",
         "Если в абзаце несколько персонажей одного рода и местоимение допускает нескольких antecedents, верни speaker:null. Не угадывай по очередности реплик или по тому, кто говорил раньше.",
         "Список персонажей главы помогает выбрать правильное написание имени, но НЕ является доказательством. Доказательство говорящего должно быть в том же абзаце, что и реплика.",
-        "Цитируй короткий дословный evidence из текущего абзаца: авторскую ремарку или местоименную конструкцию с однозначным antecedent. Слова реплики и ремарка могут быть разными частями абзаца. Уверенность >= 0.85 ставь только при сильной локальной связи.",
+        "Цитируй короткое дословное evidence из текущего абзаца: авторскую ремарку или местоименную конструкцию с однозначным antecedent. Слова реплики и ремарка могут быть разными частями абзаца. Уверенность >= 0.85 ставь только при сильной локальной связи.",
         "Верни только JSON: {\"decisions\":[{\"id\":0,\"speaker\":\"имя персонажа\" или null,\"confidence\":0.0,\"evidence\":\"дословный фрагмент из абзаца\",\"reason\":\"краткое объяснение\"}]}",
         rosterInstruction,
         "КАНДИДАТЫ:\n" + JSON.stringify(batch)
-      ].join("\n"), 4000);
+      ].join("\n");
+      const configuredPrimaryModel = process.env.YANDEX_SPEAKER_PRIMARY_MODEL || "deepseek-v4.1-flash";
+      let actualPrimaryModel = configuredPrimaryModel;
+      let primary;
+      try {
+        primary = await requestYandexJson(primaryPrompt, 4000, actualPrimaryModel);
+        if (!Array.isArray(primary.decisions)) throw new Error("Primary speaker model returned no decisions array.");
+      } catch (primaryError) {
+        if (configuredPrimaryModel === "yandexgpt-5.1") throw primaryError;
+        console.warn("DeepSeek speaker discovery unavailable; falling back to YandexGPT 5.1:", String(primaryError.message || primaryError).slice(0, 240));
+        actualPrimaryModel = "yandexgpt-5.1";
+        primary = await requestYandexJson(primaryPrompt, 4000, actualPrimaryModel);
+      }
       const decisions = Array.isArray(primary.decisions) ? primary.decisions : [];
       const proposed = decisions.filter(item =>
         Number.isInteger(Number(item.id)) && item.speaker && Number(item.confidence) >= 0.85 &&
@@ -398,18 +410,14 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
           proposal: proposed.find(item => Number(item.id) === candidate.id) || null
         })))
       ].join("\n");
-      const verifierModel = process.env.YANDEX_SPEAKER_VERIFIER_MODEL || "deepseek-v4.1-flash";
-      let verify;
-      let actualVerifierModel = verifierModel;
-      try {
-        verify = await requestYandexJson(verifierPrompt, 3000, verifierModel);
-        if (!Array.isArray(verify.checks)) throw new Error("Alternative verifier returned no checks array.");
-      } catch (alternativeError) {
-        if (verifierModel === "yandexgpt-5.1") throw alternativeError;
-        console.warn("Alternative speaker verifier unavailable; falling back to YandexGPT 5.1:", String(alternativeError.message || alternativeError).slice(0, 240));
-        actualVerifierModel = "yandexgpt-5.1";
-        verify = await requestYandexJson(verifierPrompt, 3000, actualVerifierModel);
+      const verifierModel = process.env.YANDEX_SPEAKER_VERIFIER_MODEL ||
+        (actualPrimaryModel === "deepseek-v4.1-flash" ? "yandexgpt-5.1" : "deepseek-v4.1-flash");
+      if (verifierModel === actualPrimaryModel) {
+        throw new Error("Speaker discovery and verification must use independent models.");
       }
+      const verify = await requestYandexJson(verifierPrompt, 3000, verifierModel);
+      if (!Array.isArray(verify.checks)) throw new Error("Independent speaker verifier returned no checks array.");
+      const actualVerifierModel = verifierModel;
       const checks = Array.isArray(verify.checks) ? verify.checks : [];
       for (const candidate of batch) {
         const proposal = proposed.find(item => Number(item.id) === candidate.id);
