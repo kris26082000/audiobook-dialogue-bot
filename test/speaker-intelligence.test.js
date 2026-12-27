@@ -110,7 +110,7 @@ test("aligner accepts only an explicit verified AI speaker override, without cha
   assert.equal(item.spokenText, "Кто там?");
 });
 
-test("two independent YandexGPT passes must agree on exact same-paragraph evidence", async () => {
+test("YandexGPT and DeepSeek independent passes agree on exact same-paragraph evidence", async () => {
   const originalFetch = global.fetch;
   const oldKey = process.env.YANDEX_API_KEY;
   const oldFolder = process.env.YANDEX_FOLDER_ID;
