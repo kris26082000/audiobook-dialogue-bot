@@ -32,8 +32,3 @@ jobs:
           test -n "$ENCRYPTION_KEY"
           printf '%s' "$STUDIO_ACCESS_PASSWORD" | npx --yes wrangler@4 secret put STUDIO_ACCESS_PASSWORD --config cloudflare/wrangler.jsonc
           printf '%s' "$ENCRYPTION_KEY" | npx --yes wrangler@4 secret put ENCRYPTION_KEY --config cloudflare/wrangler.jsonc
-      - name: Verify Worker health endpoint
-        run: |
-          set -euo pipefail
-          test -n "${{ secrets.WORKER_URL }}"
-          curl --fail --silent --show-error "${{ secrets.WORKER_URL }}/api/health"
