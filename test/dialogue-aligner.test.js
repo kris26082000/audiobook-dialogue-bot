@@ -671,24 +671,24 @@ test("an opening utterance is checked against the start of audio, not repeated w
 });
 
 
-test("resolves a pronoun from an explicitly named speaker in the preceding paragraph", () => {
+test("does not resolve a pronoun from a character named only in the preceding paragraph", () => {
   const parsed = extractChapterDialogue([
     "Мальсибер стоял у бара и смотрел на дверь.",
     "",
     "— Что? — спросил он."
   ].join("\n"));
-  assert.equal(parsed.segments[0].speaker, "Мальсибер");
-  assert.equal(parsed.segments[0].speakerSource, "preceding-paragraph-context");
+  assert.equal(parsed.segments[0].speaker, null);
+  assert.equal(parsed.segments[0].speakerSource, "unresolved");
 });
 
-test("resolves a pronoun from the following paragraph's grammatical subject", () => {
+test("does not resolve a pronoun from a character named only in the following paragraph", () => {
   const parsed = extractChapterDialogue([
     "— Что? — спросил он.",
     "",
     "Драко посмотрел на Гермиону."
   ].join("\n"));
-  assert.equal(parsed.segments[0].speaker, "Драко");
-  assert.equal(parsed.segments[0].speakerSource, "following-paragraph-context");
+  assert.equal(parsed.segments[0].speaker, null);
+  assert.equal(parsed.segments[0].speakerSource, "unresolved");
 });
 
 test("uses the grammatical subject rather than a character mentioned as the object", () => {
@@ -700,7 +700,7 @@ test("uses the grammatical subject rather than a character mentioned as the obje
   assert.equal(parsed.segments[0].speaker, "Драко");
 });
 
-test("does not guess when preceding and following paragraphs identify different speakers", () => {
+test("does not inspect neighboring paragraphs even when they identify different characters", () => {
   const parsed = extractChapterDialogue([
     "Мальсибер стоял у бара.",
     "",
@@ -709,7 +709,7 @@ test("does not guess when preceding and following paragraphs identify different 
     "Драко посмотрел на Гермиону."
   ].join("\n"));
   assert.equal(parsed.segments[0].speaker, null);
-  assert.equal(parsed.segments[0].speakerSource, "conflicting-surrounding-paragraphs");
+  assert.equal(parsed.segments[0].speakerSource, "unresolved");
 });
 
 test("does not use a male character as the speaker of a feminine pronoun attribution", () => {
@@ -734,7 +734,7 @@ test("does not carry a stale narrated character across blank paragraph boundarie
 
 
 
-test("paragraph-context speaker is retained as a grounded missing-line assignment", () => {
+test("a recovered missing utterance is kept but its speaker requires review without local attribution", () => {
   const chapter = [
     "Мальсибер стоял у бара.",
     "",
@@ -746,8 +746,8 @@ test("paragraph-context speaker is retained as a grounded missing-line assignmen
   const result = alignChapterToTranscript(chapter, transcript);
   assert.equal(result.missing.length, 1);
   assert.equal(result.missing[0].spokenText, "Что?");
-  assert.equal(result.missing[0].speaker, "Мальсибер");
-  assert.equal(result.missing[0].speakerSource, "preceding-paragraph-context");
+  assert.equal(result.missing[0].speaker, null);
+  assert.equal(result.missing[0].speakerSource, "recovered-from-source-diff:needs-speaker-review");
 });
 
 
