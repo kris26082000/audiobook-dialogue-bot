@@ -15,6 +15,7 @@ a{color:#2457c5} .note{font-size:13px;color:#777}
 </style></head><body><main>
 <h1>Загрузка материалов главы</h1>
 <p>Загрузи исходную начитку, дополнительную аудиозапись (если она нужна для сверки) и текст главы. Сервис только сохраняет файлы — анализ и выбор реплик здесь не выполняются.</p>
+<div class="field"><label for="password">Код доступа</label><input id="password" type="password" autocomplete="current-password" placeholder="Код, заданный владельцем сервиса" required><small>Без кода создать пакет нельзя.</small></div>
 <div class="field"><label for="narration">1. Начитка повествователя</label><input id="narration" type="file" accept="audio/*,.mp3,.m4a,.wav,.flac,.ogg"><small>MP3, M4A, WAV, FLAC или OGG. До 250 МБ.</small></div>
 <div class="field"><label for="reference">2. Дополнительная аудиоверсия / референс</label><input id="reference" type="file" accept="audio/*,.mp3,.m4a,.wav,.flac,.ogg"><small>Необязательный второй аудиофайл. До 250 МБ.</small></div>
 <div class="field"><label for="chapter">3. Текст главы</label><input id="chapter" type="file" accept=".txt,.docx,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document"><small>TXT или DOCX. До 10 МБ.</small></div>
@@ -38,7 +39,7 @@ $("upload").addEventListener("click",async()=>{
  $("upload").disabled=true;$("result").style.display="none";$("progress").value=0;
  try{
   setStatus("Создаю защищённый пакет…");
-  const created=await fetch("/api/projects",{method:"POST"}).then(async r=>{const d=await r.json();if(!r.ok)throw new Error(d.error||"Не удалось создать пакет");return d});
+  const created=await fetch("/api/projects",{method:"POST",headers:{"X-Studio-Password":$("password").value}}).then(async r=>{const d=await r.json();if(!r.ok)throw new Error(d.error||"Не удалось создать пакет");return d});
   packageInfo={id:created.id,token:created.token,files:{}};
   for(let i=0;i<items.length;i++){
    const [kind,file]=items[i];setStatus("Загружаю "+file.name+" ("+(i+1)+"/"+items.length+")…");
