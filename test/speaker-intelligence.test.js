@@ -76,12 +76,46 @@ test("rejects a character mention that is not linked to the utterance", () => {
   );
 });
 
-test("paragraph context extraction never crosses a blank line", () => {
+test("single-paragraph helper stays available for strict deterministic checks", () => {
   const chapter = "Гермиона посмотрела на него.\n— Да? — спросила она.\n\nДрако отвернулся.";
   assert.equal(
     telegramTest.paragraphForLine(chapter, 1),
     "Гермиона посмотрела на него.\n— Да? — спросила она."
   );
+});
+
+test("context evidence can link a target quote to an explicit speech tag in the adjacent paragraph", () => {
+  const target = "— Ты пришёл? — спросила она.";
+  const context = "ПРЕДЫДУЩИЙ КОНТЕКСТ:\\nГермиона подошла к двери.\\n\\nЦЕЛЕВОЙ АБЗАЦ:\\n" + target;
+  assert.equal(
+    telegramTest.hasVerifiableContextEvidence(target, context, "Ты пришёл?", "Гермиона", "спросила она"),
+    true
+  );
+});
+
+test("context evidence still requires the target quote and a speech attribution cue", () => {
+  const target = "— Ты пришёл?";
+  const context = "ПРЕДЫДУЩИЙ КОНТЕКСТ:\\nГермиона сказала что-то.\\n\\nЦЕЛЕВОЙ АБЗАЦ:\\n" + target;
+  assert.equal(
+    telegramTest.hasVerifiableContextEvidence(target, context, "Ты пришёл?", "Гермиона", "Гермиона сказала что-то"),
+    true
+  );
+  assert.equal(
+    telegramTest.hasVerifiableContextEvidence(target, context, "Другой текст", "Гермиона", "Гермиона сказала что-то"),
+    false
+  );
+  assert.equal(
+    telegramTest.hasVerifiableContextEvidence(target, context, "Ты пришёл?", "Гермиона", "Гермиона вошла"),
+    false
+  );
+});
+
+test("paragraph context extraction includes one adjacent paragraph on each side and labels the target", () => {
+  const chapter = "Гермиона подошла к двери.\\n\\n— Ты пришёл? — спросила она.\\n\\nДрако отвернулся.";
+  const context = telegramTest.paragraphContextForLine(chapter, 2);
+  assert.match(context, /ПРЕДЫДУЩИЙ КОНТЕКСТ/);
+  assert.match(context, /ЦЕЛЕВОЙ АБЗАЦ/);
+  assert.match(context, /СЛЕДУЮЩИЙ КОНТЕКСТ/);
 });
 
 test("parses JSON wrapped in a model markdown fence", () => {
@@ -127,7 +161,7 @@ test("includes pronoun-derived continuations in AI review instead of trusting in
   }
 });
 
-test("DeepSeek discovers speakers and YandexGPT independently verifies same-paragraph evidence", async () => {
+test("DeepSeek discovers speakers and YandexGPT independently verifies contextual evidence", async () => {
   const originalFetch = global.fetch;
   const oldKey = process.env.YANDEX_API_KEY;
   const oldFolder = process.env.YANDEX_FOLDER_ID;
@@ -158,7 +192,7 @@ test("DeepSeek discovers speakers and YandexGPT independently verifies same-para
     assert.equal(calls, 2);
     assert.deepEqual(modelCalls, ["gpt://test-folder/deepseek-v4.1-flash", "gpt://test-folder/yandexgpt-5.1"]);
     assert.equal(result[0].speaker, "Гермиона");
-    assert.equal(result[0].source, "ai-verified-local-attribution");
+    assert.equal(result[0].source, "ai-verified-contextual-attribution");
     assert.equal(result[0].confidence, 0.9);
     assert.equal(result[0].verifierModel, "yandexgpt-5.1");
   } finally {
