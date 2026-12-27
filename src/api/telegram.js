@@ -2282,6 +2282,13 @@ async function getAlignmentSnapshot(chatId) {
 }
 
 module.exports = async (req, res) => {
+  // Large-file uploads use Vercel Blob's client protocol on this same deployed
+  // function. Telegram webhook updates are distinguished by their update_id/message
+  // payload and continue through the existing authenticated handler below.
+  if (req.method === "GET") return require("./upload")(req, res);
+  if (req.method === "POST" && String(req.body?.type || "").startsWith("blob.")) {
+    return require("./upload")(req, res);
+  }
   console.log("Telegram webhook request", { method: req.method, hasBody: Boolean(req.body), hasSecretHeader: Boolean(req.headers["x-telegram-bot-api-secret-token"]) });
   if (req.method !== "POST") return res.status(405).send("Method Not Allowed");
 
