@@ -335,18 +335,26 @@ async function reviewSpeakerAttributionsWithAi(chapter, parsed) {
     }]));
   }
 
-  const candidates = segments.map(segment => ({
+  const allCandidates = segments.map(segment => ({
     id: segment.id,
     quote: segment.spokenText,
     currentSpeaker: segment.speaker || null,
     currentConfidence: segment.speakerConfidence || 0,
     currentSource: segment.speakerSource || "unresolved",
     paragraph: paragraphForLine(chapter, segment.lineIndex).slice(0, 5000)
-  })).filter(item => item.paragraph);
+  }));
+  const overrides = {};
+  const candidates = allCandidates.filter(item => {
+    if (item.paragraph) return true;
+    overrides[item.id] = {
+      speaker: null, confidence: 0, source: "ai-review-unresolved",
+      evidence: "", reason: "Не найден исходный абзац для проверки говорящего."
+    };
+    return false;
+  });
   const characterRoster = speakerRosterFromChapter(chapter);
   const rosterInstruction = "ИЗВЕСТНЫЕ ПЕРСОНАЖИ ГЛАВЫ (только варианты имён, НЕ доказательство говорящего): " +
     JSON.stringify(characterRoster);
-  const overrides = {};
   const batchSize = 6;
 
   for (let offset = 0; offset < candidates.length; offset += batchSize) {
