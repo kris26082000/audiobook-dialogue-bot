@@ -851,3 +851,41 @@ test("produces separate Fish Audio instructions for emotion, intent, volume, tem
   assert.match(direction, /Артикуляция:/);
   assert.match(direction, /постоянный голосовой профиль/);
 });
+
+
+test("filters a narration match when SpeechKit changes an inflected word", () => {
+  const chapter = [
+    "Она вошла в комнату.",
+    "— Я сегодня действительно очень счастлива видеть тебя, — сказала Гермиона.",
+    "Она улыбнулась."
+  ].join("\\n");
+  const transcript = words("Она вошла в комнату. Я сегодня действительно очень счастлив видеть тебя сказала Гермиона. Она улыбнулась.");
+  const result = alignChapterToTranscript(chapter, transcript);
+  assert.equal(result.missing.length, 0);
+  assert.equal(result.review.length, 0);
+});
+
+test("does not discard a one-word dialogue because the word occurs elsewhere in a broad narration window", () => {
+  const chapter = [
+    "Она вошла в комнату.",
+    "— Да, — сказала Гермиона.",
+    "Она улыбнулась."
+  ].join("\\n");
+  const transcript = words("Она вошла в комнату. Сегодня утром она сказала да и потом долго думала. Сказала Гермиона. Она улыбнулась.");
+  const result = alignChapterToTranscript(chapter, transcript);
+  assert.ok(result.review.some(item => item.text === "Да,"));
+  assert.equal(result.missing.length, 0);
+});
+
+test("adds seductive subtext and quiet close-mic delivery only when scene context supports it", () => {
+  const direction = inferDeliveryDirection(
+    ["Драко наклонился к её уху и прошептал мягким, бархатистым голосом."],
+    "Скучала?",
+    "Он наклонился к её уху и прошептал мягким, бархатистым голосом.",
+    "Драко"
+  );
+  assert.match(direction, /притяжение|мягкость/);
+  assert.match(direction, /соблазнить|увлечь/);
+  assert.match(direction, /почти шёпотом/);
+  assert.match(direction, /бархатист|вкрадчив/);
+});
