@@ -2916,7 +2916,7 @@ module.exports = async (req, res) => {
             reportLines.push((i + 1) + ". " + fragments);
           }
           for (let i = 0; i < review.length; i++) {
-            reportLines.push("Проверка " + (i + 1) + ": " + String(review[i].text || "").slice(0, 220) + " — " + String(review[i].reason || "").slice(0, 180));
+            reportLines.push("Проверка " + (i + 1) + ". " + String(review[i].text || ""));
           }
           if (!reportLines.length) reportLines.push("Пропусков не найдено.");
           let report = header;
