@@ -2913,7 +2913,7 @@ module.exports = async (req, res) => {
           for (let i = 0; i < missing.length; i++) {
             const item = missing[i];
             const fragments = Array.isArray(item.segments) ? item.segments.map(x => String(x.spokenText || "")).filter(Boolean).join(" … ") : String(item.spokenText || item.text || "");
-            reportLines.push((i + 1) + ". " + fragments.slice(0, 320));
+            reportLines.push((i + 1) + ". " + fragments);
           }
           for (let i = 0; i < review.length; i++) {
             reportLines.push("Проверка " + (i + 1) + ": " + String(review[i].text || "").slice(0, 220) + " — " + String(review[i].reason || "").slice(0, 180));
