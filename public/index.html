@@ -98,18 +98,23 @@ async function sendFile(id,token,kind,file){
  }
  const fileInput=$(kind),parent=fileInput.parentNode,next=fileInput.nextSibling,originalName=fileInput.name;
  fileInput.name="file";form.append(fileInput);document.body.append(form);
+ let completed=null;
  try{
-  await new Promise((resolve,reject)=>{
-   const timeout=setTimeout(()=>reject(new Error("Хранилище не подтвердило приём файла за 10 минут.")),600000);
-   frame.addEventListener("load",()=>{clearTimeout(timeout);resolve()},{once:true});
-   form.submit();
-  });
+  form.submit();
+  const deadline=Date.now()+600000;
+  while(Date.now()<deadline){
+   await new Promise(resolve=>setTimeout(resolve,3000));
+   const done=await fetch("/api/studio/projects/"+id+"/complete",{method:"POST",headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({kind,key:upload.key,filename:upload.filename,contentType:upload.contentType})});
+   const result=await done.json().catch(()=>({}));
+   if(done.ok){completed=result.file;break}
+   if(done.status===202)continue;
+   throw new Error(result.error||("Не удалось подтвердить загрузку (HTTP "+done.status+")."));
+  }
+  if(!completed)throw new Error("Object Storage не подтвердил приём файла за 10 минут. Попробуй загрузить файл ещё раз при устойчивом соединении.");
  }finally{
   fileInput.name=originalName;parent.insertBefore(fileInput,next);form.remove();frame.remove();
  }
- const done=await fetch("/api/studio/projects/"+id+"/complete",{method:"POST",headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({kind,key:upload.key,filename:upload.filename,contentType:upload.contentType})});
- const result=await done.json().catch(()=>({}));if(!done.ok)throw new Error(result.error||"Не удалось подтвердить загрузку");
- return result.file;
+ return completed;
 }
 $("upload").addEventListener("click",async()=>{
  const items=[["narration",$("narration").files[0]],["reference",$("reference").files[0]],["chapter",$("chapter").files[0]]].filter(x=>x[1]);
