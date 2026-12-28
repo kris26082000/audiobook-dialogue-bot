@@ -934,3 +934,16 @@ test("preserves mixed irritation and mockery instead of flattening a layered rea
   assert.match(direction, /поддеть или спровоцировать/);
 });
 
+
+
+test("does not reuse a sole attributed male speaker when another male actor was just narrated", () => {
+  const parsed = extractChapterDialogue([
+    "— Не кури рядом с ней, — произнёс Драко.",
+    "Ургхарт сжал губы и затушил сигару.",
+    "— Точно, — парень дёрнул плечом."
+  ].join("\n"));
+  assert.deepEqual(parsed.segments.map(item => item.speaker), [
+    "Драко",
+    null
+  ]);
+});
