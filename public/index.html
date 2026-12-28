@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Аудио → расшифровка с таймкодами</title>
+<style>
+:root{color-scheme:light}*{box-sizing:border-box}body{margin:0;padding:24px 16px;background:#f4f5f7;color:#202124;font:16px/1.5 system-ui,sans-serif}
+main{max-width:680px;margin:5vh auto;background:#fff;border:1px solid #e6e7eb;border-radius:18px;padding:26px;box-shadow:0 12px 40px #1018280b}
+h1{font-size:25px;line-height:1.2;margin:0 0 8px}p,.muted{color:#68707c}.field{padding:16px 0;border-top:1px solid #eceef1}
+label{display:block;font-weight:650;margin-bottom:8px}input{display:block;width:100%;font:inherit;padding:12px;border:1px solid #d5d8de;border-radius:10px;background:white}
+button{font:inherit;font-weight:650;padding:12px 16px;border:0;border-radius:10px;background:#202124;color:white;cursor:pointer}
+button.secondary{background:#eceef1;color:#202124}button:disabled{opacity:.5;cursor:wait}
+#status{white-space:pre-wrap;margin-top:16px;min-height:24px}progress{width:100%;height:12px;margin-top:10px}
+textarea{width:100%;min-height:300px;margin-top:12px;padding:13px;border:1px solid #d5d8de;border-radius:10px;font:13px/1.55 ui-monospace,monospace}
+small{display:block;color:#707784;margin-top:7px}.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+#result{display:none;margin-top:20px}.note{font-size:13px}
+</style></head>
+<body><main>
+<h1>Аудио → текст с таймкодами</h1>
+<p>Загрузи запись. Yandex SpeechKit распознает речь и вернёт слова с временными отметками. API-ключи хранятся на сервере и не попадают в браузер или чат.</p>
+<div class="field">
+<label for="password">Код доступа</label><input id="password" type="password" autocomplete="current-password" placeholder="Код доступа к студии">
+</div>
+<div class="field">
+<label for="audio">Аудиозапись</label><input id="audio" type="file" accept="audio/*,.mp3,.m4a,.wav,.flac,.ogg">
+<small>MP3, M4A, WAV, FLAC или OGG. До 250 МБ.</small>
+</div>
+<button id="start">Загрузить и распознать</button>
+<progress id="progress" max="100" value="0"></progress>
+<div id="status" role="status">После распознавания здесь появится текст с таймкодами каждого слова.</div>
+<section id="result">
+<div class="actions"><button id="copy">Скопировать текст с таймкодами</button><button class="secondary" id="download">Скачать TXT</button></div>
+<textarea id="transcript" readonly aria-label="Расшифровка с таймкодами"></textarea>
+<p class="note">Скопируй расшифровку и отправь её в этот чат. Я смогу работать с текстом и точными временными отметками. Сайт не имеет прямого канала для отправки файлов или результатов в текущий чат.</p>
+</section>
+<script>
+const $=id=>document.getElementById(id);let pkg=null;
+function status(s){$("status").textContent=s}
+async function request(path,method="GET",body){
+ const r=await fetch(path,{method,headers:body?{"Content-Type":"application/json","Authorization":"Bearer "+pkg.token}:{"Authorization":"Bearer "+pkg.token},body:body?JSON.stringify(body):undefined});
+ const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||"Ошибка запроса ("+r.status+")");return d;
+}
+async function uploadFile(file){
+ const r=await fetch("/api/studio/projects/"+pkg.id+"/upload-url",{method:"POST",headers:{"Authorization":"Bearer "+pkg.token,"Content-Type":"application/json"},body:JSON.stringify({kind:"narration",filename:file.name,contentType:file.type||"application/octet-stream",size:file.size})});
+ const u=await r.json().catch(()=>({}));if(!r.ok)throw new Error(u.error||"Не удалось подготовить загрузку");
+ const frame=document.createElement("iframe");frame.name="upload-frame-"+Date.now();frame.hidden=true;document.body.append(frame);
+ await new Promise(resolve=>frame.addEventListener("load",resolve,{once:true}));
+ const form=document.createElement("form");form.method="POST";form.action=u.url;form.enctype="multipart/form-data";form.target=frame.name;form.hidden=true;
+ for(const [k,v] of Object.entries(u.fields||{})){const input=document.createElement("input");input.type="hidden";input.name=k;input.value=String(v);form.append(input)}
+ const input=$("audio"),parent=input.parentNode,next=input.nextSibling,oldName=input.name;input.name="file";form.append(input);document.body.append(form);
+ try{
+  form.submit();const deadline=Date.now()+600000;
+  while(Date.now()<deadline){
+   await new Promise(resolve=>setTimeout(resolve,2500));
+   const done=await fetch("/api/studio/projects/"+pkg.id+"/complete",{method:"POST",headers:{"Authorization":"Bearer "+pkg.token,"Content-Type":"application/json"},body:JSON.stringify({kind:"narration",key:u.key,filename:u.filename,contentType:u.contentType})});
+   const d=await done.json().catch(()=>({}));if(done.ok)return d.file;if(done.status!==202)throw new Error(d.error||"Не удалось подтвердить загрузку");
+  }
+  throw new Error("Хранилище не подтвердило загрузку за 10 минут");
+ }finally{input.name=oldName;parent.insertBefore(input,next);form.remove();frame.remove()}
+}
+async function transcribe(){
+ const base="/api/studio/projects/"+pkg.id+"/transcription",headers={"Authorization":"Bearer "+pkg.token};
+ let r=await fetch(base,{method:"POST",headers}),d=await r.json().catch(()=>({}));
+ if(!r.ok&&r.status!==409)throw new Error(d.error||"Не удалось запустить SpeechKit");
+ status("SpeechKit распознаёт запись…");
+ for(let i=0;i<90;i++){
+  await new Promise(resolve=>setTimeout(resolve,10000));
+  r=await fetch(base,{headers});d=await r.json().catch(()=>({}));
+  if(r.status===202)continue;if(!r.ok)throw new Error(d.error||"Ошибка получения расшифровки");
+  const t=d.transcript?.timedText||d.transcript?.text||"";
+  if(!t)throw new Error("Распознавание завершилось, но слова с таймкодами не вернулись");
+  $("transcript").value=t;$("result").style.display="block";
+  status("Готово. Получено слов с таймкодами: "+(d.transcript?.words?.length||0)+". Скопируй результат и отправь его в чат.");
+  return;
+ }
+ status("Распознавание ещё выполняется. Нажми кнопку ещё раз чуть позже — результат сохранён на сервере.");
+}
+$("start").addEventListener("click",async()=>{
+ const file=$("audio").files[0];if(!file){status("Сначала выбери аудиофайл.");return}
+ const button=$("start");button.disabled=true;$("progress").value=0;$("result").style.display="none";
+ try{
+  status("Создаю защищённый пакет…");
+  const r=await fetch("/api/studio/projects",{method:"POST",headers:{"X-Studio-Password":$("password").value}});
+  const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||"Не удалось создать пакет");
+  pkg={id:d.id,token:d.token};
+  status("Загружаю аудиофайл в защищённое хранилище…");
+  await uploadFile(file);$("progress").value=100;
+  await transcribe();
+ }catch(e){status("Ошибка: "+e.message)}
+ finally{button.disabled=false}
+});
+$("copy").addEventListener("click",async()=>{await navigator.clipboard.writeText($("transcript").value);status("Расшифровка с таймкодами скопирована. Вставь её в чат.")});
+$("download").addEventListener("click",()=>{const blob=new Blob([$("transcript").value],{type:"text/plain;charset=utf-8"});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="transcript-timestamps.txt";a.click();URL.revokeObjectURL(url)});
+</script></main></body></html>
