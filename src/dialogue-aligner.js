@@ -454,7 +454,16 @@ function extractChapterDialogue(chapterText) {
     }
     const candidates = female ? femaleSpeakers : male ? maleSpeakers : null;
     if (allowGenderFallback && candidates && candidates.size === 1) {
-      return { speaker: [...candidates][0], confidence: 0.92 };
+      const onlyCandidate = [...candidates][0];
+      const recentNarratedActorHasSameGender = recentNarrationSpeaker &&
+        (female
+          ? recentNarrationSpeaker === "Гермиона" || recentNarrationSpeaker === "Эсма"
+          : recentNarrationSpeaker !== "Гермиона" && recentNarrationSpeaker !== "Эсма");
+      // A recent narrated actor of the same grammatical gender is a competing
+      // antecedent, even if only one speaker has been attributed so far.
+      if (!recentNarratedActorHasSameGender || recentNarrationSpeaker === onlyCandidate) {
+        return { speaker: onlyCandidate, confidence: 0.92 };
+      }
     }
     return null;
   };
