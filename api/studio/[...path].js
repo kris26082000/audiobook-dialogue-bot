@@ -156,7 +156,7 @@ module.exports=async function handler(req,res){
   if(action==="complete"&&req.method==="POST"){
    const b=JSON.parse((await body(req,8192)).toString("utf8")),k=String(b.kind||"");
    if(!["narration","reference","chapter"].includes(k)||!String(b.key||"").startsWith("chatgpt-studio/"+id+"/"+k+"/"))return json(res,400,{error:"Некорректные данные загрузки."});
-   const h=await storage("HEAD",b.key);const actual=Number(h.get("content-length")||0);
+   let h;try{h=await storage("HEAD",b.key);}catch(error){const message=String(error.message||error);if(/returned 404|NoSuchKey|Not Found/i.test(message))return json(res,202,{ok:true,status:"uploading"});throw error;}const actual=Number(h.get("content-length")||0);
    if(!actual||actual> (k==="chapter"?MAX_TEXT:MAX_AUDIO))return json(res,400,{error:"Загруженный объект не найден или превышает лимит."});
    m.files[k]={key:b.key,filename:cleanName(b.filename),contentType:String(b.contentType||"application/octet-stream"),size:actual,uploadedAt:new Date().toISOString()};
    await writeManifest(id,m);return json(res,200,{ok:true,file:m.files[k]});
