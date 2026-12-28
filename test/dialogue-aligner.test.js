@@ -918,3 +918,16 @@ test("treats a boundary-setting line as firm pressure, not automatic shouting", 
   assert.match(direction, /остановить|давление/);
   assert.match(direction, /обычная разговорная/);
 });
+
+
+test("preserves mixed irritation and mockery instead of flattening a layered reaction", () => {
+  const direction = inferDeliveryDirection(
+    ["Мужчина качнул головой; в его глазах вспыхнули искры злости, а на лице появилась насмешливая улыбка."],
+    "Не нравится?",
+    "Мужчина качнул головой; в его глазах вспыхнули искры злости, а на лице появилась насмешливая улыбка.",
+    "Мальсибер"
+  );
+  assert.match(direction, /раздражение/);
+  assert.match(direction, /насмешливой усмешкой/);
+  assert.match(direction, /поддеть или спровоцировать/);
+});
