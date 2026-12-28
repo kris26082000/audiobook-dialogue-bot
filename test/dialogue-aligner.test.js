@@ -957,3 +957,38 @@ test("does not send a clear nonverbal gesture attribution to the dialogue review
   ].join("\n"));
   assert.equal(parsed.unclassifiedSource.length, 0);
 });
+
+
+test("frames a disgust-driven refusal as a firm personal boundary", () => {
+  const direction = inferDeliveryDirection(
+    ["Гермиона отшатнулась, её мутило от отвращения."],
+    "Не смей меня трогать.",
+    "Гермиона отшатнулась, её мутило от отвращения.",
+    "Гермиона"
+  );
+  assert.match(direction, /отвращение/);
+  assert.match(direction, /личную границу/);
+  assert.doesNotMatch(direction, /вплоть до крика/);
+});
+
+test("keeps a publicly dismissive command cold rather than generically forceful", () => {
+  const direction = inferDeliveryDirection(
+    ["Драко произнёс это пренебрежительно и убедительно на публику."],
+    "Иди.",
+    "Драко произнёс это пренебрежительно и убедительно на публику.",
+    "Драко"
+  );
+  assert.match(direction, /пренебрежение/);
+  assert.match(direction, /холодно и окончательно/);
+});
+
+test("expresses moral objection to violence without inventing a threat", () => {
+  const direction = inferDeliveryDirection(
+    ["Толганай была возмущена происходящим и не хотела смотреть на насилие."],
+    "Без насилия. Сними номер, я не собираюсь на это смотреть.",
+    "Толганай была возмущена происходящим и не хотела смотреть на насилие.",
+    "Толганай"
+  );
+  assert.match(direction, /возмущение/);
+  assert.match(direction, /моральное неприятие/);
+});
