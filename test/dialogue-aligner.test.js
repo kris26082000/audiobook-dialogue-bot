@@ -896,9 +896,9 @@ test("adds seductive subtext and quiet close-mic delivery only when scene contex
 
 test("keeps a provocative question restrained instead of turning it into shouting", () => {
   const direction = inferDeliveryDirection(
-    ["Мужчина качнул головой; в его глазах вспыхнули искры злости."],
+    ["Мужчина качнул головой; в его глазах вспыхнули искры злости, а на лице появилась насмешливая улыбка."],
     "Не нравится?",
-    "Мужчина качнул головой; в его глазах вспыхнули искры злости.",
+    "Мужчина качнул головой; в его глазах вспыхнули искры злости, а на лице появилась насмешливая улыбка.",
     "Мальсибер"
   );
   assert.match(direction, /гнев|раздражение/);
