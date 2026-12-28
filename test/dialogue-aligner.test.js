@@ -804,3 +804,21 @@ test("resolves a nonverbal continuation to the already established speaker when 
   assert.equal(parsed.segments[1].speakerSource, "same-speaker-after-nonverbal-attribution");
   assert.equal(parsed.segments[2].speakerSource, "same-speaker-after-nonverbal-attribution");
 });
+ 
+
+test("recovers a unique previously established male speaker after a female reply and a generic gesture tag", () => {
+  const parsed = extractChapterDialogue([
+    "— Грейнджер, — протянул Мальсибер, подходя ближе, — неужели ты без своего надзирателя?",
+    "— О, перестань, ты сегодня такая ослепительная, девочка, — он коснулся её плеча.",
+    "— Не смей меня трогать, — сказала Гермиона.",
+    "— Не нравится? — качнул головой мужчина.",
+    "— Или ты просто не привыкла к нежности? — хохотнул он."
+  ].join("\n"));
+  assert.deepEqual(parsed.segments.map(item => item.speaker), [
+    "Мальсибер",
+    "Мальсибер",
+    "Гермиона",
+    "Мальсибер",
+    "Мальсибер"
+  ]);
+});
