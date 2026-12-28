@@ -947,3 +947,13 @@ test("does not reuse a sole attributed male speaker when another male actor was 
     null
   ]);
 });
+
+
+test("does not send a clear nonverbal gesture attribution to the dialogue review queue", () => {
+  const parsed = extractChapterDialogue([
+    "— О, перестань, ты сегодня такая ослепительная, девочка, — он коснулся её плеча и провёл тыльной стороной руки.",
+    "— Не нравится? — качнул головой мужчина, но она чётко видела в его глазах искорки злости.",
+    "— Или ты просто не привыкла к нежности? — хохотнул он."
+  ].join("\n"));
+  assert.equal(parsed.unclassifiedSource.length, 0);
+});
