@@ -86,10 +86,27 @@ async function sendFile(id,token,kind,file){
  const contentType=file.type||"application/octet-stream";
  const p=await fetch("/api/studio/projects/"+id+"/upload-url",{method:"POST",headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({kind,filename:file.name,contentType,size:file.size})});
  const upload=await p.json().catch(()=>({}));if(!p.ok)throw new Error(upload.error||("Не удалось подготовить загрузку (HTTP "+p.status+")."));
- const form=new FormData();
- for(const [name,value] of Object.entries(upload.fields||{}))form.append(name,String(value));
- form.append("file",file,file.name);
- await fetch(upload.url,{method:"POST",body:form,mode:"no-cors"});
+ const frame=document.createElement("iframe");
+ frame.name="storage-upload-"+kind+"-"+Date.now();
+ frame.style.display="none";
+ document.body.append(frame);
+ await new Promise(resolve=>frame.addEventListener("load",resolve,{once:true}));
+ const form=document.createElement("form");
+ form.method="POST";form.action=upload.url;form.enctype="multipart/form-data";form.target=frame.name;form.style.display="none";
+ for(const [name,value] of Object.entries(upload.fields||{})){
+  const field=document.createElement("input");field.type="hidden";field.name=name;field.value=String(value);form.append(field);
+ }
+ const fileInput=$(kind),parent=fileInput.parentNode,next=fileInput.nextSibling,originalName=fileInput.name;
+ fileInput.name="file";form.append(fileInput);document.body.append(form);
+ try{
+  await new Promise((resolve,reject)=>{
+   const timeout=setTimeout(()=>reject(new Error("Хранилище не подтвердило приём файла за 10 минут.")),600000);
+   frame.addEventListener("load",()=>{clearTimeout(timeout);resolve()},{once:true});
+   form.submit();
+  });
+ }finally{
+  fileInput.name=originalName;parent.insertBefore(fileInput,next);form.remove();frame.remove();
+ }
  const done=await fetch("/api/studio/projects/"+id+"/complete",{method:"POST",headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({kind,key:upload.key,filename:upload.filename,contentType:upload.contentType})});
  const result=await done.json().catch(()=>({}));if(!done.ok)throw new Error(result.error||"Не удалось подтвердить загрузку");
  return result.file;
