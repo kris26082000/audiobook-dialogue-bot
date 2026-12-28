@@ -975,8 +975,12 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
       "explicit-attribution",
       "following-turn-explicit-attribution",
       "same-speaker-after-attribution",
+      "same-speaker-after-pronoun-attribution",
       "same-speaker-within-paragraph",
       "same-paragraph-explicit-context",
+      "same-paragraph-female-pronoun",
+      "same-paragraph-male-pronoun",
+      "same-paragraph-heard-voice-identification",
       "ai-verified-local-attribution"
     ]);
     const speakerIsGrounded = Boolean(segment.speaker) &&
