@@ -95,7 +95,7 @@ module.exports=async function handler(req,res){
    const b=JSON.parse((await body(req,8192)).toString("utf8")),k=String(b.kind||"");
    if(!["narration","reference","chapter"].includes(k))return json(res,400,{error:"Неизвестный тип файла."});
    const type=String(b.contentType||"application/octet-stream").split(";")[0].toLowerCase();
-   const allowed=k==="chapter"?["text/plain","application/vnd.openxmlformats-officedocument.wordprocessingml.document","application/octet-stream"]:["audio/mpeg","audio/mp3","audio/mp4","audio/x-m4a","audio/wav","audio/x-wav","audio/flac","audio/ogg","audio/opus","application/octet-stream"];
+   const allowed=k==="chapter"?["text/plain","text/markdown","text/x-markdown","application/vnd.openxmlformats-officedocument.wordprocessingml.document","application/octet-stream"]:["audio/mpeg","audio/mp3","audio/mp4","audio/m4a","audio/x-m4a","audio/aac","audio/x-aac","audio/wav","audio/x-wav","audio/flac","audio/ogg","audio/opus","video/mp4","application/octet-stream"];
    if(!allowed.includes(type))return json(res,415,{error:"Неподдерживаемый тип файла."});
    const size=Number(b.size||0),limit=k==="chapter"?MAX_TEXT:MAX_AUDIO;
    if(!Number.isSafeInteger(size)||size<=0||size>limit)return json(res,413,{error:"Файл превышает допустимый размер."});
