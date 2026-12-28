@@ -1050,7 +1050,10 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
     // elsewhere in the ASR sequence. A complete or substantial overlap is
     // considered already spoken only when it forms a compact local match
     // between the surrounding narration anchors.
-    if (ratio >= 0.85 && matchedCount >= Math.min(3, candidateTokens.length) && compactLocalMatch) continue;
+    // A substantial contiguous local overlap can be narration even when
+    // ASR drops the tail of a sentence. The neighboring narration anchors
+    // must still bound the match; a short/global coincidence is not enough.
+    if (ratio >= 0.55 && matchedCount >= Math.min(3, candidateTokens.length) && compactLocalMatch) continue;
 
     if (ratio > 0.22) {
       review.push({
