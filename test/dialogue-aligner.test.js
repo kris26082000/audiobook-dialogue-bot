@@ -892,3 +892,29 @@ test("adds seductive subtext and quiet close-mic delivery only when scene contex
   assert.match(direction, /почти шёпотом/);
   assert.match(direction, /бархатист|вкрадчив/);
 });
+
+
+test("keeps a provocative question restrained instead of turning it into shouting", () => {
+  const direction = inferDeliveryDirection(
+    ["Мужчина качнул головой; в его глазах вспыхнули искры злости."],
+    "Не нравится?",
+    "Мужчина качнул головой; в его глазах вспыхнули искры злости.",
+    "Мальсибер"
+  );
+  assert.match(direction, /гнев|раздражение/);
+  assert.match(direction, /поддеть или спровоцировать/);
+  assert.match(direction, /обычная разговорная/);
+  assert.doesNotMatch(direction, /Громкость: повышенная/);
+});
+
+test("treats a boundary-setting line as firm pressure, not automatic shouting", () => {
+  const direction = inferDeliveryDirection(
+    ["Гермиона отшатнулась, её мутило от отвращения."],
+    "Не смей меня трогать.",
+    "Гермиона отшатнулась, её мутило от отвращения.",
+    "Гермиона"
+  );
+  assert.match(direction, /отвращение/);
+  assert.match(direction, /остановить|давление/);
+  assert.match(direction, /обычная разговорная/);
+});
