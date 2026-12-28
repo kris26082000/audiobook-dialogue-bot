@@ -2993,13 +2993,35 @@ module.exports = async (req, res) => {
       const data = await storageRequest("GET", job.transcriptKey);
       if (!data) throw new Error("Файл расшифровки не найден.");
       const transcript = JSON.parse(data.toString("utf8"));
+      const words = Array.isArray(transcript.words) ? transcript.words : [];
+      const hasWordTimestamps = words.some(word =>
+        Number.isFinite(Number(word.startMs)) && Number.isFinite(Number(word.endMs)) &&
+        (Number(word.startMs) > 0 || Number(word.endMs) > 0)
+      );
+      if (!hasWordTimestamps) {
+        throw new Error("В сохранённой расшифровке нет таймкодов отдельных слов. Файл не отправлен, чтобы не выдавать текст без временной разметки за готовый.");
+      }
+      const formatTime = milliseconds => {
+        const ms = Math.max(0, Number(milliseconds) || 0);
+        const hours = Math.floor(ms / 3600000);
+        const minutes = Math.floor((ms % 3600000) / 60000);
+        const seconds = Math.floor((ms % 60000) / 1000);
+        const fraction = Math.floor(ms % 1000);
+        return String(hours).padStart(2, "0") + ":" +
+          String(minutes).padStart(2, "0") + ":" +
+          String(seconds).padStart(2, "0") + "." +
+          String(fraction).padStart(3, "0");
+      };
+      const timedText = words.map(word =>
+        "[" + formatTime(word.startMs) + " - " + formatTime(word.endMs) + "] " + word.text
+      ).join("\\n");
       const exportData = {
         jobId: job.id,
-        wordCount: job.wordCount || (transcript.words || []).length,
+        wordCount: job.wordCount || words.length,
         exportedAt: new Date().toISOString(),
-        text: transcript.text || "",
-        timedText: transcript.timedText || "",
-        words: Array.isArray(transcript.words) ? transcript.words : []
+        text: transcript.text || words.map(word => word.text).join(" "),
+        timedText,
+        words
       };
       const file = Buffer.from(JSON.stringify(exportData, null, 2), "utf8");
       if (file.length > 45 * 1024 * 1024) {
