@@ -932,31 +932,3 @@ test("preserves mixed irritation and mockery instead of flattening a layered rea
   assert.match(direction, /поддеть или спровоцировать/);
 });
 
-
-test("DEBUG nonverbal attribution parsing", () => {
-  const parsed = extractChapterDialogue([
-    "— Грейнджер, — протянул Мальсибер, подходя ближе, — неужели ты без своего надзирателя?",
-    "— О, перестань, ты сегодня такая ослепительная, девочка, — он коснулся её плеча.",
-    "— Не нравится? — качнул головой мужчина.",
-    "— Или ты просто не привыкла к нежности? — хохотнул он."
-  ].join("\n"));
-  console.log("DEBUG_SEGMENTS", JSON.stringify(parsed.segments.map(x => ({text:x.spokenText,speaker:x.speaker,source:x.speakerSource}))));
-});
-
-
-test("DEBUG narration exclusion parser", () => {
-  const chapter = [
-    "Она вошла в комнату.",
-    "— Это был очень долгий и странный вечер, — сказала Гермиона.",
-    "— спросил кто-то сбоку.",
-    "Она закрыла дверь."
-  ].join("\n");
-  const parsed = extractChapterDialogue(chapter);
-  const result = alignChapterToTranscript(chapter, words("Она вошла в комнату. Это был очень долгий. сказала Гермиона. спросил кто-то сбоку. Она закрыла дверь."));
-  console.log("DEBUG_NARRATION", JSON.stringify({
-    segments: parsed.segments.map(x => ({text:x.spokenText,speaker:x.speaker,source:x.speakerSource})),
-    unclassified: parsed.unclassifiedSource,
-    review: result.review,
-    missing: result.missing.map(x => x.spokenText)
-  }));
-});
