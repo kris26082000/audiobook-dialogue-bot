@@ -53,6 +53,7 @@ const BOT_COMMANDS = [
   { command: "status", description: "Проверить распознавание аудио" },
   { command: "upload", description: "Загрузить аудио больше 20 МБ" },
   { command: "transcript", description: "Показать текст и таймкоды" },
+  { command: "exporttranscript", description: "Скачать всю расшифровку одним JSON-файлом" },
   { command: "align", description: "Найти пропущенные реплики" },
   { command: "select", description: "Выбрать реплики для генерации" },
   { command: "speaker", description: "Назначить или исправить говорящего" },
@@ -2940,7 +2941,7 @@ module.exports = async (req, res) => {
       return;
     }
     if (text === "/help") {
-      await send(chatId, "Команды:\n/upload — загрузить большое аудио без нарезки\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/align — найти пропущенные фрагменты\n/select 1,3-5 — выбрать реплики для генерации\n/deselect 2,4 — снять выбор\n/fixspeakers — массово исправить говорящих (номер — персонаж, по одной строке)\n/selectall — выбрать все\n/deselectall — снять выбор со всех\n/selection — показать выбранные\n/resetselection — вернуть генерацию всех найденных\n/generate — озвучить выбранные реплики\n/redo номер[.часть] | инструкция — перегенерировать одну фразу с новой подачей\n/speaker found номер | Персонаж — исправить говорящего у найденной реплики\n/speaker review номер | Персонаж — назначить говорящего записи проверки и перенести её в найденные\n/delete found номер или /delete review номер — удалить ошибочную запись из нужного списка\n/listen — прослушать уже созданные фрагменты\n/assemble — проверить и собрать аудиокнигу\n/voices [поиск] — каталог голосов Fish Audio\n/setvoice Персонаж | ID | алиасы — назначить голос\n/characters — список назначений\n/unsetvoice Персонаж — сбросить назначение\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
+      await send(chatId, "Команды:\n/upload — загрузить большое аудио без нарезки\n/status — проверить распознавание\n/transcript — показать текст и таймкоды\n/exporttranscript — скачать всю расшифровку одним JSON-файлом\n/align — найти пропущенные фрагменты\n/select 1,3-5 — выбрать реплики для генерации\n/deselect 2,4 — снять выбор\n/fixspeakers — массово исправить говорящих (номер — персонаж, по одной строке)\n/selectall — выбрать все\n/deselectall — снять выбор со всех\n/selection — показать выбранные\n/resetselection — вернуть генерацию всех найденных\n/generate — озвучить выбранные реплики\n/redo номер[.часть] | инструкция — перегенерировать одну фразу с новой подачей\n/speaker found номер | Персонаж — исправить говорящего у найденной реплики\n/speaker review номер | Персонаж — назначить говорящего записи проверки и перенести её в найденные\n/delete found номер или /delete review номер — удалить ошибочную запись из нужного списка\n/listen — прослушать уже созданные фрагменты\n/assemble — проверить и собрать аудиокнигу\n/voices [поиск] — каталог голосов Fish Audio\n/setvoice Персонаж | ID | алиасы — назначить голос\n/characters — список назначений\n/unsetvoice Персонаж — сбросить назначение\n/test — проверить YandexGPT\n/storage_test — проверить хранилище\n\nОтправь аудио, затем текст главы сообщением или файлом .txt.");
       return res.status(200).send("ok");
     }
     if (text === "/status") {
@@ -2980,6 +2981,43 @@ module.exports = async (req, res) => {
       const transcript = JSON.parse(data.toString("utf8"));
       const output = transcript.timedText || transcript.text;
       for (let i = 0; i < output.length; i += 3500) await send(chatId, (i === 0 ? "Расшифровка с таймкодами:\n\n" : "") + output.slice(i, i + 3500));
+      return res.status(200).send("ok");
+    }
+
+    if (text === "/exporttranscript") {
+      const job = await readJson("jobs/" + chatId + "/active.json");
+      if (!job || job.status !== "done") {
+        await send(chatId, "Расшифровка ещё не готова. Проверь /status.");
+        return res.status(200).send("ok");
+      }
+      const data = await storageRequest("GET", job.transcriptKey);
+      if (!data) throw new Error("Файл расшифровки не найден.");
+      const transcript = JSON.parse(data.toString("utf8"));
+      const exportData = {
+        jobId: job.id,
+        wordCount: job.wordCount || (transcript.words || []).length,
+        exportedAt: new Date().toISOString(),
+        text: transcript.text || "",
+        timedText: transcript.timedText || "",
+        words: Array.isArray(transcript.words) ? transcript.words : []
+      };
+      const file = Buffer.from(JSON.stringify(exportData, null, 2), "utf8");
+      if (file.length > 45 * 1024 * 1024) {
+        throw new Error("Файл расшифровки превышает лимит Telegram для отправки. Нужен экспорт архивом или частями.");
+      }
+      const form = new FormData();
+      form.append("chat_id", String(chatId));
+      form.append("caption", "Полная расшифровка с таймкодами. Слов: " + exportData.wordCount + ".");
+      form.append("document", new Blob([file], { type: "application/json" }), "transcript-" + String(job.id || "audio") + ".json");
+      const response = await fetch(TG + "/bot" + process.env.TELEGRAM_BOT_TOKEN + "/sendDocument", {
+        method: "POST",
+        body: form
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.ok) {
+        throw new Error("Telegram не смог отправить файл расшифровки: " + response.status +
+          (result.description ? " — " + result.description : ""));
+      }
       return res.status(200).send("ok");
     }
     if (text === "/storage_test") {
