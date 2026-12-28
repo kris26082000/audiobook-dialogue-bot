@@ -347,6 +347,26 @@ function extractChapterDialogue(chapterText) {
     return ATTRIBUTION_VERB.test(text) &&
       /(?:он|она|мужчина|парень|девушка|пожирател|мальсибер|ургхарт|драко|гермион|эсма|толганай|флинт|малфой)/iu.test(text);
   };
+  // In this author's prose, a gesture can immediately follow a spoken turn
+  // instead of a speech verb: "— ... — он коснулся её плеча" or
+  // "— ... — качнул головой мужчина". Treat it as a local attribution cue,
+  // but only inherit a speaker when the grammatical subject is compatible.
+  const nonverbalAttributionSpeaker = (value, previousSpeaker) => {
+    const text = normalizeToken(value).trim();
+    const action = /^(?:(?:и|но|а)\\s+)?(?:(?:он|она|мужчина|парень|девушка|гермиона|грейнджер|драко|малфой|мальсибер|ургхарт|эсма|толганай|флинт)\\s+(?:коснул(?:ся|ась)|провел[аи]?|повернул(?:ся|ась)?|качнул[аи]?|кивнул[аи]?|отступил[аи]?|сжал[аи]?|поднял[аи]?|опустил[аи]?|дёрнул[аи]?|дернул[аи]?|притянул[аи]?|оттолкнул[аи]?|погладил[аи]?|обернул(?:ся|ась)?|наклонил(?:ся|ась)?)(?![\\p{L}\\p{N}])|(?:коснул(?:ся|ась)|провел[аи]?|повернул(?:ся|ась)?|качнул[аи]?|кивнул[аи]?|отступил[аи]?|сжал[аи]?|поднял[аи]?|опустил[аи]?|дёрнул[аи]?|дернул[аи]?|притянул[аи]?|оттолкнул[аи]?|погладил[аи]?|обернул(?:ся|ась)?|наклонил(?:ся|ась)?)\\s+(?:головой|голову|брови|плечом|плечами|рукой|руками)\\s+(?:он|она|мужчина|парень|девушка|гермиона|грейнджер|драко|малфой|мальсибер|ургхарт|эсма|толганай|флинт))(?![\\s\\S]*\\b(?:сказал|ответил|спросил|прошептал|крикнул|рявкнул|добавил|продолжил)\\b)/iu;
+    if (!action.test(text)) return null;
+    const named = characterNames(text);
+    if (named.length === 1) return { speaker: named[0], confidence: 0.95 };
+    const subject = text.match(/^(?:(?:и|но|а)\\s+)?(он|она|мужчина|парень|девушка)\\b/u)?.[1] ||
+      text.match(/^(?:коснул(?:ся|ась)|провел[аи]?|повернул(?:ся|ась)?|качнул[аи]?|кивнул[аи]?|отступил[аи]?|сжал[аи]?|поднял[аи]?|опустил[аи]?|дёрнул[аи]?|дернул[аи]?|притянул[аи]?|оттолкнул[аи]?|погладил[аи]?|обернул(?:ся|ась)?|наклонил(?:ся|ась)?)\\s+(?:головой|голову|брови|плечом|плечами|рукой|руками)\\s+(он|она|мужчина|парень|девушка)\\b/u)?.[1];
+    const female = subject === "она" || subject === "девушка";
+    const male = subject === "он" || subject === "мужчина" || subject === "парень";
+    if (previousSpeaker && ((female && (previousSpeaker === "Гермиона" || previousSpeaker === "Эсма")) ||
+      (male && previousSpeaker !== "Гермиона" && previousSpeaker !== "Эсма"))) {
+      return { speaker: previousSpeaker, confidence: 0.92 };
+    }
+    return null;
+  };
   const isNarrativeClause = value => {
     const text = normalizeToken(value).trim();
     const hasNarrativeSubject = /^(?:(?:и|но|а)\s+)?(?:он|она|они|его|ее|её|гермион|грейнджер|драко|малфой|мальсибер|ургхарт|флинт|эсма|толганай|пожирател|девушка|мужчина|парень|та|тот|их|все еще|всё еще|внезапно|черт|трель|губы|взгляд|брови|шея|рука|руки|плечи|глаза|голос|платье|это|потому что|указательн(?:ый|ого) жест|поворот головы|две стороны|пока что)(?![\p{L}\p{N}])/iu.test(text);
@@ -473,7 +493,11 @@ function extractChapterDialogue(chapterText) {
         ? parts[partIndex + 1] : "";
       const previousAside = partIndex > 0 && kinds[partIndex - 1] === "narration"
         ? parts[partIndex - 1] : "";
+      const nonverbalAttribution = nextAside
+        ? nonverbalAttributionSpeaker(nextAside, lastSpeaker)
+        : null;
       const nextAsideIdentifiesSpeaker = nextAside && (isAttributionClause(nextAside) ||
+        Boolean(nonverbalAttribution) ||
         /(?:услышал|услышала|услышав|послышался)/iu.test(nextAside));
       const priorDialogue = partIndex >= 2 && kinds[partIndex - 2] === "dialogue" ? parts[partIndex - 2] : "";
       const nextAsidePronoun = nextAside.match(/(?:сказал[аи]?|ответил[аи]?|прошептал[аи]?|спросил[аи]?|крикнул[аи]?|рявкнул[аи]?|буркнул[аи]?|добавил[аи]?|продолжил[аи]?|усмехнул(?:ся|ась|а|и)?)\s+(он|она|они)(?:$|[\s,.!?])/iu)?.[1] || null;
@@ -494,18 +518,20 @@ function extractChapterDialogue(chapterText) {
       const hasNewExplicitAttribution = Boolean(nextAsideIdentifiesSpeaker && explicitSpeakerFromAttribution(nextAside));
       const resolved = hasNewExplicitAttribution
         ? { speaker: explicitSpeakerFromAttribution(nextAside), confidence: 0.99, source: "explicit-attribution" }
-        : nextAsideIdentifiesSpeaker && inferred.source === "unidentified-female-speaker"
-          ? inferred
-          : continuesAttributedTurn && lastSpeaker
-            ? {
-                speaker: lastSpeaker,
-                confidence: 0.96,
-                source: lastSpeakerSource === "explicit-attribution" ||
-                  lastSpeakerSource === "same-speaker-after-attribution"
-                  ? "same-speaker-after-attribution"
-                  : "same-speaker-after-pronoun-attribution"
-              }
-            : inferred;
+        : nonverbalAttribution
+          ? { ...nonverbalAttribution, source: "same-speaker-after-nonverbal-attribution" }
+          : nextAsideIdentifiesSpeaker && inferred.source === "unidentified-female-speaker"
+            ? inferred
+            : continuesAttributedTurn && lastSpeaker
+              ? {
+                  speaker: lastSpeaker,
+                  confidence: 0.96,
+                  source: lastSpeakerSource === "explicit-attribution" ||
+                    lastSpeakerSource === "same-speaker-after-attribution"
+                    ? "same-speaker-after-attribution"
+                    : "same-speaker-after-pronoun-attribution"
+                }
+              : inferred;
       const deliveryDirection = inferDeliveryDirection(localAsides, part, deliveryContext, resolved.speaker);
       if (resolved.speaker && resolved.confidence >= 0.85) {
         lastSpeaker = resolved.speaker;
@@ -976,6 +1002,7 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
       "following-turn-explicit-attribution",
       "same-speaker-after-attribution",
       "same-speaker-after-pronoun-attribution",
+      "same-speaker-after-nonverbal-attribution",
       "same-speaker-within-paragraph",
       "same-paragraph-explicit-context",
       "same-paragraph-female-pronoun",
