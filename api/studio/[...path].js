@@ -1,6 +1,13 @@
 "use strict";
 
 const crypto = require("node:crypto");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+const { spawn } = require("node:child_process");
+const ffmpegPath = require("ffmpeg-static");
+const { mp3Duration, buildFilterGraph } = require("../../studio/audio-assembly.js");
+const { analyzeWithOpenAI } = require("../../studio/openai-analysis.js");
 
 const MAX_AUDIO = 250 * 1024 * 1024;
 const MAX_TEXT = 10 * 1024 * 1024;
@@ -47,6 +54,28 @@ function presignPut(key,contentType,expires=900) {
   const sig=hmac(signingKey(c.secret,date,c.region),["AWS4-HMAC-SHA256",amz,scope,sha256(canonical)].join("\n"),"hex");
   return {url:c.endpoint+objectPath(key,c.bucket)+"?"+query+"&X-Amz-Signature="+sig,headers:{"Content-Type":contentType},expiresIn:expires};
 }
+
+function presignPost(key,contentType,maxSize,expires=900) {
+  const c=config(),now=new Date(),amz=now.toISOString().replace(/[:-]|\.\d{3}/g,""),date=amz.slice(0,8);
+  const scope=date+"/"+c.region+"/s3/aws4_request",credential=c.access+"/"+scope;
+  const conditions=[
+    {bucket:c.bucket},{key},{"Content-Type":contentType},{"success_action_status":"204"},
+    {"X-Amz-Algorithm":"AWS4-HMAC-SHA256"},{"X-Amz-Credential":credential},{"X-Amz-Date":amz},
+    ["content-length-range",1,maxSize]
+  ];
+  const policy=Buffer.from(JSON.stringify({expiration:new Date(now.getTime()+expires*1000).toISOString(),conditions})).toString("base64");
+  const signature=hmac(signingKey(c.secret,date,c.region),policy,"hex");
+  return {
+    url:c.endpoint+"/"+enc(c.bucket),
+    fields:{
+      key,"Content-Type":contentType,"success_action_status":"204",
+      "X-Amz-Algorithm":"AWS4-HMAC-SHA256","X-Amz-Credential":credential,
+      "X-Amz-Date":amz,policy,"X-Amz-Signature":signature
+    },
+    expiresIn:expires
+  };
+}
+
 const manifestKey=id=>"chatgpt-studio/"+id+"/manifest.json";
 async function readManifest(id){return JSON.parse((await storage("GET",manifestKey(id))).toString("utf8"));}
 async function writeManifest(id,m){await storage("PUT",manifestKey(id),Buffer.from(JSON.stringify(m)),"application/json");}
@@ -70,7 +99,35 @@ module.exports=async function handler(req,res){
  try{
   const path=new URL(req.url,"https://local").pathname.split("/").filter(Boolean).slice(2);
   if(path[0]!=="projects"&&path[0]!=="health")return json(res,404,{error:"Not found"});
-  if(path[0]==="health"&&req.method==="GET")return json(res,200,{ok:true,configured:{storage:Boolean(process.env.YANDEX_STORAGE_BUCKET&&process.env.YANDEX_STORAGE_ACCESS_KEY_ID&&process.env.YANDEX_STORAGE_SECRET_ACCESS_KEY),speechkit:Boolean(process.env.YANDEX_API_KEY&&process.env.YANDEX_FOLDER_ID),fish:Boolean(process.env.FISH_API_KEY),accessCode:Boolean(process.env.STUDIO_ACCESS_PASSWORD)}});
+  if(path[0]==="health"&&req.method==="GET"){
+   const configured={storage:Boolean(process.env.YANDEX_STORAGE_BUCKET&&process.env.YANDEX_STORAGE_ACCESS_KEY_ID&&process.env.YANDEX_STORAGE_SECRET_ACCESS_KEY),speechkit:Boolean(process.env.YANDEX_API_KEY&&process.env.YANDEX_FOLDER_ID),fish:Boolean(process.env.FISH_API_KEY),openai:Boolean(process.env.OPENAI_API_KEY),accessCode:Boolean(process.env.STUDIO_ACCESS_PASSWORD),ffmpeg:Boolean(ffmpegPath)};
+   const query=new URL(req.url,"https://local").searchParams;
+   if(query.get("deep")==="1"||query.get("repairCors")==="1"){
+    const host=String(req.headers["x-forwarded-host"]||req.headers.host||"audiobook-dialogue-bot-git-cloudflare-gateway-kris-0ee1.vercel.app").split(",")[0].trim();
+    const origin="https://"+host;
+    const checks={};
+    try{
+     const key="chatgpt-studio/diagnostics/"+crypto.randomBytes(8).toString("hex")+".txt",marker="audiobook-studio-form-upload-check";
+     try{
+      const signed=presignPost(key,"text/plain",1024);
+      const form=new FormData();
+      for(const [name,value] of Object.entries(signed.fields))form.append(name,String(value));
+      form.append("file",new Blob([marker],{type:"text/plain"}),"diagnostic.txt");
+      const posted=await fetch(signed.url,{method:"POST",body:form,signal:AbortSignal.timeout(20000)});
+      if(!posted.ok)throw new Error("Object Storage form POST returned "+posted.status+": "+(await posted.text()).slice(0,160));
+      const [read,head]=await Promise.all([storage("GET",key),storage("HEAD",key)]);
+      checks.uploadFormPost={ok:read.toString("utf8")===marker&&Number(head.get("content-length"))===Buffer.byteLength(marker),status:posted.status};
+     }finally{await storage("DELETE",key).catch(()=>{});}
+    }catch(e){checks.uploadFormPost={ok:false,error:String(e.message||e).slice(0,180)}}
+    checks.uploadTransport={ok:true,method:"signed-form-post",corsRequired:false};
+    try{const r=await fetch("https://api.openai.com/v1/models/gpt-6.3-astra",{headers:{Authorization:"Bearer "+process.env.OPENAI_API_KEY},signal:AbortSignal.timeout(12000)});checks.openai={ok:r.ok,status:r.status};await r.body?.cancel()}catch(e){checks.openai={ok:false,error:String(e.message||e).slice(0,120)}}
+    try{const r=await fetch("https://api.fish.audio/model?self=true",{headers:{Authorization:"Bearer "+process.env.FISH_API_KEY},signal:AbortSignal.timeout(12000)});checks.fish={ok:r.ok,status:r.status};await r.body?.cancel()}catch(e){checks.fish={ok:false,error:String(e.message||e).slice(0,120)}}
+    try{const r=await fetch("https://operation.api.cloud.yandex.net/operations/studio-diagnostic-no-such-operation",{headers:{Authorization:"Api-Key "+process.env.YANDEX_API_KEY,"x-folder-id":process.env.YANDEX_FOLDER_ID},signal:AbortSignal.timeout(12000)});checks.speechkitAuth={ok:r.status!==401&&r.status!==403&&r.status<500,status:r.status};await r.body?.cancel()}catch(e){checks.speechkitAuth={ok:false,error:String(e.message||e).slice(0,120)}}
+    try{await fs.access(ffmpegPath);checks.ffmpeg={ok:true}}catch(e){checks.ffmpeg={ok:false,error:String(e.message||e).slice(0,120)}}
+    return json(res,200,{ok:Object.values(checks).every(x=>x.ok!==false),configured,checks});
+   }
+   return json(res,200,{ok:true,configured});
+  }
   if(path[0]==="projects"&&path.length===1&&req.method==="POST"){
    const expected=process.env.STUDIO_ACCESS_PASSWORD||"";
    if(!expected)return json(res,503,{error:"Загрузчик не настроен: требуется STUDIO_ACCESS_PASSWORD."});
@@ -88,28 +145,44 @@ module.exports=async function handler(req,res){
    const b=JSON.parse((await body(req,8192)).toString("utf8")),k=String(b.kind||"");
    if(!["narration","reference","chapter"].includes(k))return json(res,400,{error:"Неизвестный тип файла."});
    const type=String(b.contentType||"application/octet-stream").split(";")[0].toLowerCase();
-   const allowed=k==="chapter"?["text/plain","application/vnd.openxmlformats-officedocument.wordprocessingml.document","application/octet-stream"]:["audio/mpeg","audio/mp3","audio/mp4","audio/x-m4a","audio/wav","audio/x-wav","audio/flac","audio/ogg","audio/opus","application/octet-stream"];
+   const allowed=k==="chapter"?["text/plain","text/markdown","text/x-markdown","application/vnd.openxmlformats-officedocument.wordprocessingml.document","application/octet-stream"]:["audio/mpeg","audio/mp3","audio/mp4","audio/m4a","audio/x-m4a","audio/aac","audio/x-aac","audio/wav","audio/x-wav","audio/flac","audio/ogg","audio/opus","video/mp4","application/octet-stream"];
    if(!allowed.includes(type))return json(res,415,{error:"Неподдерживаемый тип файла."});
    const size=Number(b.size||0),limit=k==="chapter"?MAX_TEXT:MAX_AUDIO;
    if(!Number.isSafeInteger(size)||size<=0||size>limit)return json(res,413,{error:"Файл превышает допустимый размер."});
    const filename=cleanName(b.filename),key="chatgpt-studio/"+id+"/"+k+"/"+crypto.randomBytes(6).toString("hex")+"-"+filename;
-   const upload=presignPut(key,type);
+   const upload=presignPost(key,type,limit);
    return json(res,200,{...upload,key,kind:k,filename,size,contentType:type});
   }
   if(action==="complete"&&req.method==="POST"){
    const b=JSON.parse((await body(req,8192)).toString("utf8")),k=String(b.kind||"");
    if(!["narration","reference","chapter"].includes(k)||!String(b.key||"").startsWith("chatgpt-studio/"+id+"/"+k+"/"))return json(res,400,{error:"Некорректные данные загрузки."});
-   const h=await storage("HEAD",b.key);const actual=Number(h.get("content-length")||0);
+   let h;try{h=await storage("HEAD",b.key);}catch(error){const message=String(error.message||error);if(/returned 404|NoSuchKey|Not Found/i.test(message))return json(res,202,{ok:true,status:"uploading"});throw error;}const actual=Number(h.get("content-length")||0);
    if(!actual||actual> (k==="chapter"?MAX_TEXT:MAX_AUDIO))return json(res,400,{error:"Загруженный объект не найден или превышает лимит."});
    m.files[k]={key:b.key,filename:cleanName(b.filename),contentType:String(b.contentType||"application/octet-stream"),size:actual,uploadedAt:new Date().toISOString()};
    await writeManifest(id,m);return json(res,200,{ok:true,file:m.files[k]});
+  }
+  if(action==="analysis"&&(req.method==="POST"||req.method==="GET")){
+   if(req.method==="GET"){
+    if(!m.analysis)return json(res,404,{error:"Анализ ещё не запускался."});
+    return json(res,200,{ok:true,analysis:m.analysis});
+   }
+   if(!process.env.OPENAI_API_KEY)return json(res,503,{error:"Для анализа через ChatGPT добавьте OPENAI_API_KEY в Vercel Environment Variables."});
+   if(!m.files?.chapter)return json(res,400,{error:"Сначала загрузите текст главы."});
+   if(!m.transcription?.done||!m.transcription?.result?.words?.length)return json(res,409,{error:"Сначала завершите распознавание начитки через SpeechKit."});
+   if(!/^text\/(plain|markdown)$/.test(String(m.files.chapter.contentType||"")))return json(res,415,{error:"Для AI-анализа пока нужен TXT или Markdown. DOCX сначала сохраните как TXT."});
+   const chapterBytes=await storage("GET",m.files.chapter.key);
+   const chapterText=chapterBytes.toString("utf8").replace(/^\uFEFF/,"");
+   const analysis=await analyzeWithOpenAI({apiKey:process.env.OPENAI_API_KEY,model:process.env.OPENAI_MODEL||"gpt-6.3-astra",chapterText,transcript:m.transcription.result});
+   m.analysis={...analysis,createdAt:new Date().toISOString()};
+   await writeManifest(id,m);
+   return json(res,200,{ok:true,analysis:m.analysis});
   }
   if(action==="transcription"&&(req.method==="POST"||req.method==="GET")){
    if(!process.env.YANDEX_API_KEY||!process.env.YANDEX_FOLDER_ID)return json(res,503,{error:"SpeechKit не настроен."});
    if(req.method==="POST"){
     if(!m.files?.narration)return json(res,400,{error:"Сначала загрузите начитку."});
     if(m.transcription?.operationId&&!m.transcription.done)return json(res,409,{error:"Распознавание уже запущено."});
-    const f=m.files.narration,formats={"audio/mpeg":"MP3","audio/mp3":"MP3","audio/wav":"WAV","audio/x-wav":"WAV","audio/flac":"FLAC","audio/mp4":"MP4","audio/x-m4a":"MP4","audio/ogg":"OGG_OPUS","audio/opus":"OGG_OPUS"};
+    const f=m.files.narration,formats={"audio/mpeg":"MP3","audio/mp3":"MP3","audio/wav":"WAV","audio/x-wav":"WAV","audio/flac":"FLAC","audio/mp4":"MP4","audio/m4a":"MP4","audio/x-m4a":"MP4","video/mp4":"MP4","audio/ogg":"OGG_OPUS","audio/opus":"OGG_OPUS"};
     const ct=formats[f.contentType];if(!ct)return json(res,415,{error:"SpeechKit не поддерживает формат "+f.contentType});
     const uri="https://storage.yandexcloud.net/"+process.env.YANDEX_STORAGE_BUCKET+"/"+f.key.split("/").map(encodeURIComponent).join("/");
     const model={model:"general",language_restriction:{restriction_type:"WHITELIST",language_code:["ru-RU"]},audio_format:{container_audio:{container_audio_type:ct}}};
@@ -138,8 +211,66 @@ module.exports=async function handler(req,res){
    if(!r.ok)return json(res,502,{error:"Fish Audio TTS ("+r.status+"): "+(await r.text()).slice(0,250)});
    const audio=Buffer.from(await r.arrayBuffer());if(!audio.length)return json(res,502,{error:"Fish Audio вернул пустой файл."});
    const clipId=crypto.randomBytes(8).toString("hex"),key="chatgpt-studio/"+id+"/generated/"+clipId+".mp3";
-   await storage("PUT",key,audio,"audio/mpeg");m.generated=m.generated||[];m.generated.push({id:clipId,key,size:audio.length,createdAt:new Date().toISOString(),text,referenceId});await writeManifest(id,m);
+   await storage("PUT",key,audio,"audio/mpeg");m.generated=m.generated||[];m.generated.push({id:clipId,key,size:audio.length,createdAt:new Date().toISOString(),text,referenceId,speaker:String(b.speaker||"").slice(0,80),insertAtMs:Number.isFinite(Number(b.insertAtMs))?Math.max(0,Math.round(Number(b.insertAtMs))):null,chapterOrder:Number.isFinite(Number(b.chapterOrder))?Math.max(0,Math.round(Number(b.chapterOrder))):null,deliveryDirection:direction});await writeManifest(id,m);
    return json(res,200,{ok:true,clipId,size:audio.length,downloadUrl:"/api/studio/projects/"+id+"/generated/"+clipId+"?token="+encodeURIComponent(tokenFrom(req))});
+  }
+  if(action==="assemble"&&(req.method==="POST"||req.method==="GET")){
+   if(req.method==="GET"){
+    if(!m.assembly)return json(res,404,{error:"Итоговый MP3 ещё не собран."});
+    return json(res,200,{ok:true,assembly:{...m.assembly,downloadUrl:presignGet(m.assembly.key)}});
+   }
+   if(!ffmpegPath)return json(res,503,{error:"FFmpeg не установлен в сборке Vercel."});
+   const source=m.files?.narration;
+   if(!source)return json(res,400,{error:"В проекте нет исходной начитки."});
+   if(!["audio/mpeg","audio/mp3"].includes(String(source.contentType||"").toLowerCase()))return json(res,415,{error:"Для серверной сборки исходная начитка должна быть MP3."});
+   const clips=(m.generated||[]).filter(x=>x.key);
+   if(!clips.length)return json(res,400,{error:"Сначала сгенерируйте хотя бы одну реплику."});
+   const invalid=clips.filter(x=>!Number.isInteger(x.insertAtMs)||!String(x.text||"").trim());
+   if(invalid.length)return json(res,409,{error:"Есть реплики без таймкода или текста. Исправьте их в монтажном списке."});
+   if(clips.length>50)return json(res,429,{error:"За один раз можно собрать не более 50 реплик."});
+   const temp=await fs.mkdtemp(path.join(os.tmpdir(),"audiobook-"));
+   try{
+    const sourceBytes=await storage("GET",source.key);
+    const duration=mp3Duration(sourceBytes);
+    if(clips.some(x=>x.insertAtMs/1000>duration))return json(res,400,{error:"Таймкод одной из реплик выходит за длительность исходной записи ("+duration.toFixed(1)+" сек.)."});
+    let totalBytes=sourceBytes.length;
+    const sourcePath=path.join(temp,"narration.mp3");
+    await fs.writeFile(sourcePath,sourceBytes);
+    const args=["-hide_banner","-loglevel","error","-i",sourcePath];
+    const ordered=[...clips].sort((a,b)=>a.insertAtMs-b.insertAtMs||(a.chapterOrder??0)-(b.chapterOrder??0));
+    for(let i=0;i<ordered.length;i++){
+     const bytes=await storage("GET",ordered[i].key);totalBytes+=bytes.length;
+     if(totalBytes>350*1024*1024)return json(res,413,{error:"Суммарный размер исходника и реплик превышает лимит серверной сборки."});
+     await fs.writeFile(path.join(temp,"clip-"+i+".mp3"),bytes);
+     args.push("-i",path.join(temp,"clip-"+i+".mp3"));
+    }
+    const graph=buildFilterGraph(ordered,duration),outputPath=path.join(temp,"audiobook-restored.mp3");
+    args.push("-filter_complex",graph.filterComplex,"-map","[out]","-c:a","libmp3lame","-b:a","128k","-ar","44100","-ac","2","-write_xing","0","-id3v2_version","0","-write_id3v1","0",outputPath);
+    await new Promise((resolve,reject)=>{
+     const child=spawn(ffmpegPath,args,{stdio:["ignore","ignore","pipe"]});let stderr="";
+     child.stderr.on("data",chunk=>{if(stderr.length<5000)stderr+=chunk.toString().slice(0,5000-stderr.length)});
+     const timer=setTimeout(()=>{child.kill("SIGKILL");reject(Object.assign(new Error("Сборка превысила лимит времени Vercel. Попробуйте уменьшить количество реплик."),{status:504}))},245000);
+     child.on("error",error=>{clearTimeout(timer);reject(error)});
+     child.on("close",code=>{clearTimeout(timer);if(code===0)resolve();else reject(Object.assign(new Error("FFmpeg не смог собрать MP3: "+stderr.slice(0,700)),{status:502}))});
+    });
+    const output=await fs.readFile(outputPath);
+    if(!output.length)return json(res,502,{error:"FFmpeg создал пустой MP3."});
+    const key="chatgpt-studio/"+id+"/assembled/audiobook-restored-"+Date.now()+".mp3";
+    await storage("PUT",key,output,"audio/mpeg");
+    m.assembly={key,size:output.length,createdAt:new Date().toISOString(),durationSeconds:duration,clipCount:ordered.length};
+    await writeManifest(id,m);
+    return json(res,200,{ok:true,assembly:{...m.assembly,downloadUrl:presignGet(key)}});
+   }finally{await fs.rm(temp,{recursive:true,force:true}).catch(()=>{})}
+  }
+  if(action==="timeline"&&req.method==="GET"){
+   const entries=(m.generated||[]).map(clip=>({
+    id:clip.id,text:clip.text,speaker:clip.speaker||null,referenceId:clip.referenceId,
+    insertAtMs:Number.isInteger(clip.insertAtMs)?clip.insertAtMs:null,
+    chapterOrder:Number.isInteger(clip.chapterOrder)?clip.chapterOrder:null,
+    createdAt:clip.createdAt,downloadUrl:presignGet(clip.key),
+    warnings:[...(Number.isInteger(clip.insertAtMs)?[]:["missing-timestamp"])]
+   })).sort((a,b)=>(a.insertAtMs??Number.MAX_SAFE_INTEGER)-(b.insertAtMs??Number.MAX_SAFE_INTEGER)||(a.chapterOrder??0)-(b.chapterOrder??0));
+   return json(res,200,{ok:true,timeline:{generatedCount:entries.length,scheduledCount:entries.filter(x=>x.insertAtMs!==null).length,needsReviewCount:entries.filter(x=>x.warnings.length||!x.speaker).length,entries}});
   }
   if(action==="files"&&req.method==="GET"){
    const f=m.files?.[kind];if(!f)return json(res,404,{error:"Файл не найден."});

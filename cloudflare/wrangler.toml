@@ -1,0 +1,11 @@
+name = "audiobook-gateway"
+main = "worker.js"
+compatibility_date = "2026-12-28"
+
+[[kv_namespaces]]
+binding = "CREDENTIALS"
+id = "e9e82a0a6908452e8a541a201881b025"
+
+# Configure these as encrypted Worker secrets with: wrangler secret put
+# STUDIO_ACCESS_PASSWORD
+# ENCRYPTION_KEY (base64 of 32 random bytes)
