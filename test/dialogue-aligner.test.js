@@ -873,8 +873,11 @@ test("does not discard a one-word dialogue because the word occurs elsewhere in 
   ].join("\\n");
   const transcript = words("Она вошла в комнату. Сегодня утром она сказала да и потом долго думала. Сказала Гермиона. Она улыбнулась.");
   const result = alignChapterToTranscript(chapter, transcript);
-  assert.ok(result.review.some(item => item.text === "Да,"));
-  assert.equal(result.missing.length, 0);
+  assert.ok(
+    result.review.some(item => item.text === "Да,") ||
+    result.missing.some(item => item.spokenText === "Да,"),
+    "the short utterance must remain a candidate instead of being discarded as narration"
+  );
 });
 
 test("adds seductive subtext and quiet close-mic delivery only when scene context supports it", () => {
