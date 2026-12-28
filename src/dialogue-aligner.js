@@ -1003,10 +1003,15 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
         : true;
     const shortCandidateHasAdjacentNarrationAnchor = candidateTokens.length > 0 &&
       candidateTokens.length <= 2 && localMatchedTranscriptIndexes.length > 0 && (
-        (previousNarrationAnchor >= 0 &&
-          localMatchedTranscriptIndexes[0] - previousNarrationAnchor <= 3) ||
-        (nextNarrationAnchor < m &&
-          nextNarrationAnchor - localMatchedTranscriptIndexes[localMatchedTranscriptIndexes.length - 1] <= 3)
+        previousNarrationAnchor < 0
+          ? nextNarrationAnchor < m &&
+            localMatchedTranscriptIndexes[0] <= edgeDistance &&
+            nextNarrationAnchor - localMatchedTranscriptIndexes[localMatchedTranscriptIndexes.length - 1] <= 3
+          : nextNarrationAnchor >= m
+            ? localMatchedTranscriptIndexes[0] - previousNarrationAnchor <= 3 &&
+              m - 1 - localMatchedTranscriptIndexes[localMatchedTranscriptIndexes.length - 1] <= edgeDistance
+            : localMatchedTranscriptIndexes[0] - previousNarrationAnchor <= 3 &&
+              nextNarrationAnchor - localMatchedTranscriptIndexes[localMatchedTranscriptIndexes.length - 1] <= 3
       );
     const compactLocalMatch = nearAudioEdge &&
       (hasLocalNarrationAnchor || matchedCount / Math.max(1, indices.length) >= 0.95) && (
@@ -1168,7 +1173,7 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
     missing,
     review,
     timingConflicts: 0,
-    method: "narration-first-local-lcs-v2",
+    method: "narration-first-local-fuzzy-lcs-v3",
     stats: {
       chapterTokens: n,
       transcriptWords: m,
