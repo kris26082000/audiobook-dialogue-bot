@@ -673,9 +673,11 @@ function getAudio(message) {
 }
 
 function createLargeUploadUrl(chatId) {
-  const host = process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL || process.env.RAILWAY_PUBLIC_DOMAIN || "audiobook-dialogue-bot.vercel.app";
+  // Keep the large-file uploader on Railway: its HTTP server streams request
+  // bodies up to 250 MB, unlike the Vercel function request-body limit.
+  const host = process.env.RAILWAY_PUBLIC_DOMAIN || "audiobook-dialogue-bot-production.up.railway.app";
   const token = createUploadToken(chatId, process.env.TELEGRAM_WEBHOOK_SECRET);
-  return "https://" + host + "/api/telegram?token=" + encodeURIComponent(token);
+  return "https://" + host + "/upload?token=" + encodeURIComponent(token);
 }
 
 async function processUploadedAudio(chatId, bytes, name, mimeType) {
