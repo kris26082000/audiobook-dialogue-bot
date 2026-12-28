@@ -184,7 +184,25 @@ async function storageRequest(method, key, body, contentType) {
     ", SignedHeaders=" + signedHeaders + ", Signature=" + signature;
   const headers = { "x-amz-content-sha256": payloadHash, "x-amz-date": amzDate, authorization };
   if (contentType) headers["content-type"] = contentType;
-  const response = await fetch(endpoint + canonicalUri, { method, headers, body: method === "PUT" ? body : undefined });
+  let response;
+  const maxAttempts = method === "GET" ? 4 : 1;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      response = await fetch(endpoint + canonicalUri, {
+        method, headers, body: method === "PUT" ? body : undefined,
+        signal: AbortSignal.timeout(25000)
+      });
+      if (method === "GET" && (response.status === 429 || response.status >= 500) && attempt < maxAttempts) {
+        await response.arrayBuffer().catch(() => {});
+        await new Promise(resolve => setTimeout(resolve, 700 * attempt));
+        continue;
+      }
+      break;
+    } catch (error) {
+      if (attempt === maxAttempts) throw error;
+      await new Promise(resolve => setTimeout(resolve, 700 * attempt));
+    }
+  }
   if (!response.ok) {
     const detail = await response.text().catch(() => "");
     if (method === "GET" && response.status === 404) return null;
@@ -2138,9 +2156,9 @@ async function buildDeterministicAlignment(chatId, options = {}) {
 }
 
 async function runAlignment(chatId) {
-  // Dialogue extraction and audio matching remain deterministic. YandexGPT is
-  // used only for a separate, two-pass speaker check with same-paragraph evidence.
-  const result = await buildDeterministicAlignment(chatId, { useAiSpeakerReview: true });
+  // Keep the main alignment independent from external LLM availability.
+  // Ambiguous speakers remain in the review list instead of blocking the chapter.
+  const result = await buildDeterministicAlignment(chatId, { useAiSpeakerReview: false });
   await saveJson("jobs/" + chatId + "/" + result.job.id + "-alignment.json", result.alignment);
   return result.alignment;
 }
@@ -2894,7 +2912,7 @@ module.exports = async (req, res) => {
               ", оставил без назначения " + Number(speakerStats.aiSpeakerReviewRejectedCount || 0) +
               (Number(speakerStats.aiSpeakerReviewUnavailableCount || 0) > 0
                 ? " (проверка недоступна для " + speakerStats.aiSpeakerReviewUnavailableCount + ")" : "") + ".\n"
-            : "";
+            : "Говорящие: автоматическая проверка по тексту; неоднозначные случаи оставлены без назначения.\n";
           const header = "Найдено возможных реплик: " + missing.length + ". На проверку: " + review.length + ".\n" +
             speakerSummary + "\n";
           const reportLines = [];
