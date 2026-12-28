@@ -2905,24 +2905,15 @@ module.exports = async (req, res) => {
           const alignment = await runAlignment(chatId);
           const missing = alignment.missing || [];
           const review = alignment.review || [];
-          const speakerStats = alignment.stats || {};
-          const speakerSummary = Number(speakerStats.aiSpeakerReviewCount || 0) > 0
-            ? "Говорящие: ИИ проверил " + speakerStats.aiSpeakerReviewCount +
-              ", подтвердил " + Number(speakerStats.aiSpeakerVerifiedCount || 0) +
-              ", оставил без назначения " + Number(speakerStats.aiSpeakerReviewRejectedCount || 0) +
-              (Number(speakerStats.aiSpeakerReviewUnavailableCount || 0) > 0
-                ? " (проверка недоступна для " + speakerStats.aiSpeakerReviewUnavailableCount + ")" : "") + ".\n"
-            : "Говорящие: автоматическая проверка по тексту; неоднозначные случаи оставлены без назначения.\n";
-          const header = "Найдено возможных реплик: " + missing.length + ". На проверку: " + review.length + ".\n" +
-            speakerSummary + "\n";
+          // Keep the Telegram search result compact: only the dialogue number
+          // and the spoken text belong in this list. Speaker metadata, timing,
+          // and Fish Audio delivery instructions stay in the saved alignment.
+          const header = "Найдено возможных реплик: " + missing.length + ". На проверку: " + review.length + ".\\n\\n";
           const reportLines = [];
           for (let i = 0; i < missing.length; i++) {
             const item = missing[i];
-            const stampValue = Number(item.insertAtMs || (item.segments && item.segments[0] && item.segments[0].insertAtMs));
-            const stamp = Number.isFinite(stampValue) ? " около " + (stampValue / 1000).toFixed(1) + " сек." : "";
             const fragments = Array.isArray(item.segments) ? item.segments.map(x => String(x.spokenText || "")).filter(Boolean).join(" … ") : String(item.spokenText || item.text || "");
-            reportLines.push((i + 1) + "." + stamp + "\n" +
-              String(item.speaker || "Говорящий не определён") + ": " + fragments.slice(0, 320));
+            reportLines.push((i + 1) + ". " + fragments.slice(0, 320));
           }
           for (let i = 0; i < review.length; i++) {
             reportLines.push("Проверка " + (i + 1) + ": " + String(review[i].text || "").slice(0, 220) + " — " + String(review[i].reason || "").slice(0, 180));
