@@ -26,6 +26,27 @@ function normalizeWordToken(value) {
   return normalizeToken(value).match(/[\p{L}\p{N}]+/u)?.[0] || "";
 }
 
+function tokensApproximatelyMatch(left, right) {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  const minLength = Math.min(left.length, right.length);
+  const maxDistance = minLength >= 9 ? 2 : minLength >= 5 ? 1 : 0;
+  if (!maxDistance || Math.abs(left.length - right.length) > maxDistance) return false;
+  let previous = Array.from({ length: right.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= left.length; i++) {
+    const current = [i];
+    let rowMinimum = i;
+    for (let j = 1; j <= right.length; j++) {
+      const cost = left[i - 1] === right[j - 1] ? 0 : 1;
+      current[j] = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost);
+      rowMinimum = Math.min(rowMinimum, current[j]);
+    }
+    if (rowMinimum > maxDistance) return false;
+    previous = current;
+  }
+  return previous[right.length] <= maxDistance;
+}
+
 function characterNames(value) {
   const text = normalizeToken(value);
   const found = [];
@@ -931,7 +952,7 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
         const nextRow = (a + 1) * localWidth;
         for (let b = availableTranscriptIndexes.length - 1; b >= 0; b--) {
           const index = row + b;
-          localDp[index] = candidateTokens[a] === asrTokens[availableTranscriptIndexes[b]]
+          localDp[index] = tokensApproximatelyMatch(candidateTokens[a], asrTokens[availableTranscriptIndexes[b]])
             ? localDp[nextRow + b + 1] + 1
             : Math.max(localDp[nextRow + b], localDp[index + 1]);
         }
@@ -940,7 +961,7 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
       let b = 0;
       while (a < candidateTokens.length && b < availableTranscriptIndexes.length) {
         const transcriptIndex = availableTranscriptIndexes[b];
-        if (candidateTokens[a] === asrTokens[transcriptIndex]) {
+        if (tokensApproximatelyMatch(candidateTokens[a], asrTokens[transcriptIndex])) {
           localMatchedTranscriptIndexes.push(transcriptIndex);
           a++;
           b++;
@@ -967,11 +988,20 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
       : nextNarrationAnchor >= m
         ? (!localMatchedTranscriptIndexes.length || m - 1 - localMatchedTranscriptIndexes[localMatchedTranscriptIndexes.length - 1] <= edgeDistance)
         : true;
+    const shortCandidateHasAdjacentNarrationAnchor = candidateTokens.length > 0 &&
+      candidateTokens.length <= 2 && localMatchedTranscriptIndexes.length > 0 && (
+        (previousNarrationAnchor >= 0 &&
+          localMatchedTranscriptIndexes[0] - previousNarrationAnchor <= 3) ||
+        (nextNarrationAnchor < m &&
+          nextNarrationAnchor - localMatchedTranscriptIndexes[localMatchedTranscriptIndexes.length - 1] <= 3)
+      );
     const compactLocalMatch = nearAudioEdge &&
       (hasLocalNarrationAnchor || matchedCount / Math.max(1, indices.length) >= 0.95) && (
       matchedCount >= 3
         ? transcriptSpan <= Math.max(6, Math.ceil(indices.length * 1.6)) && matchDensity >= 0.65
-        : matchedCount === indices.length && transcriptSpan <= Math.max(4, indices.length * 2)
+        : matchedCount === indices.length &&
+          transcriptSpan <= Math.max(4, indices.length * 2) &&
+          (candidateTokens.length > 2 || shortCandidateHasAdjacentNarrationAnchor)
     );
 
     // Reserve transcript words already attributed to an earlier source line,
