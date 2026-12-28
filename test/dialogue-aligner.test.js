@@ -802,8 +802,8 @@ test("resolves a nonverbal continuation to the already established speaker when 
     "Мальсибер",
     "Мальсибер"
   ]);
-  assert.equal(parsed.segments[1].speakerSource, "same-speaker-after-nonverbal-attribution");
   assert.equal(parsed.segments[2].speakerSource, "same-speaker-after-nonverbal-attribution");
+  assert.equal(parsed.segments[3].speakerSource, "same-speaker-after-nonverbal-attribution");
 });
  
 
