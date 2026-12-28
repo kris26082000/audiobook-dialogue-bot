@@ -2908,7 +2908,7 @@ module.exports = async (req, res) => {
           // Keep the Telegram search result compact: only the dialogue number
           // and the spoken text belong in this list. Speaker metadata, timing,
           // and Fish Audio delivery instructions stay in the saved alignment.
-          const header = "Найдено возможных реплик: " + missing.length + ". На проверку: " + review.length + ".\\n\\n";
+          const header = "Найдено возможных реплик: " + missing.length + ". На проверку: " + review.length + ".\n\n";
           const reportLines = [];
           for (let i = 0; i < missing.length; i++) {
             const item = missing[i];
