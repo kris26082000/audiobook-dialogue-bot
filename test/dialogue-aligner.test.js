@@ -799,6 +799,7 @@ test("resolves a nonverbal continuation to the already established speaker when 
     "Мальсибер",
     "Мальсибер",
     "Мальсибер",
+    "Мальсибер",
     "Мальсибер"
   ]);
   assert.equal(parsed.segments[1].speakerSource, "same-speaker-after-nonverbal-attribution");
@@ -815,6 +816,7 @@ test("recovers a unique previously established male speaker after a female reply
     "— Или ты просто не привыкла к нежности? — хохотнул он."
   ].join("\n"));
   assert.deepEqual(parsed.segments.map(item => item.speaker), [
+    "Мальсибер",
     "Мальсибер",
     "Мальсибер",
     "Гермиона",
