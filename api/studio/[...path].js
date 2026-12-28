@@ -57,13 +57,13 @@ function presignPut(key,contentType,expires=900) {
 
 async function bucketCors(method, xml="") {
   const c=config(), u=new URL(c.endpoint), uri="/"+enc(c.bucket), query="cors=";
-  const now=new Date(), amz=now.toISOString().replace(/[:-]|\\.\\d{3}/g,""), date=amz.slice(0,8);
+  const now=new Date(), amz=now.toISOString().replace(/[:-]|\.\d{3}/g,""), date=amz.slice(0,8);
   const bytes=method==="PUT"?Buffer.from(xml,"utf8"):Buffer.alloc(0), hash=sha256(bytes);
   const contentType=method==="PUT"?"application/xml":"";
-  const ch=(contentType?"content-type:"+contentType+"\\n":"")+"host:"+u.host+"\\n"+"x-amz-content-sha256:"+hash+"\\n"+"x-amz-date:"+amz+"\\n";
+  const ch=(contentType?"content-type:"+contentType+"\n":"")+"host:"+u.host+"\n"+"x-amz-content-sha256:"+hash+"\n"+"x-amz-date:"+amz+"\n";
   const sh=(contentType?"content-type;":"")+"host;x-amz-content-sha256;x-amz-date";
-  const canonical=[method,uri,query,ch,sh,hash].join("\\n"), scope=date+"/"+c.region+"/s3/aws4_request";
-  const sig=hmac(signingKey(c.secret,date,c.region),["AWS4-HMAC-SHA256",amz,scope,sha256(canonical)].join("\\n"),"hex");
+  const canonical=[method,uri,query,ch,sh,hash].join("\n"), scope=date+"/"+c.region+"/s3/aws4_request";
+  const sig=hmac(signingKey(c.secret,date,c.region),["AWS4-HMAC-SHA256",amz,scope,sha256(canonical)].join("\n"),"hex");
   const headers={"x-amz-content-sha256":hash,"x-amz-date":amz,authorization:"AWS4-HMAC-SHA256 Credential="+c.access+"/"+scope+", SignedHeaders="+sh+", Signature="+sig};
   if(contentType)headers["content-type"]=contentType;
   const response=await fetch(c.endpoint+uri+"?"+query,{method,headers,body:method==="PUT"?bytes:undefined,signal:AbortSignal.timeout(12000)});
@@ -84,12 +84,12 @@ async function inspectAndRepairCors(origin, repair){
   ].filter(Boolean))];
   const current=await bucketCors("GET");
   if(!current.ok && current.status!==404) return {readable:false,status:current.status,detail:current.text.slice(0,180)};
-  const rules=current.ok?(current.text.match(/<CORSRule>[\\s\\S]*?<\\/CORSRule>/g)||[]):[];
+  const rules=current.ok?(current.text.match(/<CORSRule>[\s\S]*?<\/CORSRule>/g)||[]):[];
   const originPresent=rules.some(rule=>origins.every(o=>rule.includes("<AllowedOrigin>"+xmlEscape(o)+"</AllowedOrigin>")));
   const methodPresent=rules.some(rule=>rule.includes("<AllowedMethod>PUT</AllowedMethod>")&&rule.includes("<AllowedHeader>*</AllowedHeader>"));
   let repaired=false;
   if(repair&&(!originPresent||!methodPresent)){
-    const xml="<?xml version=\\"1.0\\" encoding=\\"UTF-8\\"?><CORSConfiguration>"+rules.join("")+corsRuleFor(origins)+"</CORSConfiguration>";
+    const xml='<?xml version="1.0" encoding="UTF-8"?><CORSConfiguration>'+rules.join("")+corsRuleFor(origins)+"</CORSConfiguration>";
     const put=await bucketCors("PUT",xml);
     if(!put.ok)return {readable:true,status:current.status,updated:false,writeStatus:put.status,detail:put.text.slice(0,180)};
     repaired=true;
@@ -99,10 +99,11 @@ async function inspectAndRepairCors(origin, repair){
   const allowOrigin=preflight.headers.get("access-control-allow-origin")||"";
   const allowMethods=preflight.headers.get("access-control-allow-methods")||"";
   const allowHeaders=preflight.headers.get("access-control-allow-headers")||"";
-  const ok=(allowOrigin==="*"||allowOrigin===origin)&&/\\bPUT\\b/i.test(allowMethods)&&(/\\*/.test(allowHeaders)||/content-type/i.test(allowHeaders));
+  const ok=(allowOrigin==="*"||allowOrigin===origin)&&/\bPUT\b/i.test(allowMethods)&&(/\*/.test(allowHeaders)||/content-type/i.test(allowHeaders));
   return {readable:true,repaired,preflightStatus:preflight.status,allowOrigin,allowMethods,allowHeaders,ok};
 }
-\nconst manifestKey=id=>"chatgpt-studio/"+id+"/manifest.json";
+
+const manifestKey=id=>"chatgpt-studio/"+id+"/manifest.json";
 async function readManifest(id){return JSON.parse((await storage("GET",manifestKey(id))).toString("utf8"));}
 async function writeManifest(id,m){await storage("PUT",manifestKey(id),Buffer.from(JSON.stringify(m)),"application/json");}
 const safeEqual=(a,b)=>{const x=Buffer.from(String(a||"")),y=Buffer.from(String(b||""));return x.length===y.length&&crypto.timingSafeEqual(x,y);};
