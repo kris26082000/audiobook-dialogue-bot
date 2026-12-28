@@ -95,6 +95,7 @@ module.exports = async (req, res) => {
         waitUntil(backgroundTask);
       }
     });
+    console.log("Blob upload handler response", { responseType: result && result.type || "unknown" });
     return res.status(200).json(result);
   } catch (error) {
     console.error("Vercel Blob upload handler failed:", String(error && error.message || error).slice(0, 500));
