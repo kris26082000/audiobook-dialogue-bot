@@ -195,7 +195,7 @@ function inferSpeaker(asides, context = "", followingNarration = [], recentNarra
     .filter(name => name !== "Гермиона" && name !== "Эсма"))];
   const nearestActorIsFemale = nearestActor === "Гермиона" || nearestActor === "Эсма";
   const femalePronoun = /(?:сказала|ответила|прошептала|крикнула|рявкнула|позвала|усмехнулась|добавила|спросила)\s+она(?:$|[\s,.!?])/iu.test(asideText);
-  const malePronoun = /(?:сказал|ответил|прошептал|спросил|крикнул|рявкнул|позвал|усмехнулся|добавил|продолжил)\s+он(?:$|[\s,.!?])/iu.test(asideText);
+  const malePronoun = /(?:сказал|ответил|прошептал|спросил|крикнул|рявкнул|позвал|усмехнулся|добавил|продолжил|хохотнул)\s+он(?:$|[\s,.!?])/iu.test(asideText);
 
   if (femalePronoun && nearestActorIsFemale && femaleNamesInNearestSentence.length === 1) {
     return { speaker: nearestActor, confidence: 0.93, source: "same-paragraph-female-pronoun" };
@@ -500,7 +500,7 @@ function extractChapterDialogue(chapterText) {
         Boolean(nonverbalAttribution) ||
         /(?:услышал|услышала|услышав|послышался)/iu.test(nextAside));
       const priorDialogue = partIndex >= 2 && kinds[partIndex - 2] === "dialogue" ? parts[partIndex - 2] : "";
-      const nextAsidePronoun = nextAside.match(/(?:сказал[аи]?|ответил[аи]?|прошептал[аи]?|спросил[аи]?|крикнул[аи]?|рявкнул[аи]?|буркнул[аи]?|добавил[аи]?|продолжил[аи]?|усмехнул(?:ся|ась|а|и)?)\s+(он|она|они)(?:$|[\s,.!?])/iu)?.[1] || null;
+      const nextAsidePronoun = nextAside.match(new RegExp(SPEECH_VERB + "\\s+(он|она|они)(?:$|[\\s,.!?])", "iu"))?.[1] || null;
       const previousSpeakerIsFemale = lastSpeaker === "Гермиона" || lastSpeaker === "Эсма";
       const pronounContinuesPreviousSpeaker = nextAsidePronoun === "она" && previousSpeakerIsFemale ||
         nextAsidePronoun === "он" && lastSpeaker && !previousSpeakerIsFemale;
@@ -520,7 +520,13 @@ function extractChapterDialogue(chapterText) {
         ? { speaker: explicitSpeakerFromAttribution(nextAside), confidence: 0.99, source: "explicit-attribution" }
         : nonverbalAttribution
           ? { ...nonverbalAttribution, source: "same-speaker-after-nonverbal-attribution" }
-          : nextAsideIdentifiesSpeaker && inferred.source === "unidentified-female-speaker"
+          : pronounContinuesPreviousSpeaker
+            ? {
+                speaker: lastSpeaker,
+                confidence: 0.94,
+                source: "same-speaker-after-pronoun-attribution"
+              }
+            : nextAsideIdentifiesSpeaker && inferred.source === "unidentified-female-speaker"
             ? inferred
             : continuesAttributedTurn && lastSpeaker
               ? {
