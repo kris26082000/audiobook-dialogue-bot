@@ -8,7 +8,11 @@
     },
     {
       "src": "api/**/*.js",
-      "use": "@vercel/node"
+      "use": "@vercel/node",
+      "config": {
+        "maxDuration": 300,
+        "includeFiles": "**/node_modules/ffmpeg-static/**"
+      }
     }
   ],
   "rewrites": [
@@ -20,23 +24,5 @@
       "source": "/studio/",
       "destination": "/studio.html"
     }
-  ],
-  "functions": {
-    "api/telegram.js": {
-      "includeFiles": "**/node_modules/ffmpeg-static/**",
-      "maxDuration": 300
-    },
-    "api/health.js": {
-      "maxDuration": 30
-    },
-    "api/setup-webhook.js": {
-      "maxDuration": 30
-    },
-    "api/upload.js": {
-      "maxDuration": 300
-    },
-    "api/studio/[...path].js": {
-      "maxDuration": 300
-    }
-  }
+  ]
 }
