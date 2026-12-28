@@ -568,18 +568,49 @@ async function startSpeechRecognition(objectKey, mimeType) {
     String(data.message || data.error?.message || JSON.stringify(data)).slice(0, 300));
   return data;
 }
+async function fetchSpeechKitGet(url, label) {
+  const headers = {
+    "Authorization": "Api-Key " + process.env.YANDEX_API_KEY,
+    "x-folder-id": process.env.YANDEX_FOLDER_ID
+  };
+  let lastError;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const response = await fetch(url, { headers, signal: AbortSignal.timeout(20000) });
+      if ((response.status === 429 || response.status >= 500) && attempt < 3) {
+        await response.body?.cancel().catch(() => {});
+        await new Promise(resolve => setTimeout(resolve, attempt * 1000));
+        continue;
+      }
+      if (!response.ok) {
+        const detail = await response.text().catch(() => "");
+        throw new Error("SpeechKit " + label + " failed (" + response.status + "): " + detail.slice(0, 250));
+      }
+      return response;
+    } catch (error) {
+      lastError = error;
+      if (attempt === 3) break;
+      console.warn("SpeechKit " + label + " request failed; retrying", {
+        attempt, error: String(error.message || error).slice(0, 200)
+      });
+      await new Promise(resolve => setTimeout(resolve, attempt * 1000));
+    }
+  }
+  throw new Error("SpeechKit " + label + " unavailable after 3 attempts: " +
+    String(lastError?.message || lastError || "network error").slice(0, 250));
+}
 async function getSpeechOperation(operationId) {
-  const response = await fetch("https://operation.api.cloud.yandex.net/operations/" + encodeURIComponent(operationId), {
-    headers: { "Authorization": "Api-Key " + process.env.YANDEX_API_KEY, "x-folder-id": process.env.YANDEX_FOLDER_ID }
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error("SpeechKit status failed (" + response.status + "): " + String(data.message || "").slice(0, 200));
-  return data;
+  const response = await fetchSpeechKitGet(
+    "https://operation.api.cloud.yandex.net/operations/" + encodeURIComponent(operationId),
+    "status"
+  );
+  return response.json();
 }
 async function getSpeechResults(operationId) {
-  const response = await fetch("https://stt.api.cloud.yandex.net/stt/v3/getRecognition?operation_id=" + encodeURIComponent(operationId), {
-    headers: { "Authorization": "Api-Key " + process.env.YANDEX_API_KEY, "x-folder-id": process.env.YANDEX_FOLDER_ID }
-  });
+  const response = await fetchSpeechKitGet(
+    "https://stt.api.cloud.yandex.net/stt/v3/getRecognition?operation_id=" + encodeURIComponent(operationId),
+    "results"
+  );
   const raw = await response.text();
   if (!response.ok) throw new Error("SpeechKit results failed (" + response.status + "): " + raw.slice(0, 250));
   // REST may return one JSON document, while some gateways expose NDJSON.
