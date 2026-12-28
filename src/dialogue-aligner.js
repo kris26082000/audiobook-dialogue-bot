@@ -1203,9 +1203,9 @@ function alignChapterToTranscript(chapterText, transcriptWords, options = {}) {
     stats: {
       chapterTokens: n,
       transcriptWords: m,
-      lcsMatches: narrationLcsMatches + dialogueMatched,
+      lcsMatches: narrationMatched + dialogueMatched,
       narrationLcsMatches,
-      transcriptCoverage: Number(((narrationLcsMatches + dialogueMatched) / Math.max(1, m)).toFixed(4)),
+      transcriptCoverage: Number(((narrationMatched + dialogueMatched) / Math.max(1, m)).toFixed(4)),
       narrationTokens,
       narrationMatched,
       narrationCoverage: Number(narrationCoverage.toFixed(4)),
