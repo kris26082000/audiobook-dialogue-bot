@@ -85,7 +85,7 @@ function setStatus(s){$("status").textContent=s}
 async function sendFile(id,token,kind,file){
  const contentType=file.type||"application/octet-stream";
  const p=await fetch("/api/studio/projects/"+id+"/upload-url",{method:"POST",headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({kind,filename:file.name,contentType,size:file.size})});
- const upload=await p.json().catch(()=>({}));if(!p.ok)throw new Error(upload.error||"Не удалось подготовить загрузку");
+ const upload=await p.json().catch(()=>({}));if(!p.ok)throw new Error(upload.error||("Не удалось подготовить загрузку (HTTP "+p.status+")."));
  const put=await fetch(upload.url,{method:"PUT",headers:upload.headers,body:file});
  if(!put.ok)throw new Error("Object Storage отклонил загрузку ("+put.status+")");
  const done=await fetch("/api/studio/projects/"+id+"/complete",{method:"POST",headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({kind,key:upload.key,filename:upload.filename,contentType:upload.contentType})});
