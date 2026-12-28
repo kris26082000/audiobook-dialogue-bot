@@ -768,3 +768,39 @@ test("an opening phrase found far inside a long pre-anchor region is reviewed, n
 
 
 
+
+
+test("uses a speaker-compatible gesture as attribution instead of treating it as another utterance", () => {
+  const parsed = extractChapterDialogue([
+    "— О, перестань, ты сегодня такая ослепительная, девочка, — он коснулся её плеча и провёл тыльной стороной руки.",
+    "— Не нравится? — качнул головой мужчина, но она чётко видела в его глазах искорки злости.",
+    "— Или ты просто не привыкла к нежности? — хохотнул он."
+  ].join("\\n"));
+  assert.deepEqual(parsed.segments.map(item => item.spokenText), [
+    "О, перестань, ты сегодня такая ослепительная, девочка,",
+    "Не нравится?",
+    "Или ты просто не привыкла к нежности?"
+  ]);
+  assert.deepEqual(parsed.segments.map(item => item.speaker), [
+    null,
+    null,
+    null
+  ]);
+});
+
+test("resolves a nonverbal continuation to the already established speaker when the subject agrees", () => {
+  const parsed = extractChapterDialogue([
+    "— Грейнджер, — протянул Мальсибер, подходя ближе, — неужели ты без своего надзирателя?",
+    "— О, перестань, ты сегодня такая ослепительная, девочка, — он коснулся её плеча.",
+    "— Не нравится? — качнул головой мужчина.",
+    "— Или ты просто не привыкла к нежности? — хохотнул он."
+  ].join("\\n"));
+  assert.deepEqual(parsed.segments.map(item => item.speaker), [
+    "Мальсибер",
+    "Мальсибер",
+    "Мальсибер",
+    "Мальсибер"
+  ]);
+  assert.equal(parsed.segments[1].speakerSource, "same-speaker-after-nonverbal-attribution");
+  assert.equal(parsed.segments[2].speakerSource, "same-speaker-after-nonverbal-attribution");
+});
