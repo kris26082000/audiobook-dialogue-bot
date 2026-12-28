@@ -32,17 +32,19 @@ button.addEventListener("click",async()=>{
  if(!file){status.textContent="Сначала выбери аудиофайл.";return}
  if(file.size>250*1024*1024){status.textContent="Файл больше 250 МБ.";return}
  if(!file.type.startsWith("audio/")&&!/\.(mp3|m4a|wav|flac|ogg)$/i.test(file.name)){status.textContent="Выбери аудиофайл MP3, M4A, WAV, FLAC или OGG.";return}
- button.disabled=true;status.textContent="Подготавливаю защищённую загрузку…";
+ button.disabled=true;status.textContent="Запрашиваю разрешение на защищённую загрузку…";
+ const controller=new AbortController();let tokenTimer=setTimeout(()=>controller.abort(),45000);
  try{
-  await upload(file.name,file,{access:"public",multipart:true,handleUploadUrl:"/api/upload",clientPayload:token,
-   onUploadProgress(e){const pct=Math.round(e.percentage||0);progress.value=pct;status.textContent="Загрузка в хранилище: "+pct+"%"},
+  await upload(file.name,file,{access:"public",multipart:true,handleUploadUrl:"/api/upload",clientPayload:token,abortSignal:controller.signal,
+   onUploadProgress(e){clearTimeout(tokenTimer);const pct=Math.round(e.percentage||0);progress.value=pct;status.textContent="Загрузка в хранилище: "+pct+"%"},
   });
   progress.value=100;status.textContent="Файл передан в хранилище. Запускаю распознавание; вернись в Telegram и дождись сообщения от бота.";button.textContent="Файл загружен";
- }catch(e){status.textContent="Не удалось загрузить файл: "+(e&&e.message?e.message:"ошибка сети")+". Проверь соединение и запроси новую ссылку в Telegram.";button.disabled=false}
+ }catch(e){status.textContent="Не удалось начать/завершить загрузку: "+(e&&e.message?e.message:"ошибка сети")+". Если ошибка повторится, пришли этот текст.";button.disabled=false}finally{clearTimeout(tokenTimer)}
 });
 </script></body></html>`;
 
 module.exports = async (req, res) => {
+  console.log("Blob upload route request", { method: req.method, hasBody: !!req.body });
   res.setHeader("cache-control", "no-store");
   res.setHeader("x-content-type-options", "nosniff");
   res.setHeader("referrer-policy", "no-referrer");
@@ -60,6 +62,7 @@ module.exports = async (req, res) => {
       body,
       request: req,
       onBeforeGenerateToken: async (pathname, clientPayload) => {
+        console.log("Blob client token requested", { pathname, hasPayload: !!clientPayload });
         const verified = verifyUploadToken(String(clientPayload || ""), process.env.TELEGRAM_WEBHOOK_SECRET);
         if (!verified) throw new Error("Ссылка загрузки недействительна или истекла. Запроси новую в Telegram.");
         return {
