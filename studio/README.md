@@ -27,7 +27,7 @@ Optional:
 - `YANDEX_STORAGE_ENDPOINT` — defaults to `https://storage.yandexcloud.net`.
 - `YANDEX_STORAGE_REGION` — defaults to `ru-central1`.
 
-Keep all keys in Vercel Environment Variables. They are never sent to the browser. Ensure `STUDIO_ACCESS_PASSWORD` is available to the Preview branch being tested and to Production only when the production site is intentionally enabled.
+Keep all keys in Vercel Environment Variables. They are never sent to the browser. The Preview environment for the `cloudflare-gateway` Git branch must have its own `STUDIO_ACCESS_PASSWORD` entry (target `Preview`, Git Branch `cloudflare-gateway`). Production should have a password only when the production site is intentionally enabled.
 
 ## Vercel routes
 
@@ -60,7 +60,7 @@ The server-side assembler currently accepts MP3 narrator recordings and up to 50
 
 ## Validation checklist
 
-- Confirm Vercel Preview has `OPENAI_API_KEY` and `STUDIO_ACCESS_PASSWORD` configured for the branch being tested.
+- Confirm Preview has `OPENAI_API_KEY` and branch-scoped `STUDIO_ACCESS_PASSWORD` configured for `cloudflare-gateway`.
 - Confirm the Object Storage bucket CORS rule permits the current Vercel origin.
 - Test SpeechKit with a short MP3 and confirm word timestamps are returned.
 - Test OpenAI analysis with a short chapter excerpt and manually review its missing-dialogue candidates.
