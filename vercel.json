@@ -3,7 +3,7 @@
   "installCommand": "npm install --include=prod --foreground-scripts",
   "builds": [
     {
-      "src": "index.html",
+      "src": "public/**",
       "use": "@vercel/static"
     },
     {
