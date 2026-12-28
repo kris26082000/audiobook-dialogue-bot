@@ -22,8 +22,11 @@ test("studio health endpoint reports only configuration booleans", async () => {
     storage: Boolean(process.env.YANDEX_STORAGE_BUCKET && process.env.YANDEX_STORAGE_ACCESS_KEY_ID && process.env.YANDEX_STORAGE_SECRET_ACCESS_KEY),
     speechkit: Boolean(process.env.YANDEX_API_KEY && process.env.YANDEX_FOLDER_ID),
     fish: Boolean(process.env.FISH_API_KEY),
-    accessCode: Boolean(process.env.STUDIO_ACCESS_PASSWORD)
+    openai: Boolean(process.env.OPENAI_API_KEY),
+    accessCode: Boolean(process.env.STUDIO_ACCESS_PASSWORD),
+    ffmpeg: Boolean(require("ffmpeg-static"))
   });
+  assert.ok(Object.values(data.configured).every(value => typeof value === "boolean"));
 });
 
 test("studio project creation refuses an unset access password", async () => {
