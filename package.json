@@ -10,5 +10,8 @@
   "scripts": {
     "test": "node --test",
     "start": "node server.js"
+  },
+  "allowScripts": {
+    "ffmpeg-static": true
   }
 }
