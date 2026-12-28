@@ -35,7 +35,7 @@ button.addEventListener("click",async()=>{
  button.disabled=true;status.textContent="Запрашиваю разрешение на защищённую загрузку…";
  const controller=new AbortController();let tokenTimer=setTimeout(()=>controller.abort(),45000);
  try{
-  await upload(file.name,file,{access:"private",multipart:true,handleUploadUrl:"/api/upload",clientPayload:token,abortSignal:controller.signal,
+  await upload(file.name,file,{access:"private",multipart:true,addRandomSuffix:true,handleUploadUrl:"/api/upload",clientPayload:token,abortSignal:controller.signal,
    onUploadProgress(e){clearTimeout(tokenTimer);const pct=Math.round(e.percentage||0);progress.value=pct;status.textContent="Загрузка в хранилище: "+pct+"%"},
   });
   progress.value=100;status.textContent="Файл передан в хранилище. Запускаю распознавание; вернись в Telegram и дождись сообщения от бота.";button.textContent="Файл загружен";
