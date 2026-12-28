@@ -418,6 +418,7 @@ function extractChapterDialogue(chapterText) {
   const segments = [];
   let lastSpeaker = null;
   let lastSpeakerSource = null;
+  let lastSpeakerContinuityBroken = false;
   let paragraphMaleSpeakers = new Set();
   let paragraphFemaleSpeakers = new Set();
   let previousNarration = [];
@@ -433,7 +434,7 @@ function extractChapterDialogue(chapterText) {
   // instead of a speech verb: "— ... — он коснулся её плеча" or
   // "— ... — качнул головой мужчина". Treat it as a local attribution cue,
   // but only inherit a speaker when the grammatical subject is compatible.
-  const nonverbalAttributionSpeaker = (value, previousSpeaker, maleSpeakers, femaleSpeakers) => {
+  const nonverbalAttributionSpeaker = (value, previousSpeaker, maleSpeakers, femaleSpeakers, allowGenderFallback = true) => {
     const text = normalizeToken(value).trim();
     const action = /^(?:(?:и|но|а)\s+)?(?:(?:он|она|мужчина|парень|девушка|гермиона|грейнджер|драко|малфой|мальсибер|ургхарт|эсма|толганай|флинт)\s+(?:коснул(?:ся|ась)|провел[аи]?|повернул(?:ся|ась)?|качнул[аи]?|кивнул[аи]?|отступил[аи]?|сжал[аи]?|поднял[аи]?|опустил[аи]?|дёрнул[аи]?|дернул[аи]?|притянул[аи]?|оттолкнул[аи]?|погладил[аи]?|обернул(?:ся|ась)?|наклонил(?:ся|ась)?)(?![\p{L}\p{N}])|(?:коснул(?:ся|ась)|провел[аи]?|повернул(?:ся|ась)?|качнул[аи]?|кивнул[аи]?|отступил[аи]?|сжал[аи]?|поднял[аи]?|опустил[аи]?|дёрнул[аи]?|дернул[аи]?|притянул[аи]?|оттолкнул[аи]?|погладил[аи]?|обернул(?:ся|ась)?|наклонил(?:ся|ась)?)\s+(?:головой|голову|брови|плечом|плечами|рукой|руками)\s+(?:он|она|мужчина|парень|девушка|гермиона|грейнджер|драко|малфой|мальсибер|ургхарт|эсма|толганай|флинт))(?![\s\S]*\b(?:сказал|ответил|спросил|прошептал|крикнул|рявкнул|добавил|продолжил)\b)/iu;
     if (!action.test(text)) return null;
@@ -452,7 +453,7 @@ function extractChapterDialogue(chapterText) {
       return { speaker: previousSpeaker, confidence: 0.92 };
     }
     const candidates = female ? femaleSpeakers : male ? maleSpeakers : null;
-    if (candidates && candidates.size === 1) {
+    if (allowGenderFallback && candidates && candidates.size === 1) {
       return { speaker: [...candidates][0], confidence: 0.92 };
     }
     return null;
@@ -492,6 +493,7 @@ function extractChapterDialogue(chapterText) {
       // paragraph's speaker into the next one.
       lastSpeaker = null;
       lastSpeakerSource = null;
+      lastSpeakerContinuityBroken = false;
       paragraphMaleSpeakers = new Set();
       paragraphFemaleSpeakers = new Set();
       previousNarration = [];
@@ -511,6 +513,9 @@ function extractChapterDialogue(chapterText) {
     if (rawParts.length === 1 && !startsWithDash) {
       tokenizeSourceText(line, "narration", null, lineIndex, tokens);
       previousNarration.push(line);
+      // A standalone narration line breaks immediate turn continuity. A later
+      // generic "he/the man" gesture must not inherit a stale speaker label.
+      lastSpeakerContinuityBroken = true;
       const narratedActor = lastNarratedActorName(line);
       if (narratedActor) recentNarrationSpeaker = narratedActor;
       if (previousNarration.length > 4) previousNarration.shift();
@@ -586,7 +591,13 @@ function extractChapterDialogue(chapterText) {
       const previousAside = partIndex > 0 && kinds[partIndex - 1] === "narration"
         ? parts[partIndex - 1] : "";
       const nonverbalAttribution = nextAside
-        ? nonverbalAttributionSpeaker(nextAside, lastSpeaker, paragraphMaleSpeakers, paragraphFemaleSpeakers)
+        ? nonverbalAttributionSpeaker(
+            nextAside,
+            lastSpeakerContinuityBroken ? null : lastSpeaker,
+            paragraphMaleSpeakers,
+            paragraphFemaleSpeakers,
+            !lastSpeakerContinuityBroken
+          )
         : null;
       const nextAsideIdentifiesSpeaker = nextAside && (isAttributionClause(nextAside) ||
         Boolean(nonverbalAttribution) ||
@@ -636,6 +647,7 @@ function extractChapterDialogue(chapterText) {
       if (resolved.speaker && resolved.confidence >= 0.85) {
         lastSpeaker = resolved.speaker;
         lastSpeakerSource = resolved.source;
+        lastSpeakerContinuityBroken = false;
         if (resolved.speaker === "Гермиона" || resolved.speaker === "Эсма") {
           paragraphFemaleSpeakers.add(resolved.speaker);
         } else {
@@ -645,6 +657,7 @@ function extractChapterDialogue(chapterText) {
         // Never let an earlier character leak through an unresolved new turn.
         lastSpeaker = null;
         lastSpeakerSource = null;
+        lastSpeakerContinuityBroken = true;
       }
       const segment = {
         id: segments.length,
