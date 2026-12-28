@@ -54,7 +54,55 @@ function presignPut(key,contentType,expires=900) {
   const sig=hmac(signingKey(c.secret,date,c.region),["AWS4-HMAC-SHA256",amz,scope,sha256(canonical)].join("\n"),"hex");
   return {url:c.endpoint+objectPath(key,c.bucket)+"?"+query+"&X-Amz-Signature="+sig,headers:{"Content-Type":contentType},expiresIn:expires};
 }
-const manifestKey=id=>"chatgpt-studio/"+id+"/manifest.json";
+
+async function bucketCors(method, xml="") {
+  const c=config(), u=new URL(c.endpoint), uri="/"+enc(c.bucket), query="cors=";
+  const now=new Date(), amz=now.toISOString().replace(/[:-]|\\.\\d{3}/g,""), date=amz.slice(0,8);
+  const bytes=method==="PUT"?Buffer.from(xml,"utf8"):Buffer.alloc(0), hash=sha256(bytes);
+  const contentType=method==="PUT"?"application/xml":"";
+  const ch=(contentType?"content-type:"+contentType+"\\n":"")+"host:"+u.host+"\\n"+"x-amz-content-sha256:"+hash+"\\n"+"x-amz-date:"+amz+"\\n";
+  const sh=(contentType?"content-type;":"")+"host;x-amz-content-sha256;x-amz-date";
+  const canonical=[method,uri,query,ch,sh,hash].join("\\n"), scope=date+"/"+c.region+"/s3/aws4_request";
+  const sig=hmac(signingKey(c.secret,date,c.region),["AWS4-HMAC-SHA256",amz,scope,sha256(canonical)].join("\\n"),"hex");
+  const headers={"x-amz-content-sha256":hash,"x-amz-date":amz,authorization:"AWS4-HMAC-SHA256 Credential="+c.access+"/"+scope+", SignedHeaders="+sh+", Signature="+sig};
+  if(contentType)headers["content-type"]=contentType;
+  const response=await fetch(c.endpoint+uri+"?"+query,{method,headers,body:method==="PUT"?bytes:undefined,signal:AbortSignal.timeout(12000)});
+  return {status:response.status,ok:response.ok,text:await response.text()};
+}
+function xmlEscape(value){return String(value).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&apos;");}
+function corsRuleFor(origins){
+  return "<CORSRule>"+origins.map(x=>"<AllowedOrigin>"+xmlEscape(x)+"</AllowedOrigin>").join("")+
+    "<AllowedMethod>PUT</AllowedMethod><AllowedMethod>GET</AllowedMethod><AllowedMethod>HEAD</AllowedMethod>"+
+    "<AllowedHeader>*</AllowedHeader><ExposeHeader>ETag</ExposeHeader><MaxAgeSeconds>3000</MaxAgeSeconds></CORSRule>";
+}
+async function inspectAndRepairCors(origin, repair){
+  const origins=[...new Set([origin,
+    "https://audiobook-dialogue-bot-git-cloudflare-gateway-kris-0ee1.vercel.app",
+    "https://audiobook-dialogue-bot.vercel.app",
+    "https://audiobook-dialogue-bot-kris-0ee1.vercel.app",
+    "https://audiobook-dialogue-bot-git-main-kris-0ee1.vercel.app"
+  ].filter(Boolean))];
+  const current=await bucketCors("GET");
+  if(!current.ok && current.status!==404) return {readable:false,status:current.status,detail:current.text.slice(0,180)};
+  const rules=current.ok?(current.text.match(/<CORSRule>[\\s\\S]*?<\\/CORSRule>/g)||[]):[];
+  const originPresent=rules.some(rule=>origins.every(o=>rule.includes("<AllowedOrigin>"+xmlEscape(o)+"</AllowedOrigin>")));
+  const methodPresent=rules.some(rule=>rule.includes("<AllowedMethod>PUT</AllowedMethod>")&&rule.includes("<AllowedHeader>*</AllowedHeader>"));
+  let repaired=false;
+  if(repair&&(!originPresent||!methodPresent)){
+    const xml="<?xml version=\\"1.0\\" encoding=\\"UTF-8\\"?><CORSConfiguration>"+rules.join("")+corsRuleFor(origins)+"</CORSConfiguration>";
+    const put=await bucketCors("PUT",xml);
+    if(!put.ok)return {readable:true,status:current.status,updated:false,writeStatus:put.status,detail:put.text.slice(0,180)};
+    repaired=true;
+  }
+  const c=config(), target=c.endpoint+objectPath("chatgpt-studio/cors-probe.txt",c.bucket);
+  const preflight=await fetch(target,{method:"OPTIONS",headers:{Origin:origin,"Access-Control-Request-Method":"PUT","Access-Control-Request-Headers":"content-type"},signal:AbortSignal.timeout(12000)});
+  const allowOrigin=preflight.headers.get("access-control-allow-origin")||"";
+  const allowMethods=preflight.headers.get("access-control-allow-methods")||"";
+  const allowHeaders=preflight.headers.get("access-control-allow-headers")||"";
+  const ok=(allowOrigin==="*"||allowOrigin===origin)&&/\\bPUT\\b/i.test(allowMethods)&&(/\\*/.test(allowHeaders)||/content-type/i.test(allowHeaders));
+  return {readable:true,repaired,preflightStatus:preflight.status,allowOrigin,allowMethods,allowHeaders,ok};
+}
+\nconst manifestKey=id=>"chatgpt-studio/"+id+"/manifest.json";
 async function readManifest(id){return JSON.parse((await storage("GET",manifestKey(id))).toString("utf8"));}
 async function writeManifest(id,m){await storage("PUT",manifestKey(id),Buffer.from(JSON.stringify(m)),"application/json");}
 const safeEqual=(a,b)=>{const x=Buffer.from(String(a||"")),y=Buffer.from(String(b||""));return x.length===y.length&&crypto.timingSafeEqual(x,y);};
@@ -77,7 +125,30 @@ module.exports=async function handler(req,res){
  try{
   const path=new URL(req.url,"https://local").pathname.split("/").filter(Boolean).slice(2);
   if(path[0]!=="projects"&&path[0]!=="health")return json(res,404,{error:"Not found"});
-  if(path[0]==="health"&&req.method==="GET")return json(res,200,{ok:true,configured:{storage:Boolean(process.env.YANDEX_STORAGE_BUCKET&&process.env.YANDEX_STORAGE_ACCESS_KEY_ID&&process.env.YANDEX_STORAGE_SECRET_ACCESS_KEY),speechkit:Boolean(process.env.YANDEX_API_KEY&&process.env.YANDEX_FOLDER_ID),fish:Boolean(process.env.FISH_API_KEY),accessCode:Boolean(process.env.STUDIO_ACCESS_PASSWORD)}});
+  if(path[0]==="health"&&req.method==="GET"){
+   const configured={storage:Boolean(process.env.YANDEX_STORAGE_BUCKET&&process.env.YANDEX_STORAGE_ACCESS_KEY_ID&&process.env.YANDEX_STORAGE_SECRET_ACCESS_KEY),speechkit:Boolean(process.env.YANDEX_API_KEY&&process.env.YANDEX_FOLDER_ID),fish:Boolean(process.env.FISH_API_KEY),openai:Boolean(process.env.OPENAI_API_KEY),accessCode:Boolean(process.env.STUDIO_ACCESS_PASSWORD),ffmpeg:Boolean(ffmpegPath)};
+   const query=new URL(req.url,"https://local").searchParams;
+   if(query.get("deep")==="1"||query.get("repairCors")==="1"){
+    const host=String(req.headers["x-forwarded-host"]||req.headers.host||"audiobook-dialogue-bot-git-cloudflare-gateway-kris-0ee1.vercel.app").split(",")[0].trim();
+    const origin="https://"+host;
+    const checks={};
+    try{
+     const key="chatgpt-studio/diagnostics/"+crypto.randomBytes(8).toString("hex")+".txt",marker="audiobook-studio-storage-check";
+     try{
+      await storage("PUT",key,Buffer.from(marker),"text/plain");
+      const [read,head]=await Promise.all([storage("GET",key),storage("HEAD",key)]);
+      checks.storageRoundTrip={ok:read.toString("utf8")===marker&&Number(head.get("content-length"))===Buffer.byteLength(marker)};
+     }finally{await storage("DELETE",key).catch(()=>{});}
+    }catch(e){checks.storageRoundTrip={ok:false,error:String(e.message||e).slice(0,180)}}
+    try{checks.cors=await inspectAndRepairCors(origin,query.get("repairCors")==="1")}catch(e){checks.cors={ok:false,error:String(e.message||e).slice(0,180)}}
+    try{const r=await fetch("https://api.openai.com/v1/models/gpt-6.3-astra",{headers:{Authorization:"Bearer "+process.env.OPENAI_API_KEY},signal:AbortSignal.timeout(12000)});checks.openai={ok:r.ok,status:r.status};await r.body?.cancel()}catch(e){checks.openai={ok:false,error:String(e.message||e).slice(0,120)}}
+    try{const r=await fetch("https://api.fish.audio/model?self=true",{headers:{Authorization:"Bearer "+process.env.FISH_API_KEY},signal:AbortSignal.timeout(12000)});checks.fish={ok:r.ok,status:r.status};await r.body?.cancel()}catch(e){checks.fish={ok:false,error:String(e.message||e).slice(0,120)}}
+    try{const r=await fetch("https://operation.api.cloud.yandex.net/operations/studio-diagnostic-no-such-operation",{headers:{Authorization:"Api-Key "+process.env.YANDEX_API_KEY,"x-folder-id":process.env.YANDEX_FOLDER_ID},signal:AbortSignal.timeout(12000)});checks.speechkitAuth={ok:r.status!==401&&r.status!==403&&r.status<500,status:r.status};await r.body?.cancel()}catch(e){checks.speechkitAuth={ok:false,error:String(e.message||e).slice(0,120)}}
+    try{await fs.access(ffmpegPath);checks.ffmpeg={ok:true}}catch(e){checks.ffmpeg={ok:false,error:String(e.message||e).slice(0,120)}}
+    return json(res,200,{ok:Object.values(checks).every(x=>x.ok!==false),configured,checks});
+   }
+   return json(res,200,{ok:true,configured});
+  }
   if(path[0]==="projects"&&path.length===1&&req.method==="POST"){
    const expected=process.env.STUDIO_ACCESS_PASSWORD||"";
    if(!expected)return json(res,503,{error:"Загрузчик не настроен: требуется STUDIO_ACCESS_PASSWORD."});
@@ -132,7 +203,7 @@ module.exports=async function handler(req,res){
    if(req.method==="POST"){
     if(!m.files?.narration)return json(res,400,{error:"Сначала загрузите начитку."});
     if(m.transcription?.operationId&&!m.transcription.done)return json(res,409,{error:"Распознавание уже запущено."});
-    const f=m.files.narration,formats={"audio/mpeg":"MP3","audio/mp3":"MP3","audio/wav":"WAV","audio/x-wav":"WAV","audio/flac":"FLAC","audio/mp4":"MP4","audio/x-m4a":"MP4","audio/ogg":"OGG_OPUS","audio/opus":"OGG_OPUS"};
+    const f=m.files.narration,formats={"audio/mpeg":"MP3","audio/mp3":"MP3","audio/wav":"WAV","audio/x-wav":"WAV","audio/flac":"FLAC","audio/mp4":"MP4","audio/m4a":"MP4","audio/x-m4a":"MP4","video/mp4":"MP4","audio/ogg":"OGG_OPUS","audio/opus":"OGG_OPUS"};
     const ct=formats[f.contentType];if(!ct)return json(res,415,{error:"SpeechKit не поддерживает формат "+f.contentType});
     const uri="https://storage.yandexcloud.net/"+process.env.YANDEX_STORAGE_BUCKET+"/"+f.key.split("/").map(encodeURIComponent).join("/");
     const model={model:"general",language_restriction:{restriction_type:"WHITELIST",language_code:["ru-RU"]},audio_format:{container_audio:{container_audio_type:ct}}};
