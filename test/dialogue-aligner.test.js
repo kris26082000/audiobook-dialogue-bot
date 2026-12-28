@@ -822,3 +822,32 @@ test("recovers a unique previously established male speaker after a female reply
     "Мальсибер"
   ]);
 });
+
+
+test("filters a dialogue candidate when nearly the entire phrase is already in the local narration transcript", () => {
+  const chapter = [
+    "Она вошла в комнату.",
+    "— Привет, я очень рада тебя сегодня видеть, — сказала Гермиона.",
+    "Она улыбнулась."
+  ].join("\\n");
+  const transcript = words("Она вошла в комнату. Привет я очень рада тебя видеть сказала Гермиона. Она улыбнулась.");
+  const result = alignChapterToTranscript(chapter, transcript);
+  assert.equal(result.missing.length, 0);
+  assert.equal(result.review.length, 0);
+});
+
+test("produces separate Fish Audio instructions for emotion, intent, volume, tempo and articulation", () => {
+  const direction = inferDeliveryDirection(
+    ["Он усмехнулся и произнёс это насмешливо, почти шёпотом, сквозь зубы."],
+    "Ты правда так думаешь?",
+    "Он усмехнулся и произнёс это насмешливо, почти шёпотом, сквозь зубы.",
+    "Мальсибер"
+  );
+  assert.match(direction, /Эмоция:/);
+  assert.match(direction, /Коммуникативное намерение:/);
+  assert.match(direction, /Громкость:/);
+  assert.match(direction, /Темп:/);
+  assert.match(direction, /Интонация:/);
+  assert.match(direction, /Артикуляция:/);
+  assert.match(direction, /постоянный голосовой профиль/);
+});
