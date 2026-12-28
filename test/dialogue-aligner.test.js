@@ -775,7 +775,7 @@ test("uses a speaker-compatible gesture as attribution instead of treating it as
     "— О, перестань, ты сегодня такая ослепительная, девочка, — он коснулся её плеча и провёл тыльной стороной руки.",
     "— Не нравится? — качнул головой мужчина, но она чётко видела в его глазах искорки злости.",
     "— Или ты просто не привыкла к нежности? — хохотнул он."
-  ].join("\\n"));
+  ].join("\n"));
   assert.deepEqual(parsed.segments.map(item => item.spokenText), [
     "О, перестань, ты сегодня такая ослепительная, девочка,",
     "Не нравится?",
@@ -794,7 +794,7 @@ test("resolves a nonverbal continuation to the already established speaker when 
     "— О, перестань, ты сегодня такая ослепительная, девочка, — он коснулся её плеча.",
     "— Не нравится? — качнул головой мужчина.",
     "— Или ты просто не привыкла к нежности? — хохотнул он."
-  ].join("\\n"));
+  ].join("\n"));
   assert.deepEqual(parsed.segments.map(item => item.speaker), [
     "Мальсибер",
     "Мальсибер",
