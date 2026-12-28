@@ -939,7 +939,7 @@ test("DEBUG nonverbal attribution parsing", () => {
     "— О, перестань, ты сегодня такая ослепительная, девочка, — он коснулся её плеча.",
     "— Не нравится? — качнул головой мужчина.",
     "— Или ты просто не привыкла к нежности? — хохотнул он."
-  ].join("\\n"));
+  ].join("\n"));
   console.log("DEBUG_SEGMENTS", JSON.stringify(parsed.segments.map(x => ({text:x.spokenText,speaker:x.speaker,source:x.speakerSource}))));
 });
 
@@ -950,7 +950,7 @@ test("DEBUG narration exclusion parser", () => {
     "— Это был очень долгий и странный вечер, — сказала Гермиона.",
     "— спросил кто-то сбоку.",
     "Она закрыла дверь."
-  ].join("\\n");
+  ].join("\n");
   const parsed = extractChapterDialogue(chapter);
   const result = alignChapterToTranscript(chapter, words("Она вошла в комнату. Это был очень долгий. сказала Гермиона. спросил кто-то сбоку. Она закрыла дверь."));
   console.log("DEBUG_NARRATION", JSON.stringify({
