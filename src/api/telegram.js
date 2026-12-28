@@ -537,7 +537,7 @@ async function synthesizeFish(text, referenceId, deliveryDirection) {
       "model": "s3-pro-free"
     },
     body: JSON.stringify({
-      text: (deliveryDirection ? "[" + String(deliveryDirection).replaceAll("[", " ").replaceAll("]", " ").replaceAll("<", " ").replaceAll(">", " ").trim().slice(0, 420) + "] " : "") + text,
+      text: (deliveryDirection ? "[" + String(deliveryDirection).replaceAll("[", " ").replaceAll("]", " ").replaceAll("<", " ").replaceAll(">", " ").replace(/[\\r\\n]+/g, " ").trim().slice(0, 1200) + "] " : "") + text,
       reference_id: referenceId,
       language: "ru",
       format: "mp3",
