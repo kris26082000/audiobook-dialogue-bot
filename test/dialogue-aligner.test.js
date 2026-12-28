@@ -992,3 +992,20 @@ test("expresses moral objection to violence without inventing a threat", () => {
   assert.match(direction, /возмущение/);
   assert.match(direction, /моральное неприятие/);
 });
+
+
+test("keeps a spoken line absent from the narration transcript as a missing dialogue candidate", () => {
+  const chapter = [
+    "Она медленно вошла в комнату и закрыла за собой тяжёлую дверь.",
+    "На столе лежали письма, книги и несколько старых фотографий.",
+    "— Не смей меня трогать! — резко сказала Гермиона.",
+    "За окном уже давно стемнело, и дождь стучал по стеклу.",
+    "Она подошла к окну, поправила занавеску и посмотрела на улицу."
+  ].join("\n");
+  const transcript = words(
+    "Она медленно вошла в комнату и закрыла за собой тяжёлую дверь. На столе лежали письма, книги и несколько старых фотографий. За окном уже давно стемнело, и дождь стучал по стеклу. Она подошла к окну, поправила занавеску и посмотрела на улицу."
+  );
+  const result = alignChapterToTranscript(chapter, transcript);
+  assert.deepEqual(result.missing.map(item => item.spokenText), ["Не смей меня трогать!"]);
+  assert.equal(result.review.length, 0);
+});
