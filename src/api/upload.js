@@ -23,7 +23,7 @@ small{color:#777}
 <button id="send">Загрузить большое аудио</button><progress id="progress" max="100" value="0"></progress>
 <div id="status" role="status">Ссылка действует 20 минут. Максимальный размер — 250 МБ.</div><small>Поддерживаются MP3, M4A, WAV, FLAC и OGG.</small></main>
 <script type="module">
-import { upload } from "https://esm.sh/@vercel/blob@2.0.0/client";
+import { upload } from "https://esm.sh/@vercel/blob@2.3.0/client";
 const token=new URLSearchParams(location.search).get("token")||"";
 const input=document.getElementById("file"),button=document.getElementById("send"),progress=document.getElementById("progress"),status=document.getElementById("status");
 button.addEventListener("click",async()=>{
