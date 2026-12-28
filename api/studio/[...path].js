@@ -55,52 +55,25 @@ function presignPut(key,contentType,expires=900) {
   return {url:c.endpoint+objectPath(key,c.bucket)+"?"+query+"&X-Amz-Signature="+sig,headers:{"Content-Type":contentType},expiresIn:expires};
 }
 
-async function bucketCors(method, xml="") {
-  const c=config(), u=new URL(c.endpoint), uri="/"+enc(c.bucket), query="cors=";
-  const now=new Date(), amz=now.toISOString().replace(/[:-]|\.\d{3}/g,""), date=amz.slice(0,8);
-  const bytes=method==="PUT"?Buffer.from(xml,"utf8"):Buffer.alloc(0), hash=sha256(bytes);
-  const contentType=method==="PUT"?"application/xml":"";
-  const ch=(contentType?"content-type:"+contentType+"\n":"")+"host:"+u.host+"\n"+"x-amz-content-sha256:"+hash+"\n"+"x-amz-date:"+amz+"\n";
-  const sh=(contentType?"content-type;":"")+"host;x-amz-content-sha256;x-amz-date";
-  const canonical=[method,uri,query,ch,sh,hash].join("\n"), scope=date+"/"+c.region+"/s3/aws4_request";
-  const sig=hmac(signingKey(c.secret,date,c.region),["AWS4-HMAC-SHA256",amz,scope,sha256(canonical)].join("\n"),"hex");
-  const headers={"x-amz-content-sha256":hash,"x-amz-date":amz,authorization:"AWS4-HMAC-SHA256 Credential="+c.access+"/"+scope+", SignedHeaders="+sh+", Signature="+sig};
-  if(contentType)headers["content-type"]=contentType;
-  const response=await fetch(c.endpoint+uri+"?"+query,{method,headers,body:method==="PUT"?bytes:undefined,signal:AbortSignal.timeout(12000)});
-  return {status:response.status,ok:response.ok,text:await response.text()};
-}
-function xmlEscape(value){return String(value).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&apos;");}
-function corsRuleFor(origins){
-  return "<CORSRule>"+origins.map(x=>"<AllowedOrigin>"+xmlEscape(x)+"</AllowedOrigin>").join("")+
-    "<AllowedMethod>PUT</AllowedMethod><AllowedMethod>GET</AllowedMethod><AllowedMethod>HEAD</AllowedMethod>"+
-    "<AllowedHeader>*</AllowedHeader><ExposeHeader>ETag</ExposeHeader><MaxAgeSeconds>3000</MaxAgeSeconds></CORSRule>";
-}
-async function inspectAndRepairCors(origin, repair){
-  const origins=[...new Set([origin,
-    "https://audiobook-dialogue-bot-git-cloudflare-gateway-kris-0ee1.vercel.app",
-    "https://audiobook-dialogue-bot.vercel.app",
-    "https://audiobook-dialogue-bot-kris-0ee1.vercel.app",
-    "https://audiobook-dialogue-bot-git-main-kris-0ee1.vercel.app"
-  ].filter(Boolean))];
-  const current=await bucketCors("GET");
-  if(!current.ok && current.status!==404) return {readable:false,status:current.status,detail:current.text.slice(0,180)};
-  const rules=current.ok?(current.text.match(/<CORSRule>[\s\S]*?<\/CORSRule>/g)||[]):[];
-  const originPresent=rules.some(rule=>origins.every(o=>rule.includes("<AllowedOrigin>"+xmlEscape(o)+"</AllowedOrigin>")));
-  const methodPresent=rules.some(rule=>rule.includes("<AllowedMethod>PUT</AllowedMethod>")&&rule.includes("<AllowedHeader>*</AllowedHeader>"));
-  let repaired=false;
-  if(repair&&(!originPresent||!methodPresent)){
-    const xml='<?xml version="1.0" encoding="UTF-8"?><CORSConfiguration>'+rules.join("")+corsRuleFor(origins)+"</CORSConfiguration>";
-    const put=await bucketCors("PUT",xml);
-    if(!put.ok)return {readable:true,status:current.status,updated:false,writeStatus:put.status,detail:put.text.slice(0,180)};
-    repaired=true;
-  }
-  const c=config(), target=c.endpoint+objectPath("chatgpt-studio/cors-probe.txt",c.bucket);
-  const preflight=await fetch(target,{method:"OPTIONS",headers:{Origin:origin,"Access-Control-Request-Method":"PUT","Access-Control-Request-Headers":"content-type"},signal:AbortSignal.timeout(12000)});
-  const allowOrigin=preflight.headers.get("access-control-allow-origin")||"";
-  const allowMethods=preflight.headers.get("access-control-allow-methods")||"";
-  const allowHeaders=preflight.headers.get("access-control-allow-headers")||"";
-  const ok=(allowOrigin==="*"||allowOrigin===origin)&&/\bPUT\b/i.test(allowMethods)&&(/\*/.test(allowHeaders)||/content-type/i.test(allowHeaders));
-  return {readable:true,repaired,preflightStatus:preflight.status,allowOrigin,allowMethods,allowHeaders,ok};
+function presignPost(key,contentType,maxSize,expires=900) {
+  const c=config(),now=new Date(),amz=now.toISOString().replace(/[:-]|\.\d{3}/g,""),date=amz.slice(0,8);
+  const scope=date+"/"+c.region+"/s3/aws4_request",credential=c.access+"/"+scope;
+  const conditions=[
+    {bucket:c.bucket},{key},{"Content-Type":contentType},{"success_action_status":"204"},
+    {"X-Amz-Algorithm":"AWS4-HMAC-SHA256"},{"X-Amz-Credential":credential},{"X-Amz-Date":amz},
+    ["content-length-range",1,maxSize]
+  ];
+  const policy=Buffer.from(JSON.stringify({expiration:new Date(now.getTime()+expires*1000).toISOString(),conditions})).toString("base64");
+  const signature=hmac(signingKey(c.secret,date,c.region),policy,"hex");
+  return {
+    url:c.endpoint+"/"+enc(c.bucket),
+    fields:{
+      key,"Content-Type":contentType,"success_action_status":"204",
+      "X-Amz-Algorithm":"AWS4-HMAC-SHA256","X-Amz-Credential":credential,
+      "X-Amz-Date":amz,policy,"X-Amz-Signature":signature
+    },
+    expiresIn:expires
+  };
 }
 
 const manifestKey=id=>"chatgpt-studio/"+id+"/manifest.json";
@@ -134,14 +107,19 @@ module.exports=async function handler(req,res){
     const origin="https://"+host;
     const checks={};
     try{
-     const key="chatgpt-studio/diagnostics/"+crypto.randomBytes(8).toString("hex")+".txt",marker="audiobook-studio-storage-check";
+     const key="chatgpt-studio/diagnostics/"+crypto.randomBytes(8).toString("hex")+".txt",marker="audiobook-studio-form-upload-check";
      try{
-      await storage("PUT",key,Buffer.from(marker),"text/plain");
+      const signed=presignPost(key,"text/plain",1024);
+      const form=new FormData();
+      for(const [name,value] of Object.entries(signed.fields))form.append(name,String(value));
+      form.append("file",new Blob([marker],{type:"text/plain"}),"diagnostic.txt");
+      const posted=await fetch(signed.url,{method:"POST",body:form,signal:AbortSignal.timeout(20000)});
+      if(!posted.ok)throw new Error("Object Storage form POST returned "+posted.status+": "+(await posted.text()).slice(0,160));
       const [read,head]=await Promise.all([storage("GET",key),storage("HEAD",key)]);
-      checks.storageRoundTrip={ok:read.toString("utf8")===marker&&Number(head.get("content-length"))===Buffer.byteLength(marker)};
+      checks.uploadFormPost={ok:read.toString("utf8")===marker&&Number(head.get("content-length"))===Buffer.byteLength(marker),status:posted.status};
      }finally{await storage("DELETE",key).catch(()=>{});}
-    }catch(e){checks.storageRoundTrip={ok:false,error:String(e.message||e).slice(0,180)}}
-    try{checks.cors=await inspectAndRepairCors(origin,query.get("repairCors")==="1")}catch(e){checks.cors={ok:false,error:String(e.message||e).slice(0,180)}}
+    }catch(e){checks.uploadFormPost={ok:false,error:String(e.message||e).slice(0,180)}}
+    checks.uploadTransport={ok:true,method:"signed-form-post",corsRequired:false};
     try{const r=await fetch("https://api.openai.com/v1/models/gpt-6.3-astra",{headers:{Authorization:"Bearer "+process.env.OPENAI_API_KEY},signal:AbortSignal.timeout(12000)});checks.openai={ok:r.ok,status:r.status};await r.body?.cancel()}catch(e){checks.openai={ok:false,error:String(e.message||e).slice(0,120)}}
     try{const r=await fetch("https://api.fish.audio/model?self=true",{headers:{Authorization:"Bearer "+process.env.FISH_API_KEY},signal:AbortSignal.timeout(12000)});checks.fish={ok:r.ok,status:r.status};await r.body?.cancel()}catch(e){checks.fish={ok:false,error:String(e.message||e).slice(0,120)}}
     try{const r=await fetch("https://operation.api.cloud.yandex.net/operations/studio-diagnostic-no-such-operation",{headers:{Authorization:"Api-Key "+process.env.YANDEX_API_KEY,"x-folder-id":process.env.YANDEX_FOLDER_ID},signal:AbortSignal.timeout(12000)});checks.speechkitAuth={ok:r.status!==401&&r.status!==403&&r.status<500,status:r.status};await r.body?.cancel()}catch(e){checks.speechkitAuth={ok:false,error:String(e.message||e).slice(0,120)}}
@@ -172,7 +150,7 @@ module.exports=async function handler(req,res){
    const size=Number(b.size||0),limit=k==="chapter"?MAX_TEXT:MAX_AUDIO;
    if(!Number.isSafeInteger(size)||size<=0||size>limit)return json(res,413,{error:"Файл превышает допустимый размер."});
    const filename=cleanName(b.filename),key="chatgpt-studio/"+id+"/"+k+"/"+crypto.randomBytes(6).toString("hex")+"-"+filename;
-   const upload=presignPut(key,type);
+   const upload=presignPost(key,type,limit);
    return json(res,200,{...upload,key,kind:k,filename,size,contentType:type});
   }
   if(action==="complete"&&req.method==="POST"){
