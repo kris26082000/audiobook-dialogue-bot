@@ -1,16 +1,18 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "installCommand": "npm install --include=prod --foreground-scripts",
-  "functions": {
-    "api/**/*.js": {
-      "maxDuration": 300,
-      "includeFiles": "node_modules/ffmpeg-static/**"
-    }
-  },
-  "rewrites": [
+  "builds": [
     {
-      "source": "/studio",
-      "destination": "/studio/index.html"
+      "src": "index.html",
+      "use": "@vercel/static"
+    },
+    {
+      "src": "api/**/*.js",
+      "use": "@vercel/node",
+      "config": {
+        "maxDuration": 300,
+        "includeFiles": "**/node_modules/ffmpeg-static/**"
+      }
     }
   ]
 }
