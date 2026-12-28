@@ -829,7 +829,7 @@ test("filters a dialogue candidate when nearly the entire phrase is already in t
     "Она вошла в комнату.",
     "— Привет, я очень рада тебя сегодня видеть, — сказала Гермиона.",
     "Она улыбнулась."
-  ].join("\\n");
+  ].join("\n");
   const transcript = words("Она вошла в комнату. Привет я очень рада тебя видеть сказала Гермиона. Она улыбнулась.");
   const result = alignChapterToTranscript(chapter, transcript);
   assert.equal(result.missing.length, 0);
@@ -858,7 +858,7 @@ test("filters a narration match when SpeechKit changes an inflected word", () =>
     "Она вошла в комнату.",
     "— Я сегодня действительно очень счастлива видеть тебя, — сказала Гермиона.",
     "Она улыбнулась."
-  ].join("\\n");
+  ].join("\n");
   const transcript = words("Она вошла в комнату. Я сегодня действительно очень счастлив видеть тебя сказала Гермиона. Она улыбнулась.");
   const result = alignChapterToTranscript(chapter, transcript);
   assert.equal(result.missing.length, 0);
@@ -870,7 +870,7 @@ test("does not discard a one-word dialogue because the word occurs elsewhere in 
     "Она вошла в комнату.",
     "— Да, — сказала Гермиона.",
     "Она улыбнулась."
-  ].join("\\n");
+  ].join("\n");
   const transcript = words("Она вошла в комнату. Сегодня утром она сказала да и потом долго думала. Сказала Гермиона. Она улыбнулась.");
   const result = alignChapterToTranscript(chapter, transcript);
   assert.ok(
@@ -930,4 +930,15 @@ test("preserves mixed irritation and mockery instead of flattening a layered rea
   assert.match(direction, /раздражение/);
   assert.match(direction, /насмешливой усмешкой/);
   assert.match(direction, /поддеть или спровоцировать/);
+});
+
+
+test("DEBUG nonverbal attribution parsing", () => {
+  const parsed = extractChapterDialogue([
+    "— Грейнджер, — протянул Мальсибер, подходя ближе, — неужели ты без своего надзирателя?",
+    "— О, перестань, ты сегодня такая ослепительная, девочка, — он коснулся её плеча.",
+    "— Не нравится? — качнул головой мужчина.",
+    "— Или ты просто не привыкла к нежности? — хохотнул он."
+  ].join("\\n"));
+  console.log("DEBUG_SEGMENTS", JSON.stringify(parsed.segments.map(x => ({text:x.spokenText,speaker:x.speaker,source:x.speakerSource}))));
 });
