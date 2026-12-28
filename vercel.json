@@ -1,5 +1,15 @@
 {
   "installCommand": "npm install --include=prod --foreground-scripts",
+  "rewrites": [
+    {
+      "source": "/studio",
+      "destination": "/studio.html"
+    },
+    {
+      "source": "/studio/",
+      "destination": "/studio.html"
+    }
+  ],
   "functions": {
     "api/telegram.js": {
       "includeFiles": "**/node_modules/ffmpeg-static/**",
