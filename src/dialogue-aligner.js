@@ -281,7 +281,7 @@ function inferDeliveryDirection(asides, spokenText = "", context = "", speaker =
   if (/(?:угрожал|угроз|предупредил|предупредила|пригрозил|пригрозила|предостерег)/u.test(evidence) ||
       /(?:убью|уничтожу|пожалеешь|не смей|не подходи|никогда больше)/u.test(normalizedSpeech)) {
     intention = "Намерение — предупредить, остановить или оказать намеренное давление; передай угрозу осознанно, но не обязательно громко";
-  } else if (/(?:завлека|соблазн|вкрадчив|маняще|флирт|на ухо)/u.test(evidence)) {
+  } else if (/(?:завлека|соблазн|вкрадчив|маняще|флирт|на ухо|к ее уху)/u.test(evidence)) {
     intention = "Намерение — приблизить собеседника, увлечь или соблазнить; оставь подтекст в мягкой адресной интонации, не добавляя его без контекста";
   } else if (/(?:умолял|умоляла|молящ|пожалуйста|просительно|в отчаянии просил)/u.test(evidence) ||
       /(?:пожалуйста|прошу тебя|прошу вас)/u.test(normalizedSpeech)) {
@@ -424,7 +424,7 @@ function extractChapterDialogue(chapterText) {
   const isAttributionClause = value => {
     const text = normalizeToken(value);
     return ATTRIBUTION_VERB.test(text) &&
-      /(?:он|она|мужчина|парень|девушка|пожирател|мальсибер|ургхарт|драко|гермион|эсма|толганай|флинт|малфой)/iu.test(text);
+      /(?:он|она|мужчина|парень|девушка|кто-то|кто-нибудь|незнакомец|незнакомка|голос|пожирател|мальсибер|ургхарт|драко|гермион|эсма|толганай|флинт|малфой)/iu.test(text);
   };
   // In this author's prose, a gesture can immediately follow a spoken turn
   // instead of a speech verb: "— ... — он коснулся её плеча" or
